@@ -86,6 +86,43 @@ const SOURCES = [
     },
     params: () => ({ size: 500 }),
   },
+  {
+    name: "paymentOrders",
+    file: "payment-orders.ts",
+    exportName: "paymentOrderPages",
+    path: "/integration/finance/che/sellers/{sid}/payment-order",
+    static: true,
+    paging: "page",
+    maxPages: 5,
+    paceMs: 1500,
+    params: () => ({ size: 10 }),
+  },
+  {
+    name: "financeByPaymentOrder",
+    file: "finance-by-payment-order.ts",
+    exportName: "financeByPaymentOrderPages",
+    path: "/integration/finance/che/sellers/{sid}/{variantPath}",
+    paging: "page",
+    maxPages: 3,
+    paceMs: 1200,
+    childrenOf: {
+      source: "paymentOrders",
+      select: (_row, i) => i < 3,
+      parentId: (row) => row.id,
+      variants: [
+        { key: "Sale", variantPath: "settlements" },
+        { key: "DeductionInvoices", variantPath: "otherfinancials" },
+        { key: "PlatformServiceFee", variantPath: "otherfinancials" },
+      ],
+    },
+    params: (_start, _end, variant, parentId) => ({
+      ...(variant.key === "PlatformServiceFee"
+        ? { transactionType: "DeductionInvoices", transactionSubType: variant.key }
+        : { transactionType: variant.key }),
+      paymentOrderId: parentId,
+      size: 500,
+    }),
+  },
 ];
 
 // ---- arguments and credentials ----
@@ -185,8 +222,12 @@ for (const source of SOURCES) {
     raw[source.name] = [];
     for (const row of rows.filter(source.childrenOf.select)) {
       const parentId = source.childrenOf.parentId(row);
-      const pages = await fetchPages(source, fill(source.path, { parentId }), source.params());
-      raw[source.name].push({ parentId, pages });
+      // `childrenOf.variants` fetches the child once per variant; `params(…, variant, parentId)` builds the query.
+      for (const variant of source.childrenOf.variants ?? [undefined]) {
+        const params = source.params(undefined, undefined, variant, parentId);
+        const pages = await fetchPages(source, fill(source.path, { parentId, ...variant }), params);
+        raw[source.name].push({ parentId, ...(variant && { variant: variant.key }), pages });
+      }
     }
     continue;
   }
@@ -251,7 +292,7 @@ const ID_KEYS = new Set([
 const NAME_KEYS = new Set(["productName"]);
 const LINK_KEYS = new Set(["cargoTrackingLink", "invoiceLink"]);
 const PERSONAL_KEY =
-  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails/i;
+  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails|iban|bank|account/i;
 const SHIFT = 728 * DAY; // 104 weeks: keeps weekday, hour and the +3h orderDate encoding
 
 const fakes = new Map();

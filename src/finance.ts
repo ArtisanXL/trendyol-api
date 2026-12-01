@@ -1,7 +1,11 @@
 import type { TrendyolClient } from "./client.ts";
-import { assertWindow, type DateWindow } from "./dates.ts";
+import { assertWindow } from "./dates.ts";
 import { TrendyolRequestError } from "./errors.ts";
-import { TrendyolCargoInvoicePage, TrendyolFinancialPage } from "./finance-schemas.ts";
+import {
+  TrendyolCargoInvoicePage,
+  TrendyolFinancialPage,
+  TrendyolPaymentOrderPage,
+} from "./finance-schemas.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -24,6 +28,11 @@ const CARGO_INVOICE_PAGING: PagingRules = {
   defaultSize: 500,
   pageTokens: false,
   echoesSize: false, // an empty page reports size 0
+};
+
+const PAYMENT_ORDER_PAGING: PagingRules = {
+  maxSize: 10, // larger sizes are silently clamped to 10, which would break short-page detection
+  pageTokens: false,
 };
 
 export type SettlementTransactionType =
@@ -64,9 +73,27 @@ export type OtherFinancialTransactionType =
   | "DeductionInvoices"
   | "FinancialItem";
 
-/** Epoch milliseconds by transaction date. The window may span at most 15 days. */
-export interface FinancialQuery<T extends string> extends DateWindow {
+/** Only valid together with `transactionType: "DeductionInvoices"`. */
+export type OtherFinancialTransactionSubType = "PlatformServiceFee";
+
+/**
+ * One of `startDate` + `endDate` (epoch milliseconds by transaction date, at most 15 days apart),
+ * `paymentDate` or `paymentOrderId` is required. `paymentDate` and `paymentOrderId` need no date window;
+ * when a window is given as well it must obey the same limits. The filters combine as AND.
+ */
+export interface FinancialQuery<T extends string> {
   transactionType: T;
+  startDate?: number;
+  endDate?: number;
+  /** `yyyy-MM-dd` (Europe/Istanbul): filters by payout/due date instead of transaction date. */
+  paymentDate?: string;
+  /** The `id` of a payment order from `getPaymentOrders`. */
+  paymentOrderId?: string | number;
+}
+
+export interface OtherFinancialQuery extends FinancialQuery<OtherFinancialTransactionType> {
+  /** Narrows platform fees. Live, Trendyol accepted it but did not narrow the rows. */
+  transactionSubType?: OtherFinancialTransactionSubType;
 }
 
 /** Accounting reads (`finance/che`). */
@@ -92,17 +119,28 @@ export class FinanceApi {
   }
 
   async getOtherFinancials(
-    query: FinancialQuery<OtherFinancialTransactionType>,
+    query: OtherFinancialQuery,
     request: PageRequest,
   ): Promise<TrendyolFinancialPage> {
     return this.#financial("otherfinancials", query).get(request);
   }
 
   async *iterateOtherFinancials(
-    query: FinancialQuery<OtherFinancialTransactionType>,
+    query: OtherFinancialQuery,
     options?: IterateOptions,
   ): AsyncGenerator<PageResult<TrendyolFinancialPage>> {
     yield* this.#financial("otherfinancials", query).iterate(options);
+  }
+
+  /** Paid payment orders, newest first. `id` is the `paymentOrderId` accepted by the finance reads. */
+  async getPaymentOrders(request: PageRequest): Promise<TrendyolPaymentOrderPage> {
+    return this.#paymentOrders().get(request);
+  }
+
+  async *iteratePaymentOrders(
+    options?: IterateOptions,
+  ): AsyncGenerator<PageResult<TrendyolPaymentOrderPage>> {
+    yield* this.#paymentOrders().iterate(options);
   }
 
   /**
@@ -124,20 +162,66 @@ export class FinanceApi {
     yield* this.#cargoInvoice(invoiceId).iterate(options);
   }
 
+  #paymentOrders(): PagedListing<typeof TrendyolPaymentOrderPage> {
+    return pagedListing(
+      ({ page, size }) =>
+        this.#client.get(`finance/che/sellers/${this.#client.sellerId}/payment-order`, {
+          query: { page, size },
+        }),
+      TrendyolPaymentOrderPage,
+      PAYMENT_ORDER_PAGING,
+    );
+  }
+
   #financial(
     endpoint: "settlements" | "otherfinancials",
-    query: FinancialQuery<string>,
+    query: FinancialQuery<string> & { transactionSubType?: string },
   ): PagedListing<typeof TrendyolFinancialPage> {
-    const { transactionType, startDate, endDate } = query;
+    const { transactionType, startDate, endDate, paymentDate, transactionSubType } = query;
     if (!transactionType) throw new TrendyolRequestError("`transactionType` is required");
-    assertWindow(
-      { startDate, endDate },
-      { maxDays: FINANCE_MAX_WINDOW_DAYS, now: this.#client.now() },
-    );
+    const paymentOrderId =
+      query.paymentOrderId === undefined
+        ? undefined
+        : normalizePaymentOrderId(query.paymentOrderId);
+    if (paymentDate !== undefined) assertIsoDate(paymentDate, "paymentDate");
+    if (startDate === undefined && endDate === undefined) {
+      if (paymentDate === undefined && paymentOrderId === undefined) {
+        throw new TrendyolRequestError(
+          "give `startDate` and `endDate`, or `paymentDate`, or `paymentOrderId`",
+        );
+      }
+    } else {
+      if (startDate === undefined || endDate === undefined) {
+        throw new TrendyolRequestError("`startDate` and `endDate` must be given together");
+      }
+      assertWindow(
+        { startDate, endDate },
+        { maxDays: FINANCE_MAX_WINDOW_DAYS, now: this.#client.now() },
+      );
+    }
+    if (transactionSubType !== undefined) {
+      if (endpoint !== "otherfinancials" || transactionType !== "DeductionInvoices") {
+        throw new TrendyolRequestError(
+          '`transactionSubType` is only valid with `transactionType: "DeductionInvoices"` on other financials',
+        );
+      }
+      if (transactionSubType !== "PlatformServiceFee") {
+        throw new TrendyolRequestError('`transactionSubType` must be "PlatformServiceFee"');
+      }
+    }
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(`finance/che/sellers/${this.#client.sellerId}/${endpoint}`, {
-          query: { transactionType, startDate, endDate, page, size },
+          query: {
+            transactionType,
+            transactionSubType,
+            startDate,
+            endDate,
+            paymentDate,
+            paymentOrderId,
+            page,
+            size,
+          },
         }),
       TrendyolFinancialPage,
       FINANCE_PAGING,
@@ -157,4 +241,19 @@ export class FinanceApi {
       CARGO_INVOICE_PAGING,
     );
   }
+}
+
+function normalizePaymentOrderId(value: string | number): string {
+  const id = String(value).trim();
+  if (!/^[1-9]\d*$/.test(id)) {
+    throw new TrendyolRequestError("`paymentOrderId` must be a positive integer id");
+  }
+  return id;
+}
+
+function assertIsoDate(value: string, name: string): void {
+  const valid =
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+  if (!valid) throw new TrendyolRequestError(`\`${name}\` must be a real date as yyyy-MM-dd`);
 }

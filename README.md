@@ -97,6 +97,18 @@ client.claims.iterateClaims({ claimItemStatus: "WaitingInAction" });
 client.finance.iterateSettlements({ transactionType: "Sale", startDate, endDate });
 client.finance.iterateOtherFinancials({ transactionType: "DeductionInvoices", startDate, endDate });
 
+// Payments: paid payment orders (10 per page), then the rows of one payment order without any window.
+// `paymentDate` ("yyyy-MM-dd", Istanbul) filters by payout/due date instead of transaction date.
+for await (const { page } of client.finance.iteratePaymentOrders()) {
+  for (const order of page.content) {
+    client.finance.iterateSettlements({ transactionType: "Sale", paymentOrderId: order.id });
+  }
+}
+client.finance.iterateOtherFinancials({
+  transactionType: "DeductionInvoices",
+  paymentDate: "2026-02-27",
+});
+
 // Cargo invoice lines: no window. The invoice id is the `id` of the "Kargo Fatura" row
 // of DeductionInvoices. Items arrive a few days after the shipment, so re-read recent invoices.
 client.finance.iterateCargoInvoiceItems(invoiceId);
@@ -108,7 +120,13 @@ client.finance.iterateCargoInvoiceItems(invoiceId);
 | `claims.getClaims` / `iterateClaims`          | `order/.../claims`                         | none    | 1 to 200  |
 | `finance.getSettlements` / `iterate...`       | `finance/che/.../settlements`              | 15 days | 500, 1000 |
 | `finance.getOtherFinancials` / `iterate...`   | `finance/che/.../otherfinancials`          | 15 days | 500, 1000 |
+| `finance.getPaymentOrders` / `iterate...`     | `finance/che/.../payment-order`            | none    | 1 to 10   |
 | `finance.getCargoInvoiceItems` / `iterate...` | `finance/che/.../cargo-invoice/{id}/items` | none    | 1 to 1000 |
+
+Settlements and other financials need `startDate` + `endDate`, or `paymentDate`, or `paymentOrderId`; a
+window sent alongside must still obey the 15-day and 85-day limits, and the filters combine as AND.
+`transactionSubType: "PlatformServiceFee"` is only accepted with `DeductionInvoices` (Trendyol currently
+returns all deduction rows regardless).
 
 Windows are rejected before any request when they reach back more than 85 days, the furthest
 Trendyol serves. A stored stream `nextCursor` only resumes with the same query.

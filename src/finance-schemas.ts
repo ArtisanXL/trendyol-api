@@ -46,3 +46,20 @@ export type TrendyolCargoInvoiceItem = z.infer<typeof TrendyolCargoInvoiceItem>;
 
 export const TrendyolCargoInvoicePage = nullablePagedOf(TrendyolCargoInvoiceItem);
 export type TrendyolCargoInvoicePage = z.infer<typeof TrendyolCargoInvoicePage>;
+
+// Bank, IBAN, account and region-address style fields are not listed, so z.object drops them.
+
+/** One paid payment order; `id` is the `paymentOrderId` that filters settlements and other financials. */
+export const TrendyolPaymentOrder = z.object({
+  id: anyId,
+  status: lenient(z.string()),
+  amount: lenient(z.number()),
+  /** Epoch milliseconds when the payment order was paid out. */
+  payoutDate: lenient(z.number()),
+  paymentType: lenient(z.string()),
+  regionCode: lenient(z.string()),
+});
+export type TrendyolPaymentOrder = z.infer<typeof TrendyolPaymentOrder>;
+
+export const TrendyolPaymentOrderPage = nullablePagedOf(TrendyolPaymentOrder);
+export type TrendyolPaymentOrderPage = z.infer<typeof TrendyolPaymentOrderPage>;
