@@ -141,3 +141,13 @@ export type TrendyolUnapprovedContentPage = z.infer<typeof TrendyolUnapprovedCon
 
 export const TrendyolInventoryPage = pagedOf(TrendyolInventoryItem);
 export type TrendyolInventoryPage = z.infer<typeof TrendyolInventoryPage>;
+
+export const TrendyolProductBase = z.object({
+  barcode: z.string().check(z.minLength(1)),
+  approved: lenient(z.boolean()),
+  approvedDate: lenient(z.number()),
+  archived: lenient(z.boolean()),
+  listingId: lenient(z.string()),
+  contentId: lenient(z.int()),
+});
+export type TrendyolProductBase = z.infer<typeof TrendyolProductBase>;

@@ -1,4 +1,5 @@
 import type { TrendyolClient } from "./client.ts";
+import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -9,6 +10,7 @@ import {
 import {
   TrendyolContentPage,
   TrendyolInventoryPage,
+  TrendyolProductBase,
   TrendyolUnapprovedContentPage,
 } from "./schemas.ts";
 
@@ -17,8 +19,10 @@ export class ProductsApi {
   readonly #approved: PagedListing<typeof TrendyolContentPage>;
   readonly #unapproved: PagedListing<typeof TrendyolUnapprovedContentPage>;
   readonly #inventoryAndPrice: PagedListing<typeof TrendyolInventoryPage>;
+  readonly #client: TrendyolClient;
 
   constructor(client: TrendyolClient) {
+    this.#client = client;
     const loadFrom =
       (endpoint: string) =>
       ({ page, size, nextPageToken }: PageRequest) =>
@@ -31,6 +35,19 @@ export class ProductsApi {
       loadFrom("approved/inventory-and-price"),
       TrendyolInventoryPage,
     );
+  }
+
+  /** Basic approval state of one product, looked up by barcode. */
+  async getBase(barcode: string): Promise<TrendyolProductBase> {
+    if (typeof barcode !== "string" || barcode.trim() === "") {
+      throw new TrendyolRequestError("`barcode` must not be empty");
+    }
+    const payload = await this.#client.get(
+      `product/sellers/${this.#client.sellerId}/product/${encodeURIComponent(barcode)}`,
+    );
+    const parsed = TrendyolProductBase.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
   }
 
   getApproved(request: PageRequest): Promise<TrendyolContentPage> {
