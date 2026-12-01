@@ -393,10 +393,12 @@ describe("catalog category attribute values", () => {
     await expect(
       client.catalog.getCategoryAttributeValues(1, 1, { page: -1, size: 10 }),
     ).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(() => client.catalog.iterateCategoryAttributeValues(0, 1)).toThrow(TrendyolRequestError);
-    expect(() => client.catalog.iterateCategoryAttributeValues(1, 0.5)).toThrow(
+    await expect(client.catalog.iterateCategoryAttributeValues(0, 1).next()).rejects.toBeInstanceOf(
       TrendyolRequestError,
     );
+    await expect(
+      client.catalog.iterateCategoryAttributeValues(1, 0.5).next(),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
     expect(requests).toHaveLength(0);
   });
 
