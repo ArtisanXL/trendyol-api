@@ -182,6 +182,19 @@ describe("finance", () => {
     expect(JSON.stringify(settlements)).not.toMatch(/My Store|Somewhere|123456/);
   });
 
+  it("treats null content as an empty page", async () => {
+    const { client } = setup([json({ content: null, totalPages: 0 }), json({ content: null })]);
+
+    const settlements = await client.finance.getSettlements(
+      { ...window, transactionType: "Sale" },
+      { page: 0, size: 500 },
+    );
+    const items = await client.finance.getCargoInvoiceItems("1", { page: 0, size: 500 });
+
+    expect(settlements.content).toEqual([]);
+    expect(items.content).toEqual([]);
+  });
+
   it("iterates with 500 per page by default", async () => {
     const { client, urls } = setup([
       json({ content: [row], totalPages: 2 }),

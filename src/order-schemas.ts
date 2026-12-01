@@ -69,11 +69,9 @@ export const TrendyolOrderPackage = z.object({
   cargoProviderName: lenient(z.string()),
   cargoTrackingNumber: lenient(id),
   cargoSenderNumber: lenient(id),
-  /** Trendyol may change `cargoDeci` after the fact. `deci` and `whoPays` are not reliable. */
+  /** Trendyol may change `cargoDeci` after the fact. `deci` is always 0 and `whoPays` is absent, so neither is read. */
   cargoDeci: lenient(z.number()),
-  deci: lenient(z.number()),
   boxQuantity: lenient(z.number()),
-  whoPays: lenient(z.number()),
   deliveryType: lenient(z.string()),
   agreedDeliveryDate: lenient(z.number()),
   estimatedDeliveryStartDate: lenient(z.number()),
@@ -84,13 +82,15 @@ export const TrendyolOrderPackage = z.object({
   shipmentNumber: lenient(id),
   originPackageIds: listOf(id),
   /** True UTC, unlike `orderDate`. */
-  packageHistories: listOf(z.object({ createdDate: z.number(), status: z.string() })),
-  lines: z.array(TrendyolOrderLine),
+  packageHistories: listOf(
+    z.object({ createdDate: lenient(z.number()), status: lenient(z.string()) }),
+  ),
+  lines: listOf(TrendyolOrderLine),
 });
 export type TrendyolOrderPackage = z.infer<typeof TrendyolOrderPackage>;
 
 export const TrendyolOrderStreamPage = z.object({
-  content: z.array(TrendyolOrderPackage),
+  content: listOf(TrendyolOrderPackage),
   size: z.optional(z.int()),
   hasMore: lenient(z.boolean()),
   nextCursor: lenient(z.string()),

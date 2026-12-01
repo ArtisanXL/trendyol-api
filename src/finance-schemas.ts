@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { anyId, lenient, pagedOf } from "./schemas.ts";
+import { anyId, lenient, nullablePagedOf } from "./schemas.ts";
 
 // Seller, store and address fields are not listed, so z.object drops them.
 
@@ -32,7 +32,7 @@ export const TrendyolFinancialTransaction = z.object({
 });
 export type TrendyolFinancialTransaction = z.infer<typeof TrendyolFinancialTransaction>;
 
-export const TrendyolFinancialPage = pagedOf(TrendyolFinancialTransaction);
+export const TrendyolFinancialPage = nullablePagedOf(TrendyolFinancialTransaction);
 export type TrendyolFinancialPage = z.infer<typeof TrendyolFinancialPage>;
 
 export const TrendyolCargoInvoiceItem = z.object({
@@ -44,5 +44,5 @@ export const TrendyolCargoInvoiceItem = z.object({
 });
 export type TrendyolCargoInvoiceItem = z.infer<typeof TrendyolCargoInvoiceItem>;
 
-export const TrendyolCargoInvoicePage = pagedOf(TrendyolCargoInvoiceItem);
+export const TrendyolCargoInvoicePage = nullablePagedOf(TrendyolCargoInvoiceItem);
 export type TrendyolCargoInvoicePage = z.infer<typeof TrendyolCargoInvoicePage>;

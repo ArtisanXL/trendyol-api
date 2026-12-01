@@ -128,6 +128,11 @@ export function pagedOf<I extends z.ZodMiniType>(item: I) {
   return z.object({ ...pageEnvelope, content: z.array(item) });
 }
 
+/** Like `pagedOf`, but Trendyol's `content: null` for an empty result becomes an empty array. */
+export function nullablePagedOf<I extends z.ZodMiniType>(item: I) {
+  return z.object({ ...pageEnvelope, content: listOf(item) });
+}
+
 export const TrendyolContentPage = pagedOf(TrendyolContent);
 export type TrendyolContentPage = z.infer<typeof TrendyolContentPage>;
 
