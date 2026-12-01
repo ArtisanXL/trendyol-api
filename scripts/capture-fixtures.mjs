@@ -86,6 +86,154 @@ const SOURCES = [
     },
     params: () => ({ size: 500 }),
   },
+  // ---- products-reference ----
+  {
+    name: "productsApproved",
+    file: "products-approved.ts",
+    exportName: "productsApprovedPages",
+    path: "/integration/product/sellers/{sid}/products/approved",
+    paging: "page",
+    static: true,
+    maxPages: 1,
+    paceMs: 1200,
+    params: () => ({ size: 5 }),
+  },
+  {
+    name: "productBase",
+    file: "product-base.ts",
+    exportName: "productBaseReads",
+    path: "/integration/product/sellers/{sid}/product/{parentId}",
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: {
+      source: "productsApproved",
+      rows: (windows) =>
+        windows.flatMap((w) =>
+          w.pages.flatMap((p) => (p.content ?? []).flatMap((c) => c.variants ?? [])),
+        ),
+      select: (variant) => Boolean(variant.barcode),
+      limit: 5,
+      parentId: (variant) => variant.barcode,
+    },
+    params: () => ({}),
+  },
+  {
+    name: "brands",
+    file: "brands.ts",
+    exportName: "brandPages",
+    path: "/integration/product/brands",
+    paging: "none",
+    static: true,
+    public: true,
+    paceMs: 1200,
+    variants: [
+      { key: "first", page: 0 },
+      { key: "second", page: 1 },
+      { key: "past-the-end", page: 99999 },
+    ],
+    params: (_s, _e, v) => ({ page: v.page, size: 1000 }),
+    trim: (body) => (body.brands ? { ...body, brands: body.brands.slice(0, 30) } : body),
+  },
+  {
+    name: "brandsByName",
+    file: "brands-by-name.ts",
+    exportName: "brandsByNameReads",
+    path: "/integration/product/brands/by-name",
+    paging: "none",
+    static: true,
+    public: true,
+    paceMs: 1200,
+    variants: ["Trendyol", "trendyol", "Milla", "TRENDYOLMİLLA", "zzzzqqxx"].map((name) => ({
+      key: name,
+      name,
+    })),
+    params: (_s, _e, v) => ({ name: v.name }),
+  },
+  {
+    name: "cargoProviders",
+    file: "cargo-providers.ts",
+    exportName: "cargoProviderReads",
+    path: "/integration/product/lookup/cargo-providers",
+    paging: "none",
+    static: true,
+    public: true,
+    paceMs: 1200,
+    variants: [{ key: "default" }],
+    params: () => ({}),
+  },
+  {
+    name: "categoryTree",
+    file: "category-tree.ts",
+    exportName: "categoryTreeReads",
+    path: "/integration/product/product-categories",
+    paging: "none",
+    static: true,
+    public: true,
+    paceMs: 1200,
+    variants: [
+      { key: "all" },
+      { key: "byName", name: "Saat" },
+      { key: "ae", headers: { storefrontcode: "AE" } },
+    ],
+    params: (_s, _e, v) => (v.name ? { name: v.name } : {}),
+    // The live tree is ~275 KB: keep the first 3 top-level categories and at most 2 children per node, full depth.
+    trim: (body) => {
+      const cut = (node) => ({
+        ...node,
+        subCategories: (node.subCategories ?? []).slice(0, 2).map(cut),
+      });
+      return { categories: (body.categories ?? []).slice(0, 3).map(cut) };
+    },
+  },
+  {
+    name: "categoryAttributes",
+    file: "category-attributes.ts",
+    exportName: "categoryAttributeReads",
+    path: "/integration/product/categories/{parentId}/attributes",
+    paging: "none",
+    public: true,
+    paceMs: 1200,
+    childrenOf: {
+      source: "categoryTree",
+      variant: "all",
+      rows: (windows) => {
+        const leaves = [];
+        const walk = (n) =>
+          n.subCategories?.length ? n.subCategories.forEach(walk) : leaves.push(n);
+        windows[0].pages[0].categories.forEach(walk);
+        return leaves;
+      },
+      select: () => true,
+      limit: 3,
+      parentId: (row) => row.id,
+    },
+    params: () => ({}),
+    trim: (body) => ({ ...body, categoryAttributes: (body.categoryAttributes ?? []).slice(0, 8) }),
+  },
+  {
+    name: "categoryAttributeValues",
+    file: "category-attribute-values.ts",
+    exportName: "categoryAttributeValueReads",
+    path: "/integration/product/categories/{categoryId}/attributes/{attributeId}/values",
+    paging: "page",
+    maxPages: 2,
+    public: true,
+    paceMs: 1200,
+    childrenOf: {
+      source: "categoryAttributes",
+      rows: (windows) =>
+        windows.flatMap((w) =>
+          w.pages.flatMap((p) =>
+            p.categoryAttributes.map((a) => ({ ...a, attributeId: a.attribute.id })),
+          ),
+        ),
+      select: (row) => !row.allowCustom,
+      limit: 3,
+      parentId: (row) => row.attributeId,
+      vars: (row) => ({ categoryId: row.categoryId, attributeId: row.attributeId }),
+    },
+    params: () => ({ size: 50 }),
+  },
 ];
 
 // ---- arguments and credentials ----
@@ -139,15 +287,31 @@ const headers = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const redact = (s) => s.replaceAll(sid, "<sid>");
 
-async function get(path, params, paceMs) {
+async function get(path, params, paceMs, extraHeaders) {
   await sleep(paceMs);
-  const res = await fetch(`${BASE}${path}?${new URLSearchParams(params)}`, { headers });
-  if (res.status !== 200) throw new Error(`${res.status} ${redact(path)}`);
+  let res;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(`${BASE}${path}?${new URLSearchParams(params)}`, {
+        headers: { ...headers, ...extraHeaders },
+      });
+      break;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await sleep(5000); // a dropped connection; GETs are safe to repeat
+    }
+  }
+  if (res.status !== 200) {
+    const detail = path.includes("/product/")
+      ? ` ${new URLSearchParams(params)} ${redact((await res.text()).slice(0, 200))}`
+      : "";
+    throw new Error(`${res.status} ${redact(path)}${detail}`);
+  }
   return res.json();
 }
 
 /** All pages of one query; the cursor or page number is added to the params. */
-async function fetchPages(source, path, params) {
+async function fetchPages(source, path, params, extraHeaders) {
   const pages = [];
   const limit = source.maxPages ?? 50;
   for (let i = 0; i < limit; i++) {
@@ -155,8 +319,10 @@ async function fetchPages(source, path, params) {
     if (source.paging === "cursor" && i > 0)
       query = { ...params, nextCursor: pages[i - 1].nextCursor };
     if (source.paging === "page") query = { ...params, page: i };
-    const body = await get(path, query, source.paceMs);
-    pages.push(body);
+    const body = await get(path, query, source.paceMs, extraHeaders);
+    if (source.static)
+      console.error(`${source.name}: ${JSON.stringify(body).length} response bytes`);
+    pages.push(source.trim ? source.trim(body) : body);
     if (source.paging === "none") return pages;
     const more =
       source.paging === "cursor"
@@ -181,12 +347,18 @@ for (const source of SOURCES) {
     if (!parent)
       throw new Error(`${source.name} needs ${source.childrenOf.source} in the same run`);
     const windows = source.childrenOf.variant ? parent[source.childrenOf.variant] : parent;
-    const rows = windows.flatMap((w) => w.pages.flatMap((p) => p.content ?? []));
+    // `rows` overrides how parent rows are found (default: every `content` entry); `vars` adds named path
+    // placeholders; `limit` caps how many parents are followed.
+    const rows = source.childrenOf.rows
+      ? source.childrenOf.rows(windows)
+      : windows.flatMap((w) => w.pages.flatMap((p) => p.content ?? []));
     raw[source.name] = [];
-    for (const row of rows.filter(source.childrenOf.select)) {
+    for (const row of rows.filter(source.childrenOf.select).slice(0, source.childrenOf.limit)) {
       const parentId = source.childrenOf.parentId(row);
-      const pages = await fetchPages(source, fill(source.path, { parentId }), source.params());
-      raw[source.name].push({ parentId, pages });
+      const vars = source.childrenOf.vars?.(row) ?? {};
+      const path = fill(source.path, { parentId: encodeURIComponent(parentId), ...vars });
+      const pages = await fetchPages(source, path, source.params(), source.headers);
+      raw[source.name].push({ parentId, ...vars, pages });
     }
     continue;
   }
@@ -194,7 +366,8 @@ for (const source of SOURCES) {
   const captureWindows = async (variant) => {
     if (source.static) {
       const params = source.params(undefined, undefined, variant);
-      return [{ params, pages: await fetchPages(source, fill(source.path, variant), params) }];
+      const pages = await fetchPages(source, fill(source.path, variant), params, variant?.headers);
+      return [{ params, pages }];
     }
     const windows = [];
     const count = Math.ceil(days / source.windowDays);
@@ -247,6 +420,7 @@ const ID_KEYS = new Set([
   "customerId",
   "parentId",
   "timeSlotId",
+  "listingId",
 ]);
 const NAME_KEYS = new Set(["productName"]);
 const LINK_KEYS = new Set(["cargoTrackingLink", "invoiceLink"]);
@@ -308,9 +482,16 @@ function sanitize(v, key) {
   return v;
 }
 
-// Two passes: the first registers every id, so free text in the second can reuse the same pseudonyms.
-sanitize(raw);
-const clean = sanitize(raw);
+// Sources flagged `public` hold reference data (brands, categories, cargo providers): real names and ids are
+// kept, and they never register pseudonyms. Two passes over the rest: the first registers every id, so free
+// text in the second can reuse the same pseudonyms.
+const isPublic = (name) => SOURCES.find((s) => s.name === name)?.public === true;
+const sanitizeAll = () =>
+  Object.fromEntries(
+    Object.entries(raw).map(([name, data]) => [name, isPublic(name) ? data : sanitize(data)]),
+  );
+sanitizeAll();
+const clean = sanitizeAll();
 
 // Leak check before anything is written.
 const all = JSON.stringify(clean);
@@ -318,7 +499,11 @@ const leaks = [sid, ...[...fakes.keys()].filter((k) => k.length > 5)].filter((x)
   all.includes(`${x}`),
 );
 if (leaks.length) throw new Error(`sanitizer leak: ${leaks.length} original values remain`);
-if (/@[a-z0-9-]+\.[a-z]/i.test(all)) throw new Error("sanitizer leak: e-mail-like value remains");
+for (const [name, data] of Object.entries(clean)) {
+  if (requested && !requested.has(name)) continue; // unwritten parents are discarded
+  const email = JSON.stringify(data).match(/[^"\s]{0,20}@[a-z0-9-]+\.[a-z][^"\s]{0,10}/i);
+  if (email) throw new Error(`sanitizer leak: e-mail-like value remains in ${name}: ${email[0]}`);
+}
 
 const header = `// Sanitized capture of live Trendyol responses (read-only GETs, captured ${new Date(end).toISOString().slice(0, 10)})
 // by scripts/capture-fixtures.mjs. Kept exactly: response shape, field names, amounts, rates, VAT rates,
