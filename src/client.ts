@@ -1,3 +1,4 @@
+import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
 import {
   TrendyolApiError,
@@ -71,6 +72,7 @@ export class TrendyolClient {
   readonly orders: OrdersApi = new OrdersApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
   readonly finance: FinanceApi = new FinanceApi(this);
+  readonly catalog: CatalogApi = new CatalogApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;

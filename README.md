@@ -64,6 +64,7 @@ client.products.iterateApproved({ start: savedCursor });
 | `getApproved` / `iterateApproved`                                   | `products/approved`                     |
 | `getUnapproved` / `iterateUnapproved`                               | `products/unapproved`                   |
 | `getApprovedInventoryAndPrice` / `iterateApprovedInventoryAndPrice` | `products/approved/inventory-and-price` |
+| `getBase(barcode)`                                                  | `product/{barcode}`                     |
 
 The maximum page size is 100. Iterators fail rather than silently lose data when Trendyol returns
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
@@ -117,6 +118,35 @@ Trendyol quirks worth knowing: `orderDate` is Istanbul wall-clock time encoded a
 ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistories[].createdDate` is
 true UTC. Money fields on a line are per unit. A package returned after delivery stays `Delivered`;
 only claims show the return.
+
+### Catalog reference data
+
+`client.catalog` reads the reference data needed to create products: brands, categories, category
+attributes and cargo providers. All are `GET`s and public data.
+
+| Method                                            | Endpoint                                         | Notes                                        |
+| ------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
+| `getBrands` / `iterateBrands`                     | `product/brands`                                 | `size` 1 to 2000, no total, short page = end |
+| `getBrandsByName(name)`                           | `product/brands/by-name`                         | at most 20 matches                           |
+| `getCategoryTree({ name })`                       | `product/product-categories`                     | recursive `subCategories`, about 275 KB      |
+| `getCategoryAttributes(categoryId, { required })` | `product/categories/{id}/attributes`             |                                              |
+| `getCategoryAttributeValues` / `iterate...`       | `product/categories/{id}/attributes/{id}/values` | `size` 1 to 1000, `totalPages` given         |
+| `getCargoProviders()`                             | `product/lookup/cargo-providers`                 |                                              |
+
+The `storefrontCode` and `acceptLanguage` options (headers `storefrontcode` and `Accept-Language`)
+select another storefront and language; the Turkish storefront always answers in Turkish.
+
+```ts
+const providers = await client.catalog.getCargoProviders();
+const tree = await client.catalog.getCategoryTree({ name: "Saat" });
+for await (const { page } of client.catalog.iterateCategoryAttributeValues(387, 15)) {
+  console.log(page.content);
+}
+```
+
+The brand list is alphabetical and holds well over a million brands, so `iterateBrands` is bounded by
+`maxPages` (default 5000); raise it, or search with `getBrandsByName`, for a deliberate full walk.
+Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
 
 ### Rate limits
 
