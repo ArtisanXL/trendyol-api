@@ -24,8 +24,32 @@ export interface PageResult<T> {
   page: T;
 }
 
+export interface PagingRules {
+  /** Largest accepted page size. Default `MAX_PAGE_SIZE`. */
+  maxSize?: number;
+  /** When set, only these page sizes are accepted. */
+  allowedSizes?: readonly number[];
+  /** Whether Trendyol switches to page tokens past `PAGE_TOKEN_THRESHOLD`. Default true. */
+  pageTokens?: boolean;
+  /** Page size used by `iterate` when none is given. Default `maxSize`. */
+  defaultSize?: number;
+}
+
+type ResolvedRules = Required<Omit<PagingRules, "allowedSizes">> &
+  Pick<PagingRules, "allowedSizes">;
+
+function resolveRules(rules: PagingRules = {}): ResolvedRules {
+  const maxSize = rules.maxSize ?? MAX_PAGE_SIZE;
+  return {
+    maxSize,
+    pageTokens: rules.pageTokens ?? true,
+    defaultSize: rules.defaultSize ?? maxSize,
+    ...(rules.allowedSizes && { allowedSizes: rules.allowedSizes }),
+  };
+}
+
 export interface IterateOptions {
-  /** Defaults to `MAX_PAGE_SIZE`. */
+  /** Defaults to the endpoint's default size, normally its maximum. */
   size?: number;
   /** Upper bound on pages fetched in one iteration; exceeding it throws a malformed-response error. */
   maxPages?: number;
@@ -50,31 +74,36 @@ export interface PagedListing<S extends z.ZodMiniType<PagedContent>> {
 export function pagedListing<S extends z.ZodMiniType<PagedContent>>(
   load: (request: PageRequest) => Promise<unknown>,
   schema: S,
+  pagingRules?: PagingRules,
 ): PagedListing<S> {
+  const rules = resolveRules(pagingRules);
   async function get(request: PageRequest): Promise<z.output<S>> {
-    validatePageRequest(request);
+    validatePageRequest(request, rules);
     const parsed = schema.safeParse(await load(request));
     if (!parsed.success) throw new TrendyolMalformedResponseError();
     return parsed.data;
   }
-  return { get, iterate: (options) => iteratePages(get, options) };
+  return { get, iterate: (options) => iteratePages(get, rules, options) };
 }
 
-function needsPageToken(page: number, size: number): boolean {
-  return (page + 1) * size > PAGE_TOKEN_THRESHOLD;
+function needsPageToken(page: number, size: number, rules: ResolvedRules): boolean {
+  return rules.pageTokens && (page + 1) * size > PAGE_TOKEN_THRESHOLD;
 }
 
-function validatePageRequest(request: PageRequest): void {
+function validatePageRequest(request: PageRequest, rules: ResolvedRules): void {
   if (!Number.isInteger(request.page) || request.page < 0) {
     throw new TrendyolRequestError("`page` must be a non-negative integer");
   }
-  if (!Number.isInteger(request.size) || request.size < 1 || request.size > MAX_PAGE_SIZE) {
-    throw new TrendyolRequestError(`\`size\` must be an integer from 1 to ${MAX_PAGE_SIZE}`);
+  if (!Number.isInteger(request.size) || request.size < 1 || request.size > rules.maxSize) {
+    throw new TrendyolRequestError(`\`size\` must be an integer from 1 to ${rules.maxSize}`);
+  }
+  if (rules.allowedSizes && !rules.allowedSizes.includes(request.size)) {
+    throw new TrendyolRequestError(`\`size\` must be one of ${rules.allowedSizes.join(", ")}`);
   }
   if (request.nextPageToken === "") {
     throw new TrendyolRequestError("`nextPageToken` must not be empty");
   }
-  if (request.nextPageToken === undefined && needsPageToken(request.page, request.size)) {
+  if (request.nextPageToken === undefined && needsPageToken(request.page, request.size, rules)) {
     throw new TrendyolRequestError(
       `\`nextPageToken\` is required once page * size reaches ${PAGE_TOKEN_THRESHOLD}`,
     );
@@ -83,11 +112,12 @@ function validatePageRequest(request: PageRequest): void {
 
 async function* iteratePages<T extends PagedContent>(
   fetchPage: (request: PageRequest) => Promise<T>,
+  rules: ResolvedRules,
   options: IterateOptions = {},
 ): AsyncGenerator<PageResult<T>> {
-  const size = options.size ?? MAX_PAGE_SIZE;
+  const size = options.size ?? rules.defaultSize;
   let cursor: PageCursor = options.start ?? { page: 0 };
-  validatePageRequest({ ...cursor, size });
+  validatePageRequest({ ...cursor, size }, rules);
 
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
   const seenTokens = new Set<string>();
@@ -109,7 +139,7 @@ async function* iteratePages<T extends PagedContent>(
 
     let nextCursor: PageCursor | undefined;
     if (!finished) {
-      if (needsPageToken(nextPage, size)) {
+      if (needsPageToken(nextPage, size, rules)) {
         if (page.nextPageToken === undefined || seenTokens.has(page.nextPageToken)) {
           throw new TrendyolMalformedResponseError();
         }
@@ -120,6 +150,53 @@ async function* iteratePages<T extends PagedContent>(
       }
     }
 
+    yield { cursor, nextCursor, page };
+    if (nextCursor === undefined) return;
+    if (fetched >= maxPages) throw new TrendyolMalformedResponseError();
+    cursor = nextCursor;
+  }
+}
+
+export interface StreamContent {
+  content: unknown[];
+  hasMore?: boolean | undefined;
+  nextCursor?: string | undefined;
+}
+
+export interface StreamResult<T> {
+  /** The cursor this page was loaded with; undefined for the first page. */
+  cursor: string | undefined;
+  /** Where to continue, or undefined when this was the last page. Only valid with the same filters. */
+  nextCursor: string | undefined;
+  page: T;
+}
+
+export interface StreamIterateOptions {
+  /** Upper bound on pages fetched in one iteration; exceeding it throws a malformed-response error. */
+  maxPages?: number;
+  /** Resume from a `nextCursor` returned by an earlier iteration with the same filters. */
+  start?: string;
+}
+
+export async function* iterateStream<T extends StreamContent>(
+  fetchPage: (cursor: string | undefined) => Promise<T>,
+  options: StreamIterateOptions = {},
+): AsyncGenerator<StreamResult<T>> {
+  const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
+  if (options.start === "") throw new TrendyolRequestError("`start` must not be empty");
+  const seen = new Set<string>();
+  let cursor = options.start;
+  if (cursor !== undefined) seen.add(cursor);
+
+  for (let fetched = 1; ; fetched++) {
+    const page = await fetchPage(cursor);
+    let nextCursor: string | undefined;
+    if (page.hasMore === true) {
+      // A missing or repeated cursor would loop forever or skip data; fail instead.
+      if (!page.nextCursor || seen.has(page.nextCursor)) throw new TrendyolMalformedResponseError();
+      seen.add(page.nextCursor);
+      nextCursor = page.nextCursor;
+    }
     yield { cursor, nextCursor, page };
     if (nextCursor === undefined) return;
     if (fetched >= maxPages) throw new TrendyolMalformedResponseError();
