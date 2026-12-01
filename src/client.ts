@@ -9,6 +9,7 @@ import {
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
 } from "./errors.ts";
+import { ProductsApi } from "./products.ts";
 import { DEFAULT_RATE_LIMIT, Pacer, type RateLimit } from "./rate-limit.ts";
 
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
@@ -61,6 +62,7 @@ export interface RequestOptions {
 
 export class TrendyolClient {
   readonly sellerId: string;
+  readonly products: ProductsApi = new ProductsApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;
