@@ -1,3 +1,4 @@
+import { ClaimsApi } from "./claims.ts";
 import {
   TrendyolApiError,
   TrendyolConfigError,
@@ -9,6 +10,8 @@ import {
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
 } from "./errors.ts";
+import { FinanceApi } from "./finance.ts";
+import { OrdersApi } from "./orders.ts";
 import { ProductsApi } from "./products.ts";
 import { DEFAULT_RATE_LIMIT, Pacer, type RateLimit } from "./rate-limit.ts";
 
@@ -65,6 +68,9 @@ export interface RequestOptions {
 export class TrendyolClient {
   readonly sellerId: string;
   readonly products: ProductsApi = new ProductsApi(this);
+  readonly orders: OrdersApi = new OrdersApi(this);
+  readonly claims: ClaimsApi = new ClaimsApi(this);
+  readonly finance: FinanceApi = new FinanceApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;

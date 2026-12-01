@@ -33,6 +33,8 @@ export interface PagingRules {
   pageTokens?: boolean;
   /** Page size used by `iterate` when none is given. Default `maxSize`. */
   defaultSize?: number;
+  /** Whether the response `size` echoes the requested size. Some endpoints report the item count. Default true. */
+  echoesSize?: boolean;
 }
 
 type ResolvedRules = Required<Omit<PagingRules, "allowedSizes">> &
@@ -44,6 +46,7 @@ function resolveRules(rules: PagingRules = {}): ResolvedRules {
     maxSize,
     pageTokens: rules.pageTokens ?? true,
     defaultSize: rules.defaultSize ?? maxSize,
+    echoesSize: rules.echoesSize ?? true,
     ...(rules.allowedSizes && { allowedSizes: rules.allowedSizes }),
   };
 }
@@ -126,7 +129,8 @@ async function* iteratePages<T extends PagedContent>(
   for (let fetched = 1; ; fetched++) {
     const page = await fetchPage({ ...cursor, size });
     // A silently smaller page size would change what a short page means; fail instead of losing data.
-    if (page.size !== undefined && page.size < size) throw new TrendyolMalformedResponseError();
+    if (rules.echoesSize && page.size !== undefined && page.size < size)
+      throw new TrendyolMalformedResponseError();
     const nextPage = cursor.page + 1;
     // An empty page while totalPages promises more is a Trendyol hiccup, not the end of the catalogue.
     // Only totalPages is trusted: it is unproven whether totalElements counts contents or variants.

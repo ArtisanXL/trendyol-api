@@ -163,6 +163,16 @@ describe("pagedListing paging rules", () => {
     await expect(listing.get({ page: 50, size: 500 })).resolves.toEqual({ content: [] });
   });
 
+  it("does not compare the response size when it is not an echo", async () => {
+    const listing = pagedListing(
+      async () => ({ content: items(1), size: 1, totalPages: 1 }),
+      schema,
+      { ...rules, echoesSize: false },
+    );
+
+    await expect(collect(listing.iterate())).resolves.toHaveLength(1);
+  });
+
   it("iterates with the default size and no tokens", async () => {
     const requests: PageRequest[] = [];
     const listing = pagedListing(
