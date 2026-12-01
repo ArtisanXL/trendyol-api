@@ -18,6 +18,10 @@
 // query for one window; `variants` repeats a source per value (e.g. transactionType); `childrenOf` fetches one
 // sub-resource per parent row instead of windows. New id-like fields must be added to ID_KEYS, and new personal
 // fields must match PERSONAL_KEY, or the leak check below stops the write.
+// Reference data and single reads: `static: true` captures one query (per variant) without date windows, stored
+// as a one-element array of { params, pages } like a windowed source; `paging: "none"` makes exactly one request
+// per query; `maxPages` caps the pages kept per query (reference lists can be huge). `childrenOf` parents are
+// captured automatically but only written when named in --only, so a child run never overwrites the parent file.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -98,7 +102,19 @@ const args = Object.fromEntries(
 );
 if (!args.out) throw new Error("--out <fixtures dir> is required");
 const days = Number(args.days ?? 85);
-const only = args.only ? new Set(args.only.split(",")) : null;
+const requested = args.only ? new Set(args.only.split(",")) : null;
+const only = requested && new Set(requested);
+// A child source needs its parent captured in the same run, so parents join the run automatically.
+for (let grown = true; only && grown; ) {
+  grown = false;
+  for (const source of SOURCES) {
+    const parent = source.childrenOf?.source;
+    if (only.has(source.name) && parent && !only.has(parent)) {
+      only.add(parent);
+      grown = true;
+    }
+  }
+}
 
 const fileKeys = {};
 if (args["keys-file"]) {
@@ -133,19 +149,22 @@ async function get(path, params, paceMs) {
 /** All pages of one query; the cursor or page number is added to the params. */
 async function fetchPages(source, path, params) {
   const pages = [];
-  for (let i = 0; i < 50; i++) {
+  const limit = source.maxPages ?? 50;
+  for (let i = 0; i < limit; i++) {
     let query = params;
     if (source.paging === "cursor" && i > 0)
       query = { ...params, nextCursor: pages[i - 1].nextCursor };
     if (source.paging === "page") query = { ...params, page: i };
     const body = await get(path, query, source.paceMs);
     pages.push(body);
+    if (source.paging === "none") return pages;
     const more =
       source.paging === "cursor"
         ? body.hasMore && body.nextCursor
         : i + 1 < (body.totalPages ?? 0) && (body.content?.length ?? 0) > 0;
     if (!more) return pages;
   }
+  if (source.maxPages) return pages;
   throw new Error(`more than 50 pages for ${redact(path)}`);
 }
 
@@ -173,6 +192,10 @@ for (const source of SOURCES) {
   }
 
   const captureWindows = async (variant) => {
+    if (source.static) {
+      const params = source.params(undefined, undefined, variant);
+      return [{ params, pages: await fetchPages(source, fill(source.path, variant), params) }];
+    }
     const windows = [];
     const count = Math.ceil(days / source.windowDays);
     for (let i = 0, wEnd = end; i < count; i++, wEnd -= source.windowDays * DAY) {
@@ -305,7 +328,7 @@ const header = `// Sanitized capture of live Trendyol responses (read-only GETs,
 // by exactly 104 weeks. Category names and amounts are real; no customer or store is identifiable.
 `;
 for (const source of SOURCES) {
-  if (!(source.name in clean)) continue;
+  if (!(source.name in clean) || (requested && !requested.has(source.name))) continue;
   writeFileSync(
     join(args.out, source.file),
     `${header}export const ${source.exportName} = ${JSON.stringify(clean[source.name], null, 2)};\n`,
