@@ -331,3 +331,77 @@ describe("pagination", () => {
     );
   });
 });
+
+describe("products getBase", () => {
+  const base = {
+    barcode: "B-1",
+    approved: true,
+    approvedDate: 1763622556000,
+    archived: false,
+    listingId: "a089a30e",
+    contentId: 9511264,
+    internalFlag: 1,
+  };
+
+  it("reads one product by barcode and drops unlisted fields", async () => {
+    const { client, urls } = setup([json(base)]);
+
+    const result = await client.products.getBase("B-1");
+
+    expect(urls[0]?.pathname).toBe("/integration/product/sellers/123456/product/B-1");
+    expect(urls[0]?.search).toBe("");
+    expect(result).toEqual({
+      barcode: "B-1",
+      approved: true,
+      approvedDate: 1763622556000,
+      archived: false,
+      listingId: "a089a30e",
+      contentId: 9511264,
+    });
+  });
+
+  it("URL-encodes the barcode as one path segment", async () => {
+    const { client, urls } = setup([json({ barcode: "a/b c?#%" })]);
+
+    await client.products.getBase("a/b c?#%");
+
+    expect(urls[0]?.pathname).toBe(
+      "/integration/product/sellers/123456/product/a%2Fb%20c%3F%23%25",
+    );
+    expect(urls[0]?.search).toBe("");
+    expect(urls[0]?.hash).toBe("");
+  });
+
+  it("tolerates missing and null fields", async () => {
+    const { client } = setup([
+      json({ barcode: "B-2", approved: false, approvedDate: null, listingId: null }),
+    ]);
+
+    const result = await client.products.getBase("B-2");
+
+    expect(result.approved).toBe(false);
+    expect(result.approvedDate).toBeUndefined();
+    expect(result.listingId).toBeUndefined();
+    expect(result.contentId).toBeUndefined();
+  });
+
+  it("rejects an empty barcode before any request", async () => {
+    const { client, urls } = setup([]);
+
+    for (const barcode of ["", "   "]) {
+      await expect(client.products.getBase(barcode)).rejects.toBeInstanceOf(TrendyolRequestError);
+    }
+    expect(urls).toHaveLength(0);
+  });
+
+  it("rejects a body that is not an object", async () => {
+    const { client } = setup([json("oops"), json(null)]);
+
+    await expect(client.products.getBase("B")).rejects.toBeInstanceOf(
+      TrendyolMalformedResponseError,
+    );
+    await expect(client.products.getBase("B")).rejects.toBeInstanceOf(
+      TrendyolMalformedResponseError,
+    );
+  });
+});

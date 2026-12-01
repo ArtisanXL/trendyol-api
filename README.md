@@ -9,8 +9,8 @@ Built on the platform `fetch` with [`zod`](https://zod.dev) (`zod/mini`) as its 
 dependency, ESM only.
 
 > **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and
-> validated product reads are in place. More typed resources (orders, ...) are being added; until
-> then, call any endpoint with `client.request()`. Minor versions may contain breaking changes
+> validated read-only access to products, order packages, claims and finance records are in place.
+> Anything else can be called with `client.request()`. Minor versions may contain breaking changes
 > before 1.0.
 
 ## Install
@@ -64,14 +64,170 @@ client.products.iterateApproved({ start: savedCursor });
 | `getApproved` / `iterateApproved`                                   | `products/approved`                     |
 | `getUnapproved` / `iterateUnapproved`                               | `products/unapproved`                   |
 | `getApprovedInventoryAndPrice` / `iterateApprovedInventoryAndPrice` | `products/approved/inventory-and-price` |
+| `getBase(barcode)`                                                  | `product/{barcode}`                     |
 
 The maximum page size is 100. Iterators fail rather than silently lose data when Trendyol returns
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
 repeated page token, or more than `maxPages` (default 5000) pages.
 
+### Orders, claims and finance
+
+Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
+addresses, identity and tax numbers) because those fields are not part of the returned types.
+Statuses are plain strings: Trendyol sends statuses its documentation does not list.
+
+```ts
+// Order packages by last modification. Window of at most 14 days, no older than 85 days.
+// Calls are spaced 5 seconds apart. The paged v2 order endpoint (10,000 record cap) is not offered.
+for await (const { page, nextCursor } of client.orders.iteratePackagesStream({
+  lastModifiedStartDate: from,
+  lastModifiedEndDate: to,
+  packageItemStatuses: ["Created", "Shipped"], // optional; without it cancelled packages are included too
+})) {
+  for (const pkg of page.content) {
+    // pkg.lines[].discountDetails lists every unit with its own lineItemId
+  }
+}
+
+// Claims. Trendyol's docs disagree on whether the dates mean creation or modification,
+// so also scan by claimItemStatus.
+client.claims.iterateClaims({ startDate, endDate });
+client.claims.iterateClaims({ claimItemStatus: "WaitingInAction" });
+
+// Accounting. Window of at most 15 days.
+client.finance.iterateSettlements({ transactionType: "Sale", startDate, endDate });
+client.finance.iterateOtherFinancials({ transactionType: "DeductionInvoices", startDate, endDate });
+
+// Payments: paid payment orders (10 per page), then the rows of one payment order without any window.
+// `paymentDate` ("yyyy-MM-dd", Istanbul) filters by payout/due date instead of transaction date.
+for await (const { page } of client.finance.iteratePaymentOrders()) {
+  for (const order of page.content) {
+    client.finance.iterateSettlements({ transactionType: "Sale", paymentOrderId: order.id });
+  }
+}
+client.finance.iterateOtherFinancials({
+  transactionType: "DeductionInvoices",
+  paymentDate: "2026-02-27",
+});
+
+// Cargo invoice lines: no window. The invoice id is the `id` of the "Kargo Fatura" row
+// of DeductionInvoices. Items arrive a few days after the shipment, so re-read recent invoices.
+client.finance.iterateCargoInvoiceItems(invoiceId);
+```
+
+| Method                                        | Endpoint                                   | Window  | Page size |
+| --------------------------------------------- | ------------------------------------------ | ------- | --------- |
+| `orders.getPackagesStream` / `iterate...`     | `order/.../orders/stream` (cursor)         | 14 days | 1 to 200  |
+| `claims.getClaims` / `iterateClaims`          | `order/.../claims`                         | none    | 1 to 200  |
+| `finance.getSettlements` / `iterate...`       | `finance/che/.../settlements`              | 15 days | 500, 1000 |
+| `finance.getOtherFinancials` / `iterate...`   | `finance/che/.../otherfinancials`          | 15 days | 500, 1000 |
+| `finance.getPaymentOrders` / `iterate...`     | `finance/che/.../payment-order`            | none    | 1 to 10   |
+| `finance.getCargoInvoiceItems` / `iterate...` | `finance/che/.../cargo-invoice/{id}/items` | none    | 1 to 1000 |
+
+Settlements and other financials need `startDate` + `endDate`, or `paymentDate`, or `paymentOrderId`; a
+window sent alongside must still obey the 15-day and 85-day limits, and the filters combine as AND.
+`transactionSubType: "PlatformServiceFee"` is only accepted with `DeductionInvoices` (Trendyol currently
+returns all deduction rows regardless).
+
+Windows are rejected before any request when they reach back more than 85 days, the furthest
+Trendyol serves. A stored stream `nextCursor` only resumes with the same query.
+
+Trendyol quirks worth knowing: `orderDate` is Istanbul wall-clock time encoded as UTC, three hours
+ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistories[].createdDate` is
+true UTC. Money fields on a line are per unit. A package returned after delivery stays `Delivered`;
+only claims show the return.
+
+### Claim extras
+
+```ts
+// Status history of one claim item (the `id` of an entry in a claim's `claimItems`).
+// Who made each change is not returned: Trendyol puts names and e-mail addresses there.
+const audits = await client.claims.getClaimItemAudits(claimItemId);
+
+// Reasons a seller can give when disputing a claim.
+const reasons = await client.claims.getClaimIssueReasons();
+
+// Trendyol Express compensation tickets. Dates are optional but must come as a pair.
+for await (const { page } of client.claims.iterateCompensationTickets({ startDate, endDate })) {
+  for (const ticket of page.content) {
+    // ticket.currentState, ticket.totalItemsAmount, ticket.itemDetails[]
+  }
+}
+```
+
+| Method                                         | Endpoint                            | Page size |
+| ---------------------------------------------- | ----------------------------------- | --------- |
+| `claims.getClaimItemAudits`                    | `order/.../claims/items/{id}/audit` | none      |
+| `claims.getClaimIssueReasons`                  | `order/claim-issue-reasons`         | none      |
+| `claims.getCompensationTickets` / `iterate...` | `tex/compensation/.../tickets`      | 1 to 200  |
+
+The compensation endpoint answers `{ data, totalCount }`, exposed here as `content` and
+`totalElements`. Trendyol's docs say both 100 and 200 for the page size and give no window limit; the
+test account has no tickets, so these limits could not be verified live and the client only rejects
+reversed or non-integer dates.
+
+### Seller account and address reference
+
+```ts
+const { supplierAddresses, defaultShipmentAddress } = await client.seller.getAddresses();
+const webhooks = await client.seller.getWebhooks();
+
+const cities = await client.location.getTurkeyCities();
+const districts = await client.location.getTurkeyDistricts(cities[0].id);
+const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id, districts[0].id);
+```
+
+| Method                                                                | Endpoint                                                          |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `seller.getAddresses({ storefrontCode? })`                            | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
+| `seller.getWebhooks()`                                                | `webhook/sellers/{id}/webhooks`                                   |
+| `location.getCountries()`                                             | `member/countries`                                                |
+| `location.getTurkeyCities()`                                          | `member/countries/domestic/TR/cities`                             |
+| `location.getTurkeyDistricts(cityCode)`                               | `.../TR/cities/{cityCode}/districts`                              |
+| `location.getTurkeyNeighborhoods(cityCode, districtCode)`             | `.../TR/cities/{cityCode}/districts/{districtCode}/neighborhoods` |
+| `location.getCitiesByCountry(countryCode)`                            | `member/countries/{CC}/cities` (GULF and CEE)                     |
+| `location.getDistrictsByCity(countryCode, cityId)`                    | `member/countries/{CC}/cities/{cityId}/districts`                 |
+| `location.getAzerbaijanCities()` / `getAzerbaijanDistricts(cityCode)` | `member/countries/domestic/AZ/cities[/{cityCode}/districts]`      |
+
+`getAddresses` returns only address ids and type flags; address lines, city, district, postal code,
+contact and tax details are dropped. `getWebhooks` returns id, dates, status, authentication type and
+subscribed statuses; the callback URL and every credential are dropped. The `cityCode` and
+`districtCode` arguments are the `id` values from the previous level, not the `code` field. Codes are
+validated before any request. The country-level city lists can be large (several MB for some
+countries), so the default 20 MB response limit applies.
+
+### Catalog reference data
+
+`client.catalog` reads the reference data needed to create products: brands, categories, category
+attributes and cargo providers. All are `GET`s and public data.
+
+| Method                                            | Endpoint                                         | Notes                                        |
+| ------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
+| `getBrands` / `iterateBrands`                     | `product/brands`                                 | `size` 1 to 2000, no total, short page = end |
+| `getBrandsByName(name)`                           | `product/brands/by-name`                         | at most 20 matches                           |
+| `getCategoryTree({ name })`                       | `product/product-categories`                     | recursive `subCategories`, about 275 KB      |
+| `getCategoryAttributes(categoryId, { required })` | `product/categories/{id}/attributes`             |                                              |
+| `getCategoryAttributeValues` / `iterate...`       | `product/categories/{id}/attributes/{id}/values` | `size` 1 to 1000, `totalPages` given         |
+| `getCargoProviders()`                             | `product/lookup/cargo-providers`                 |                                              |
+
+The `storefrontCode` and `acceptLanguage` options (headers `storefrontcode` and `Accept-Language`)
+select another storefront and language; the Turkish storefront always answers in Turkish.
+
+```ts
+const providers = await client.catalog.getCargoProviders();
+const tree = await client.catalog.getCategoryTree({ name: "Saat" });
+for await (const { page } of client.catalog.iterateCategoryAttributeValues(387, 15)) {
+  console.log(page.content);
+}
+```
+
+The brand list is alphabetical and holds well over a million brands, so `iterateBrands` is bounded by
+`maxPages` (default 5000); raise it, or search with `getBrandsByName`, for a deliberate full walk.
+Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
+
 ### Rate limits
 
-Every endpoint is paced to Trendyol's 50 requests per 10 seconds. A `429` is retried up to
+Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stream additionally waits 5 seconds between calls). A `429` is retried up to
 `maxRetries` times, waiting for `Retry-After` when present and using exponential backoff with
 jitter otherwise (capped at 30 seconds). When retries run out, `TrendyolRateLimitError` is thrown.
 
@@ -100,7 +256,7 @@ Every error extends `TrendyolError` and carries a stable `code`.
 | Class                            | `code`               | When                                                                 |
 | -------------------------------- | -------------------- | -------------------------------------------------------------------- |
 | `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                             |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging input, rejected before any request.                       |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.        |
 | `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `url`, `body`. |
 | `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                   |
 | `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                 |
@@ -120,6 +276,17 @@ rejects with the signal's reason unchanged.
 pnpm install
 pnpm verify   # typecheck, lint, test, build
 ```
+
+Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
+(read-only `GET`s, run by hand, never in CI):
+
+```bash
+node scripts/capture-fixtures.mjs --out test/fixtures/live --keys-file /path/to/keys
+pnpm format
+```
+
+The keys file holds `SUPPLIER_ID`, `API_KEY` and `API_SECRET` lines (or use the `TRENDYOL_*`
+environment variables). Credentials are never printed.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Release notes live in [CHANGELOG.md](CHANGELOG.md) and
 GitHub Releases, both generated automatically from Conventional Commits.
