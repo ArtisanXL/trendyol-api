@@ -58,6 +58,8 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`. */
+  minIntervalMs?: number;
 }
 
 export class TrendyolClient {
@@ -73,6 +75,7 @@ export class TrendyolClient {
   readonly #fetch: typeof globalThis.fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #random: () => number;
+  readonly #now: () => number;
 
   constructor(options: TrendyolClientOptions) {
     const sellerId = String(options.sellerId).trim();
@@ -110,9 +113,13 @@ export class TrendyolClient {
     this.#sleep =
       options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.#random = options.random ?? Math.random;
-    this.#pacer = rateLimit
-      ? new Pacer(rateLimit, options.now ?? Date.now, this.#sleep)
-      : undefined;
+    this.#now = options.now ?? Date.now;
+    this.#pacer = rateLimit ? new Pacer(rateLimit, this.#now, this.#sleep) : undefined;
+  }
+
+  /** Epoch milliseconds from the injected clock. */
+  now(): number {
+    return this.#now();
   }
 
   async request<T = unknown>(
@@ -136,7 +143,7 @@ export class TrendyolClient {
 
     for (let retry = 0; ; retry++) {
       options.signal?.throwIfAborted();
-      await this.#pacer?.acquire(pacingKey);
+      await this.#pacer?.acquire(pacingKey, options.minIntervalMs);
       options.signal?.throwIfAborted();
 
       const timeout = AbortSignal.timeout(this.#timeoutMs);

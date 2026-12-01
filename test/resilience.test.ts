@@ -300,6 +300,19 @@ describe("pacing", () => {
     expect(sleeps).toEqual([1000, 9000]);
   });
 
+  it("spaces calls by minIntervalMs per endpoint", async () => {
+    const { client, sleeps, advance } = setup([ok(), ok(), ok(), ok()]);
+
+    await client.get("a", { minIntervalMs: 5000 });
+    advance(2000);
+    await client.get("a", { minIntervalMs: 5000 });
+    await client.get("b", { minIntervalMs: 5000 });
+    advance(5000);
+    await client.get("a", { minIntervalMs: 5000 });
+
+    expect(sleeps).toEqual([3000]);
+  });
+
   it("can be disabled", async () => {
     const { client, sleeps } = setup(
       Array.from({ length: 60 }, () => ok()),
