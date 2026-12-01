@@ -18,6 +18,10 @@
 // query for one window; `variants` repeats a source per value (e.g. transactionType); `childrenOf` fetches one
 // sub-resource per parent row instead of windows. New id-like fields must be added to ID_KEYS, and new personal
 // fields must match PERSONAL_KEY, or the leak check below stops the write.
+// Reference data and single reads: `static: true` captures one query (per variant) without date windows, stored
+// as a one-element array of { params, pages } like a windowed source; `paging: "none"` makes exactly one request
+// per query; `maxPages` caps the pages kept per query (reference lists can be huge). `childrenOf` parents are
+// captured automatically but only written when named in --only, so a child run never overwrites the parent file.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -82,6 +86,43 @@ const SOURCES = [
     },
     params: () => ({ size: 500 }),
   },
+  {
+    name: "paymentOrders",
+    file: "payment-orders.ts",
+    exportName: "paymentOrderPages",
+    path: "/integration/finance/che/sellers/{sid}/payment-order",
+    static: true,
+    paging: "page",
+    maxPages: 5,
+    paceMs: 1500,
+    params: () => ({ size: 10 }),
+  },
+  {
+    name: "financeByPaymentOrder",
+    file: "finance-by-payment-order.ts",
+    exportName: "financeByPaymentOrderPages",
+    path: "/integration/finance/che/sellers/{sid}/{variantPath}",
+    paging: "page",
+    maxPages: 3,
+    paceMs: 1200,
+    childrenOf: {
+      source: "paymentOrders",
+      select: (_row, i) => i < 3,
+      parentId: (row) => row.id,
+      variants: [
+        { key: "Sale", variantPath: "settlements" },
+        { key: "DeductionInvoices", variantPath: "otherfinancials" },
+        { key: "PlatformServiceFee", variantPath: "otherfinancials" },
+      ],
+    },
+    params: (_start, _end, variant, parentId) => ({
+      ...(variant.key === "PlatformServiceFee"
+        ? { transactionType: "DeductionInvoices", transactionSubType: variant.key }
+        : { transactionType: variant.key }),
+      paymentOrderId: parentId,
+      size: 500,
+    }),
+  },
 ];
 
 // ---- arguments and credentials ----
@@ -98,7 +139,19 @@ const args = Object.fromEntries(
 );
 if (!args.out) throw new Error("--out <fixtures dir> is required");
 const days = Number(args.days ?? 85);
-const only = args.only ? new Set(args.only.split(",")) : null;
+const requested = args.only ? new Set(args.only.split(",")) : null;
+const only = requested && new Set(requested);
+// A child source needs its parent captured in the same run, so parents join the run automatically.
+for (let grown = true; only && grown; ) {
+  grown = false;
+  for (const source of SOURCES) {
+    const parent = source.childrenOf?.source;
+    if (only.has(source.name) && parent && !only.has(parent)) {
+      only.add(parent);
+      grown = true;
+    }
+  }
+}
 
 const fileKeys = {};
 if (args["keys-file"]) {
@@ -133,19 +186,22 @@ async function get(path, params, paceMs) {
 /** All pages of one query; the cursor or page number is added to the params. */
 async function fetchPages(source, path, params) {
   const pages = [];
-  for (let i = 0; i < 50; i++) {
+  const limit = source.maxPages ?? 50;
+  for (let i = 0; i < limit; i++) {
     let query = params;
     if (source.paging === "cursor" && i > 0)
       query = { ...params, nextCursor: pages[i - 1].nextCursor };
     if (source.paging === "page") query = { ...params, page: i };
     const body = await get(path, query, source.paceMs);
     pages.push(body);
+    if (source.paging === "none") return pages;
     const more =
       source.paging === "cursor"
         ? body.hasMore && body.nextCursor
         : i + 1 < (body.totalPages ?? 0) && (body.content?.length ?? 0) > 0;
     if (!more) return pages;
   }
+  if (source.maxPages) return pages;
   throw new Error(`more than 50 pages for ${redact(path)}`);
 }
 
@@ -166,13 +222,21 @@ for (const source of SOURCES) {
     raw[source.name] = [];
     for (const row of rows.filter(source.childrenOf.select)) {
       const parentId = source.childrenOf.parentId(row);
-      const pages = await fetchPages(source, fill(source.path, { parentId }), source.params());
-      raw[source.name].push({ parentId, pages });
+      // `childrenOf.variants` fetches the child once per variant; `params(…, variant, parentId)` builds the query.
+      for (const variant of source.childrenOf.variants ?? [undefined]) {
+        const params = source.params(undefined, undefined, variant, parentId);
+        const pages = await fetchPages(source, fill(source.path, { parentId, ...variant }), params);
+        raw[source.name].push({ parentId, ...(variant && { variant: variant.key }), pages });
+      }
     }
     continue;
   }
 
   const captureWindows = async (variant) => {
+    if (source.static) {
+      const params = source.params(undefined, undefined, variant);
+      return [{ params, pages: await fetchPages(source, fill(source.path, variant), params) }];
+    }
     const windows = [];
     const count = Math.ceil(days / source.windowDays);
     for (let i = 0, wEnd = end; i < count; i++, wEnd -= source.windowDays * DAY) {
@@ -228,7 +292,7 @@ const ID_KEYS = new Set([
 const NAME_KEYS = new Set(["productName"]);
 const LINK_KEYS = new Set(["cargoTrackingLink", "invoiceLink"]);
 const PERSONAL_KEY =
-  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails/i;
+  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails|iban|bank|account/i;
 const SHIFT = 728 * DAY; // 104 weeks: keeps weekday, hour and the +3h orderDate encoding
 
 const fakes = new Map();
@@ -305,7 +369,7 @@ const header = `// Sanitized capture of live Trendyol responses (read-only GETs,
 // by exactly 104 weeks. Category names and amounts are real; no customer or store is identifiable.
 `;
 for (const source of SOURCES) {
-  if (!(source.name in clean)) continue;
+  if (!(source.name in clean) || (requested && !requested.has(source.name))) continue;
   writeFileSync(
     join(args.out, source.file),
     `${header}export const ${source.exportName} = ${JSON.stringify(clean[source.name], null, 2)};\n`,

@@ -33,6 +33,8 @@ export {
 } from "./errors.ts";
 export type {
   FinancialQuery,
+  OtherFinancialQuery,
+  OtherFinancialTransactionSubType,
   OtherFinancialTransactionType,
   SettlementTransactionType,
 } from "./finance.ts";
@@ -42,6 +44,8 @@ export type {
   TrendyolCargoInvoicePage,
   TrendyolFinancialPage,
   TrendyolFinancialTransaction,
+  TrendyolPaymentOrder,
+  TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
 export type {
   TrendyolClaim,
