@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an endpoint, helper or improvement.
+labels: [enhancement, needs-triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that the library does not support yet?
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Trendyol documentation link
+      description: For a missing endpoint, the page in the Trendyol developer docs.
+      placeholder: https://developers.trendyol.com/...
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API
+      description: What would you like the call to look like?
+      render: ts
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
