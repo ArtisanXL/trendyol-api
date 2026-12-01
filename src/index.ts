@@ -1,5 +1,11 @@
-export type { ClaimsQuery } from "./claims.ts";
-export { CLAIMS_MAX_SIZE, ClaimsApi } from "./claims.ts";
+export type {
+  TrendyolClaimIssueReason,
+  TrendyolClaimItemAudit,
+  TrendyolCompensationTicket,
+  TrendyolCompensationTicketPage,
+} from "./claim-extras-schemas.ts";
+export type { ClaimsQuery, CompensationTicketsQuery } from "./claims.ts";
+export { CLAIMS_MAX_SIZE, ClaimsApi, COMPENSATION_TICKETS_MAX_SIZE } from "./claims.ts";
 export type {
   HttpMethod,
   QueryValue,
