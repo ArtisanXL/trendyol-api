@@ -1,12 +1,10 @@
-import type * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError } from "./errors.ts";
 import {
   type IterateOptions,
-  iteratePages,
+  type PagedListing,
   type PageRequest,
   type PageResult,
-  validatePageRequest,
+  pagedListing,
 } from "./pagination.ts";
 import {
   TrendyolContentPage,
@@ -16,52 +14,50 @@ import {
 
 /** Product reads through Trendyol's V2 filtering endpoints. */
 export class ProductsApi {
-  readonly #client: TrendyolClient;
+  readonly #approved: PagedListing<typeof TrendyolContentPage>;
+  readonly #unapproved: PagedListing<typeof TrendyolUnapprovedContentPage>;
+  readonly #inventoryAndPrice: PagedListing<typeof TrendyolInventoryPage>;
 
   constructor(client: TrendyolClient) {
-    this.#client = client;
+    const loadFrom =
+      (endpoint: string) =>
+      ({ page, size, nextPageToken }: PageRequest) =>
+        client.get(`product/sellers/${client.sellerId}/products/${endpoint}`, {
+          query: { page, size, nextPageToken },
+        });
+    this.#approved = pagedListing(loadFrom("approved"), TrendyolContentPage);
+    this.#unapproved = pagedListing(loadFrom("unapproved"), TrendyolUnapprovedContentPage);
+    this.#inventoryAndPrice = pagedListing(
+      loadFrom("approved/inventory-and-price"),
+      TrendyolInventoryPage,
+    );
   }
 
   getApproved(request: PageRequest): Promise<TrendyolContentPage> {
-    return this.#fetch("approved", TrendyolContentPage, request);
+    return this.#approved.get(request);
   }
 
   getUnapproved(request: PageRequest): Promise<TrendyolUnapprovedContentPage> {
-    return this.#fetch("unapproved", TrendyolUnapprovedContentPage, request);
+    return this.#unapproved.get(request);
   }
 
   getApprovedInventoryAndPrice(request: PageRequest): Promise<TrendyolInventoryPage> {
-    return this.#fetch("approved/inventory-and-price", TrendyolInventoryPage, request);
+    return this.#inventoryAndPrice.get(request);
   }
 
   iterateApproved(options?: IterateOptions): AsyncGenerator<PageResult<TrendyolContentPage>> {
-    return iteratePages((request) => this.getApproved(request), options);
+    return this.#approved.iterate(options);
   }
 
   iterateUnapproved(
     options?: IterateOptions,
   ): AsyncGenerator<PageResult<TrendyolUnapprovedContentPage>> {
-    return iteratePages((request) => this.getUnapproved(request), options);
+    return this.#unapproved.iterate(options);
   }
 
   iterateApprovedInventoryAndPrice(
     options?: IterateOptions,
   ): AsyncGenerator<PageResult<TrendyolInventoryPage>> {
-    return iteratePages((request) => this.getApprovedInventoryAndPrice(request), options);
-  }
-
-  async #fetch<S extends z.ZodMiniType>(
-    endpoint: string,
-    schema: S,
-    request: PageRequest,
-  ): Promise<z.output<S>> {
-    validatePageRequest(request);
-    const payload = await this.#client.get(
-      `product/sellers/${this.#client.sellerId}/products/${endpoint}`,
-      { query: { page: request.page, size: request.size, nextPageToken: request.nextPageToken } },
-    );
-    const parsed = schema.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return this.#inventoryAndPrice.iterate(options);
   }
 }
