@@ -11,9 +11,11 @@ import {
   TrendyolUnauthorizedError,
 } from "./errors.ts";
 import { FinanceApi } from "./finance.ts";
+import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
 import { ProductsApi } from "./products.ts";
 import { DEFAULT_RATE_LIMIT, Pacer, type RateLimit } from "./rate-limit.ts";
+import { SellerApi } from "./seller.ts";
 
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
 export const DEFAULT_INTEGRATOR_NAME = "SelfIntegration";
@@ -71,6 +73,8 @@ export class TrendyolClient {
   readonly orders: OrdersApi = new OrdersApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
   readonly finance: FinanceApi = new FinanceApi(this);
+  readonly seller: SellerApi = new SellerApi(this);
+  readonly location: LocationApi = new LocationApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;
