@@ -30,6 +30,12 @@ const BACKOFF_CAP_MS = 30_000;
 const BACKOFF_JITTER_MS = 250;
 const MAX_RETRY_AFTER_SECONDS = 3_600;
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(0, end);
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export type QueryValue = string | number | boolean | null | undefined;
@@ -117,7 +123,7 @@ export class TrendyolClient {
     this.sellerId = sellerId;
     this.#authorization = `Basic ${Buffer.from(`${options.apiKey}:${options.apiSecret}`).toString("base64")}`;
     this.#userAgent = `${sellerId} - ${options.integratorName ?? DEFAULT_INTEGRATOR_NAME}`;
-    this.#baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.#baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
     this.#timeoutMs = timeoutMs;
     this.#maxRetries = maxRetries;
     this.#maxResponseBytes = maxResponseBytes;

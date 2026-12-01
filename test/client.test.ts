@@ -42,6 +42,19 @@ describe("TrendyolClient", () => {
     expect(init?.method).toBe("GET");
   });
 
+  it("strips any number of trailing slashes from baseUrl", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
+    const client = new TrendyolClient({
+      ...credentials,
+      baseUrl: `https://example.test/integration${"/".repeat(50_000)}`,
+      fetch,
+    });
+
+    await client.get("orders");
+
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://example.test/integration/orders");
+  });
+
   it("serializes JSON bodies", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
     const client = new TrendyolClient({ ...credentials, fetch });
