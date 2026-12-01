@@ -118,6 +118,36 @@ ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistorie
 true UTC. Money fields on a line are per unit. A package returned after delivery stays `Delivered`;
 only claims show the return.
 
+### Seller account and address reference
+
+```ts
+const { supplierAddresses, defaultShipmentAddress } = await client.seller.getAddresses();
+const webhooks = await client.seller.getWebhooks();
+
+const cities = await client.location.getTurkeyCities();
+const districts = await client.location.getTurkeyDistricts(cities[0].id);
+const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id, districts[0].id);
+```
+
+| Method                                                                | Endpoint                                                          |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `seller.getAddresses({ storefrontCode? })`                            | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
+| `seller.getWebhooks()`                                                | `webhook/sellers/{id}/webhooks`                                   |
+| `location.getCountries()`                                             | `member/countries`                                                |
+| `location.getTurkeyCities()`                                          | `member/countries/domestic/TR/cities`                             |
+| `location.getTurkeyDistricts(cityCode)`                               | `.../TR/cities/{cityCode}/districts`                              |
+| `location.getTurkeyNeighborhoods(cityCode, districtCode)`             | `.../TR/cities/{cityCode}/districts/{districtCode}/neighborhoods` |
+| `location.getCitiesByCountry(countryCode)`                            | `member/countries/{CC}/cities` (GULF and CEE)                     |
+| `location.getDistrictsByCity(countryCode, cityId)`                    | `member/countries/{CC}/cities/{cityId}/districts`                 |
+| `location.getAzerbaijanCities()` / `getAzerbaijanDistricts(cityCode)` | `member/countries/domestic/AZ/cities[/{cityCode}/districts]`      |
+
+`getAddresses` returns only address ids and type flags; address lines, city, district, postal code,
+contact and tax details are dropped. `getWebhooks` returns id, dates, status, authentication type and
+subscribed statuses; the callback URL and every credential are dropped. The `cityCode` and
+`districtCode` arguments are the `id` values from the previous level, not the `code` field. Codes are
+validated before any request. The country-level city lists can be large (several MB for some
+countries), so the default 20 MB response limit applies.
+
 ### Rate limits
 
 Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stream additionally waits 5 seconds between calls). A `429` is retried up to
