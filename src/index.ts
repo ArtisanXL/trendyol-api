@@ -43,6 +43,13 @@ export type {
   TrendyolFinancialPage,
   TrendyolFinancialTransaction,
 } from "./finance-schemas.ts";
+export { LocationApi } from "./location.ts";
+export type {
+  TrendyolCountry,
+  TrendyolLocalizedLocation,
+  TrendyolLocation,
+  TrendyolNeighborhood,
+} from "./location-schemas.ts";
 export type {
   TrendyolClaim,
   TrendyolClaimPage,
@@ -81,3 +88,10 @@ export type {
   TrendyolUnapprovedVariant,
   TrendyolVariant,
 } from "./schemas.ts";
+export type { SellerAddressesOptions } from "./seller.ts";
+export { SellerApi } from "./seller.ts";
+export type {
+  TrendyolSellerAddress,
+  TrendyolSellerAddresses,
+  TrendyolWebhook,
+} from "./seller-schemas.ts";
