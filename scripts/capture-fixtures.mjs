@@ -86,6 +86,42 @@ const SOURCES = [
     },
     params: () => ({ size: 500 }),
   },
+  {
+    name: "claimIssueReasons",
+    file: "claim-issue-reasons.ts",
+    exportName: "claimIssueReasonCaptures",
+    path: "/integration/order/claim-issue-reasons",
+    paging: "none",
+    static: true,
+    plain: true,
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "claimItemAudits",
+    file: "claim-item-audits.ts",
+    exportName: "claimItemAuditCaptures",
+    path: "/integration/order/sellers/{sid}/claims/items/{parentId}/audit",
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: {
+      source: "claims",
+      select: (row) => (row.items ?? []).some((l) => (l.claimItems ?? []).length > 0),
+      parentId: (row) => row.items.flatMap((l) => l.claimItems)[0].id,
+      limit: 10,
+    },
+    params: () => ({}),
+  },
+  {
+    name: "compensationTickets",
+    file: "compensation-tickets.ts",
+    exportName: "compensationTicketWindows",
+    path: "/integration/tex/compensation/sellers/{sid}/tickets",
+    paging: "page",
+    windowDays: 14,
+    paceMs: 1200,
+    params: (start, end) => ({ startDate: start, endDate: end, size: 200 }),
+  },
 ];
 
 // ---- arguments and credentials ----
@@ -183,7 +219,7 @@ for (const source of SOURCES) {
     const windows = source.childrenOf.variant ? parent[source.childrenOf.variant] : parent;
     const rows = windows.flatMap((w) => w.pages.flatMap((p) => p.content ?? []));
     raw[source.name] = [];
-    for (const row of rows.filter(source.childrenOf.select)) {
+    for (const row of rows.filter(source.childrenOf.select).slice(0, source.childrenOf.limit)) {
       const parentId = source.childrenOf.parentId(row);
       const pages = await fetchPages(source, fill(source.path, { parentId }), source.params());
       raw[source.name].push({ parentId, pages });
@@ -247,11 +283,14 @@ const ID_KEYS = new Set([
   "customerId",
   "parentId",
   "timeSlotId",
+  "claimItemId",
+  "deliveryNumber",
+  "itemCode",
 ]);
-const NAME_KEYS = new Set(["productName"]);
+const NAME_KEYS = new Set(["productName", "itemName"]);
 const LINK_KEYS = new Set(["cargoTrackingLink", "invoiceLink"]);
 const PERSONAL_KEY =
-  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails/i;
+  /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails|executor|requestedBy/i;
 const SHIFT = 728 * DAY; // 104 weeks: keeps weekday, hour and the +3h orderDate encoding
 
 const fakes = new Map();
@@ -309,8 +348,17 @@ function sanitize(v, key) {
 }
 
 // Two passes: the first registers every id, so free text in the second can reuse the same pseudonyms.
-sanitize(raw);
-const clean = sanitize(raw);
+// `plain: true` sources are reference data (reason codes and the like): kept verbatim, only the supplier id is scrubbed.
+const plainNames = new Set(SOURCES.filter((x) => x.plain).map((x) => x.name));
+const sanitizeAll = (all) =>
+  Object.fromEntries(
+    Object.entries(all).map(([name, v]) => [
+      name,
+      plainNames.has(name) ? JSON.parse(JSON.stringify(v).replaceAll(sid, "1111")) : sanitize(v),
+    ]),
+  );
+sanitizeAll(raw);
+const clean = sanitizeAll(raw);
 
 // Leak check before anything is written.
 const all = JSON.stringify(clean);
