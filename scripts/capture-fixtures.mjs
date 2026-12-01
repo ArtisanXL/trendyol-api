@@ -22,6 +22,12 @@
 // as a one-element array of { params, pages } like a windowed source; `paging: "none"` makes exactly one request
 // per query; `maxPages` caps the pages kept per query (reference lists can be huge). `childrenOf` parents are
 // captured automatically but only written when named in --only, so a child run never overwrites the parent file.
+// `childrenOf.withParent: true` passes the parent's capture entry as a third argument to `select` and `parentId`,
+// and `parentId` may return an object of path variables (e.g. { cityId, parentId }) for two-level resources.
+// `reference: true` marks public reference data (e.g. country, city and district lists): location-name keys are
+// not blanked and ids are kept verbatim for that source only; address, phone and e-mail style keys still are.
+// `--shape` prints only key paths, value types and counts (never values) for the selected sources and writes nothing;
+// use it to see which keys a new endpoint returns before deciding what to blank.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -85,6 +91,125 @@ const SOURCES = [
       parentId: (row) => row.id,
     },
     params: () => ({ size: 500 }),
+  },
+  {
+    name: "sellerAddresses",
+    file: "seller-addresses.ts",
+    exportName: "sellerAddressCaptures",
+    path: "/integration/sellers/{sid}/addresses",
+    static: true,
+    paging: "none",
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "webhooks",
+    file: "seller-webhooks.ts",
+    exportName: "webhookCaptures",
+    path: "/integration/webhook/sellers/{sid}/webhooks",
+    static: true,
+    paging: "none",
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "countries",
+    file: "location-countries.ts",
+    exportName: "countryCaptures",
+    path: "/integration/member/countries",
+    static: true,
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "trCities",
+    file: "location-tr-cities.ts",
+    exportName: "turkeyCityCaptures",
+    path: "/integration/member/countries/domestic/TR/cities",
+    static: true,
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "trDistricts",
+    file: "location-tr-districts.ts",
+    exportName: "turkeyDistrictCaptures",
+    path: "/integration/member/countries/domestic/TR/cities/{parentId}/districts",
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: { source: "trCities", select: (_row, i) => i === 0, parentId: (row) => row.id },
+    params: () => ({}),
+  },
+  {
+    name: "trNeighborhoods",
+    file: "location-tr-neighborhoods.ts",
+    exportName: "turkeyNeighborhoodCaptures",
+    path: "/integration/member/countries/domestic/TR/cities/{cityId}/districts/{parentId}/neighborhoods",
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: {
+      source: "trDistricts",
+      withParent: true,
+      select: (_row, i) => i === 0,
+      parentId: (row, _i, entry) => ({ cityId: entry.parentId, parentId: row.id }),
+    },
+    params: () => ({}),
+  },
+  {
+    name: "azCities",
+    file: "location-az-cities.ts",
+    exportName: "azerbaijanCityCaptures",
+    path: "/integration/member/countries/domestic/AZ/cities",
+    static: true,
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    params: () => ({}),
+  },
+  {
+    name: "countryCities",
+    file: "location-country-cities.ts",
+    exportName: "countryCityCaptures",
+    path: "/integration/member/countries/{code}/cities",
+    static: true,
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    variants: [{ key: "AE", code: "AE" }],
+    params: () => ({}),
+  },
+  {
+    name: "countryDistricts",
+    file: "location-country-districts.ts",
+    exportName: "countryDistrictCaptures",
+    path: "/integration/member/countries/AE/cities/{parentId}/districts",
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: {
+      source: "countryCities",
+      variant: "AE",
+      select: (_row, i) => i === 0,
+      parentId: (row) => row.id,
+    },
+    params: () => ({}),
+  },
+  {
+    name: "azDistricts",
+    file: "location-az-districts.ts",
+    exportName: "azerbaijanDistrictCaptures",
+    path: "/integration/member/countries/domestic/AZ/cities/{parentId}/districts",
+    reference: true,
+    paging: "none",
+    paceMs: 1200,
+    childrenOf: { source: "azCities", select: (_row, i) => i === 0, parentId: (row) => row.id },
+    params: () => ({}),
   },
 ];
 
@@ -181,8 +306,22 @@ for (const source of SOURCES) {
     if (!parent)
       throw new Error(`${source.name} needs ${source.childrenOf.source} in the same run`);
     const windows = source.childrenOf.variant ? parent[source.childrenOf.variant] : parent;
-    const rows = windows.flatMap((w) => w.pages.flatMap((p) => p.content ?? []));
     raw[source.name] = [];
+    if (source.childrenOf.withParent) {
+      const pairs = windows.flatMap((w) =>
+        w.pages.flatMap((p) => (Array.isArray(p) ? p : (p.content ?? [])).map((row) => [row, w])),
+      );
+      for (const [i, [row, entry]] of pairs.entries()) {
+        if (!source.childrenOf.select(row, i, entry)) continue;
+        const vars = source.childrenOf.parentId(row, i, entry);
+        const pages = await fetchPages(source, fill(source.path, vars), source.params());
+        raw[source.name].push({ ...vars, pages });
+      }
+      continue;
+    }
+    const rows = windows.flatMap((w) =>
+      w.pages.flatMap((p) => (Array.isArray(p) ? p : (p.content ?? []))),
+    );
     for (const row of rows.filter(source.childrenOf.select)) {
       const parentId = source.childrenOf.parentId(row);
       const pages = await fetchPages(source, fill(source.path, { parentId }), source.params());
@@ -212,6 +351,28 @@ for (const source of SOURCES) {
     raw[source.name] = await captureWindows();
   }
   console.error(`captured ${source.name}`);
+}
+
+// ---- shape (no values) ----
+if (args.shape !== undefined) {
+  const paths = new Map();
+  const walk = (v, path) => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x, `${path}[]`);
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
+    } else {
+      const entry = paths.get(path) ?? new Set();
+      entry.add(v === null ? "null" : typeof v);
+      paths.set(path, entry);
+    }
+  };
+  for (const [name, data] of Object.entries(raw)) {
+    walk(data, name);
+    console.error(`${name}: ${JSON.stringify(data).length} bytes`);
+  }
+  for (const [path, types] of paths) console.error(`${path}: ${[...types].join("|")}`);
+  process.exit(0);
 }
 
 // ---- sanitize ----
@@ -252,6 +413,18 @@ const NAME_KEYS = new Set(["productName"]);
 const LINK_KEYS = new Set(["cargoTrackingLink", "invoiceLink"]);
 const PERSONAL_KEY =
   /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails/i;
+// Seller-private extras: address parts the base pattern misses, and webhook callback URLs and credentials.
+const PRIVATE_KEY =
+  /^(postCode|zipCode|zip|stateCountyProvince|buildingNumber|shortAddress|contact\w*|authorizedPerson\w*|responsiblePerson\w*|managerName|title|url|callbackUrl|webhookUrl|username|password|apiKey|apiSecret|secret|token|accessToken|authToken|authorization|authenticationKey|credentials?)$/i;
+// Keys that match PERSONAL_KEY only by name: the containers hold the ids and type flags worth keeping, whose
+// private children (address lines, city, postal code) are still blanked on their own keys.
+const SAFE_ADDRESS_KEY =
+  /^(supplierAddresses|default(Shipment|Invoice|Returning)Address|addressType)$/;
+// Reference sources keep public location names and codes; address, phone and e-mail style keys are still blanked.
+const REFERENCE_PERSONAL_KEY = new RegExp(
+  PERSONAL_KEY.source.replace("|district|city|neighborhood", ""),
+  "i",
+);
 const SHIFT = 728 * DAY; // 104 weeks: keeps weekday, hour and the +3h orderDate encoding
 
 const fakes = new Map();
@@ -292,10 +465,21 @@ function scrubText(s) {
   }
   return out;
 }
-function sanitize(v, key) {
+function sanitize(v, key, reference = false) {
   if (v === null || v === undefined) return v;
   if (SUPPLIER_KEYS.has(key)) return typeof v === "number" ? 1111 : "1111";
-  if (PERSONAL_KEY.test(key ?? "")) return blank(v);
+  if (reference) {
+    if (REFERENCE_PERSONAL_KEY.test(key ?? "")) return blank(v);
+    if (Array.isArray(v)) return v.map((x) => sanitize(x, undefined, true));
+    if (typeof v === "object")
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sanitize(x, k, true)]));
+    return typeof v === "string" ? scrubText(v) : v;
+  }
+  if (
+    !SAFE_ADDRESS_KEY.test(key ?? "") &&
+    (PERSONAL_KEY.test(key ?? "") || PRIVATE_KEY.test(key ?? ""))
+  )
+    return blank(v);
   if (LINK_KEYS.has(key)) return v ? "https://example.invalid/redacted" : v;
   if (NAME_KEYS.has(key)) return fakeName(v);
   if (ID_KEYS.has(key)) return Array.isArray(v) ? v.map((x) => fakeId(x)) : fakeId(v);
@@ -309,8 +493,17 @@ function sanitize(v, key) {
 }
 
 // Two passes: the first registers every id, so free text in the second can reuse the same pseudonyms.
-sanitize(raw);
-const clean = sanitize(raw);
+// Source names are not field keys: sanitizing per source keeps names like "trDistricts" from matching PERSONAL_KEY.
+const referenceSources = new Set(SOURCES.filter((x) => x.reference).map((x) => x.name));
+const sanitizeAll = () =>
+  Object.fromEntries(
+    Object.entries(raw).map(([name, data]) => [
+      name,
+      sanitize(data, undefined, referenceSources.has(name)),
+    ]),
+  );
+sanitizeAll();
+const clean = sanitizeAll();
 
 // Leak check before anything is written.
 const all = JSON.stringify(clean);
