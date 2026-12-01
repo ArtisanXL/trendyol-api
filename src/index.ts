@@ -1,4 +1,24 @@
 export type {
+  CatalogOptions,
+  CategoryAttributesOptions,
+  CategoryTreeOptions,
+} from "./catalog.ts";
+export {
+  ATTRIBUTE_VALUES_MAX_SIZE,
+  BRANDS_DEFAULT_SIZE,
+  BRANDS_MAX_SIZE,
+  CatalogApi,
+} from "./catalog.ts";
+export type {
+  TrendyolAttributeValuePage,
+  TrendyolBrand,
+  TrendyolBrandPage,
+  TrendyolCargoProvider,
+  TrendyolCategory,
+  TrendyolCategoryAttribute,
+  TrendyolCategoryAttributes,
+} from "./catalog-schemas.ts";
+export type {
   TrendyolClaimIssueReason,
   TrendyolClaimItemAudit,
   TrendyolCompensationTicket,
@@ -93,6 +113,7 @@ export type {
   TrendyolInventoryItem,
   TrendyolInventoryPage,
   TrendyolInventoryVariant,
+  TrendyolProductBase,
   TrendyolUnapprovedContent,
   TrendyolUnapprovedContentPage,
   TrendyolUnapprovedVariant,
