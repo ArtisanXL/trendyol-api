@@ -110,17 +110,15 @@ const pageEnvelope = {
   nextPageToken: lenient(z.string()),
 };
 
-export const TrendyolContentPage = z.object({ ...pageEnvelope, content: z.array(TrendyolContent) });
+export function pagedOf<I extends z.ZodMiniType>(item: I) {
+  return z.object({ ...pageEnvelope, content: z.array(item) });
+}
+
+export const TrendyolContentPage = pagedOf(TrendyolContent);
 export type TrendyolContentPage = z.infer<typeof TrendyolContentPage>;
 
-export const TrendyolUnapprovedContentPage = z.object({
-  ...pageEnvelope,
-  content: z.array(TrendyolUnapprovedContent),
-});
+export const TrendyolUnapprovedContentPage = pagedOf(TrendyolUnapprovedContent);
 export type TrendyolUnapprovedContentPage = z.infer<typeof TrendyolUnapprovedContentPage>;
 
-export const TrendyolInventoryPage = z.object({
-  ...pageEnvelope,
-  content: z.array(TrendyolInventoryItem),
-});
+export const TrendyolInventoryPage = pagedOf(TrendyolInventoryItem);
 export type TrendyolInventoryPage = z.infer<typeof TrendyolInventoryPage>;

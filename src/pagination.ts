@@ -1,3 +1,4 @@
+import type * as z from "zod/mini";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 
 /** Trendyol answers HTTP 400 for any larger page size on the product listings. */
@@ -39,11 +40,31 @@ export interface PagedContent {
   nextPageToken?: string | undefined;
 }
 
+export interface PagedListing<S extends z.ZodMiniType<PagedContent>> {
+  /** Validates the request, loads one page and parses it. Applies no cross-page checks. */
+  get(request: PageRequest): Promise<z.output<S>>;
+  iterate(options?: IterateOptions): AsyncGenerator<PageResult<z.output<S>>>;
+}
+
+/** `load` fetches the raw payload for one page; `schema` parses it. */
+export function pagedListing<S extends z.ZodMiniType<PagedContent>>(
+  load: (request: PageRequest) => Promise<unknown>,
+  schema: S,
+): PagedListing<S> {
+  async function get(request: PageRequest): Promise<z.output<S>> {
+    validatePageRequest(request);
+    const parsed = schema.safeParse(await load(request));
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
+  }
+  return { get, iterate: (options) => iteratePages(get, options) };
+}
+
 function needsPageToken(page: number, size: number): boolean {
   return (page + 1) * size > PAGE_TOKEN_THRESHOLD;
 }
 
-export function validatePageRequest(request: PageRequest): void {
+function validatePageRequest(request: PageRequest): void {
   if (!Number.isInteger(request.page) || request.page < 0) {
     throw new TrendyolRequestError("`page` must be a non-negative integer");
   }
@@ -60,7 +81,7 @@ export function validatePageRequest(request: PageRequest): void {
   }
 }
 
-export async function* iteratePages<T extends PagedContent>(
+async function* iteratePages<T extends PagedContent>(
   fetchPage: (request: PageRequest) => Promise<T>,
   options: IterateOptions = {},
 ): AsyncGenerator<PageResult<T>> {
