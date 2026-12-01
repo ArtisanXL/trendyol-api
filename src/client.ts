@@ -1,3 +1,4 @@
+import { ClaimsApi } from "./claims.ts";
 import {
   TrendyolApiError,
   TrendyolConfigError,
@@ -9,6 +10,8 @@ import {
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
 } from "./errors.ts";
+import { FinanceApi } from "./finance.ts";
+import { OrdersApi } from "./orders.ts";
 import { ProductsApi } from "./products.ts";
 import { DEFAULT_RATE_LIMIT, Pacer, type RateLimit } from "./rate-limit.ts";
 
@@ -58,11 +61,16 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`. */
+  minIntervalMs?: number;
 }
 
 export class TrendyolClient {
   readonly sellerId: string;
   readonly products: ProductsApi = new ProductsApi(this);
+  readonly orders: OrdersApi = new OrdersApi(this);
+  readonly claims: ClaimsApi = new ClaimsApi(this);
+  readonly finance: FinanceApi = new FinanceApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;
@@ -73,6 +81,7 @@ export class TrendyolClient {
   readonly #fetch: typeof globalThis.fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #random: () => number;
+  readonly #now: () => number;
 
   constructor(options: TrendyolClientOptions) {
     const sellerId = String(options.sellerId).trim();
@@ -110,9 +119,13 @@ export class TrendyolClient {
     this.#sleep =
       options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.#random = options.random ?? Math.random;
-    this.#pacer = rateLimit
-      ? new Pacer(rateLimit, options.now ?? Date.now, this.#sleep)
-      : undefined;
+    this.#now = options.now ?? Date.now;
+    this.#pacer = rateLimit ? new Pacer(rateLimit, this.#now, this.#sleep) : undefined;
+  }
+
+  /** Epoch milliseconds from the injected clock. */
+  now(): number {
+    return this.#now();
   }
 
   async request<T = unknown>(
@@ -136,7 +149,7 @@ export class TrendyolClient {
 
     for (let retry = 0; ; retry++) {
       options.signal?.throwIfAborted();
-      await this.#pacer?.acquire(pacingKey);
+      await this.#pacer?.acquire(pacingKey, options.minIntervalMs);
       options.signal?.throwIfAborted();
 
       const timeout = AbortSignal.timeout(this.#timeoutMs);

@@ -1,3 +1,5 @@
+export type { ClaimsQuery } from "./claims.ts";
+export { CLAIMS_MAX_SIZE, ClaimsApi } from "./claims.ts";
 export type {
   HttpMethod,
   QueryValue,
@@ -12,6 +14,8 @@ export {
   DEFAULT_TIMEOUT_MS,
   TrendyolClient,
 } from "./client.ts";
+export type { DateWindow } from "./dates.ts";
+export { DAY_MS, MAX_LOOKBACK_DAYS, orderDateToUtc } from "./dates.ts";
 export type { TrendyolErrorCode } from "./errors.ts";
 export {
   TrendyolApiError,
@@ -27,7 +31,41 @@ export {
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
 } from "./errors.ts";
-export type { IterateOptions, PageCursor, PageRequest, PageResult } from "./pagination.ts";
+export type {
+  FinancialQuery,
+  OtherFinancialTransactionType,
+  SettlementTransactionType,
+} from "./finance.ts";
+export { FINANCE_MAX_WINDOW_DAYS, FinanceApi } from "./finance.ts";
+export type {
+  TrendyolCargoInvoiceItem,
+  TrendyolCargoInvoicePage,
+  TrendyolFinancialPage,
+  TrendyolFinancialTransaction,
+} from "./finance-schemas.ts";
+export type {
+  TrendyolClaim,
+  TrendyolClaimPage,
+  TrendyolOrderLine,
+  TrendyolOrderPackage,
+  TrendyolOrderStreamPage,
+} from "./order-schemas.ts";
+export type { OrderStreamQuery } from "./orders.ts";
+export {
+  ORDER_STREAM_MAX_SIZE,
+  ORDER_STREAM_MAX_WINDOW_DAYS,
+  ORDER_STREAM_MIN_INTERVAL_MS,
+  OrdersApi,
+} from "./orders.ts";
+export type {
+  IterateOptions,
+  PageCursor,
+  PageRequest,
+  PageResult,
+  PagingRules,
+  StreamIterateOptions,
+  StreamResult,
+} from "./pagination.ts";
 export { DEFAULT_MAX_PAGES, MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
 export { ProductsApi } from "./products.ts";
 export type { RateLimit } from "./rate-limit.ts";

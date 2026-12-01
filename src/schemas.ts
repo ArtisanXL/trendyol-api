@@ -3,10 +3,24 @@ import * as z from "zod/mini";
 // z.object strips unknown keys, so only the fields listed here leave the client.
 
 /** Absent and null both become undefined. */
-function lenient<T extends z.ZodMiniType>(schema: T) {
+export function lenient<T extends z.ZodMiniType>(schema: T) {
   return z.pipe(
     z.nullish(schema),
     z.transform((value) => value ?? undefined),
+  );
+}
+
+/** Ids arrive as numbers or strings depending on the endpoint; they are normalized to strings. */
+export const anyId = z.pipe(
+  z.union([z.string().check(z.minLength(1)), z.number()]),
+  z.transform(String),
+);
+
+/** Null and absent both become an empty array. */
+export function listOf<T extends z.ZodMiniType>(item: T) {
+  return z.pipe(
+    z.nullish(z.array(item)),
+    z.transform((value) => value ?? []),
   );
 }
 
@@ -102,7 +116,7 @@ export const TrendyolInventoryItem = z.pipe(
 );
 export type TrendyolInventoryItem = z.infer<typeof TrendyolInventoryItem>;
 
-const pageEnvelope = {
+export const pageEnvelope = {
   totalElements: z.optional(z.int()),
   totalPages: z.optional(z.int()),
   page: z.optional(z.int()),
@@ -112,6 +126,11 @@ const pageEnvelope = {
 
 export function pagedOf<I extends z.ZodMiniType>(item: I) {
   return z.object({ ...pageEnvelope, content: z.array(item) });
+}
+
+/** Like `pagedOf`, but Trendyol's `content: null` for an empty result becomes an empty array. */
+export function nullablePagedOf<I extends z.ZodMiniType>(item: I) {
+  return z.object({ ...pageEnvelope, content: listOf(item) });
 }
 
 export const TrendyolContentPage = pagedOf(TrendyolContent);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "../src/index.ts";
-import { type PageRequest, pagedListing } from "../src/pagination.ts";
+import { iterateStream, type PageRequest, pagedListing } from "../src/pagination.ts";
 import { pagedOf } from "../src/schemas.ts";
 
 const schema = pagedOf(z.object({ id: z.int() }));
@@ -143,5 +143,115 @@ describe("pagedListing.iterate", () => {
       TrendyolMalformedResponseError,
     );
     expect(requests).toHaveLength(3);
+  });
+});
+
+describe("pagedListing paging rules", () => {
+  const rules = { maxSize: 1000, allowedSizes: [500, 1000], pageTokens: false, defaultSize: 500 };
+
+  it("accepts only the allowed sizes", async () => {
+    const listing = pagedListing(async () => ({ content: [] }), schema, rules);
+
+    await expect(listing.get({ page: 0, size: 250 })).rejects.toBeInstanceOf(TrendyolRequestError);
+    await expect(listing.get({ page: 0, size: 2000 })).rejects.toBeInstanceOf(TrendyolRequestError);
+    await expect(listing.get({ page: 0, size: 1000 })).resolves.toEqual({ content: [] });
+  });
+
+  it("needs no page token however deep the page is", async () => {
+    const listing = pagedListing(async () => ({ content: [] }), schema, rules);
+
+    await expect(listing.get({ page: 50, size: 500 })).resolves.toEqual({ content: [] });
+  });
+
+  it("does not compare the response size when it is not an echo", async () => {
+    const listing = pagedListing(
+      async () => ({ content: items(1), size: 1, totalPages: 1 }),
+      schema,
+      { ...rules, echoesSize: false },
+    );
+
+    await expect(collect(listing.iterate())).resolves.toHaveLength(1);
+  });
+
+  it("iterates with the default size and no tokens", async () => {
+    const requests: PageRequest[] = [];
+    const listing = pagedListing(
+      async (request) => {
+        requests.push(request);
+        return { content: items(1), totalPages: 2 };
+      },
+      schema,
+      rules,
+    );
+
+    await collect(listing.iterate());
+
+    expect(requests).toEqual([
+      { page: 0, size: 500 },
+      { page: 1, size: 500 },
+    ]);
+  });
+});
+
+describe("iterateStream", () => {
+  function stream(pages: unknown[]) {
+    const queue = [...pages] as { content: unknown[]; hasMore?: boolean; nextCursor?: string }[];
+    const cursors: (string | undefined)[] = [];
+    const fetchPage = async (cursor: string | undefined) => {
+      cursors.push(cursor);
+      const next = queue.shift();
+      if (!next) throw new Error("ran out of scripted pages");
+      return next;
+    };
+    return { fetchPage, cursors };
+  }
+
+  it("follows nextCursor until hasMore is false", async () => {
+    const { fetchPage, cursors } = stream([
+      { content: [1], hasMore: true, nextCursor: "a" },
+      { content: [2], hasMore: true, nextCursor: "b" },
+      { content: [3], hasMore: false, nextCursor: "" },
+    ]);
+
+    const results = await collect(iterateStream(fetchPage));
+
+    expect(cursors).toEqual([undefined, "a", "b"]);
+    expect(results.map((r) => r.nextCursor)).toEqual(["a", "b", undefined]);
+  });
+
+  it("resumes from a stored cursor", async () => {
+    const { fetchPage, cursors } = stream([{ content: [], hasMore: false }]);
+
+    await collect(iterateStream(fetchPage, { start: "a" }));
+
+    expect(cursors).toEqual(["a"]);
+  });
+
+  it("fails on a missing, repeated or empty cursor", async () => {
+    for (const pages of [
+      [{ content: [], hasMore: true }],
+      [
+        { content: [], hasMore: true, nextCursor: "a" },
+        { content: [], hasMore: true, nextCursor: "a" },
+      ],
+    ]) {
+      await expect(collect(iterateStream(stream(pages).fetchPage))).rejects.toBeInstanceOf(
+        TrendyolMalformedResponseError,
+      );
+    }
+    await expect(
+      collect(iterateStream(stream([]).fetchPage, { start: "" })),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+  });
+
+  it("stops after maxPages", async () => {
+    const { fetchPage } = stream([
+      { content: [], hasMore: true, nextCursor: "a" },
+      { content: [], hasMore: true, nextCursor: "b" },
+    ]);
+
+    await expect(collect(iterateStream(fetchPage, { maxPages: 2 }))).rejects.toBeInstanceOf(
+      TrendyolMalformedResponseError,
+    );
   });
 });

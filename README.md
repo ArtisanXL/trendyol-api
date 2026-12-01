@@ -9,8 +9,8 @@ Built on the platform `fetch` with [`zod`](https://zod.dev) (`zod/mini`) as its 
 dependency, ESM only.
 
 > **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and
-> validated product reads are in place. More typed resources (orders, ...) are being added; until
-> then, call any endpoint with `client.request()`. Minor versions may contain breaking changes
+> validated read-only access to products, order packages, claims and finance records are in place.
+> Anything else can be called with `client.request()`. Minor versions may contain breaking changes
 > before 1.0.
 
 ## Install
@@ -69,9 +69,58 @@ The maximum page size is 100. Iterators fail rather than silently lose data when
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
 repeated page token, or more than `maxPages` (default 5000) pages.
 
+### Orders, claims and finance
+
+Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
+addresses, identity and tax numbers) because those fields are not part of the returned types.
+Statuses are plain strings: Trendyol sends statuses its documentation does not list.
+
+```ts
+// Order packages by last modification. Window of at most 14 days, no older than 85 days.
+// Calls are spaced 5 seconds apart. The paged v2 order endpoint (10,000 record cap) is not offered.
+for await (const { page, nextCursor } of client.orders.iteratePackagesStream({
+  lastModifiedStartDate: from,
+  lastModifiedEndDate: to,
+  packageItemStatuses: ["Created", "Shipped"], // optional; without it cancelled packages are included too
+})) {
+  for (const pkg of page.content) {
+    // pkg.lines[].discountDetails lists every unit with its own lineItemId
+  }
+}
+
+// Claims. Trendyol's docs disagree on whether the dates mean creation or modification,
+// so also scan by claimItemStatus.
+client.claims.iterateClaims({ startDate, endDate });
+client.claims.iterateClaims({ claimItemStatus: "WaitingInAction" });
+
+// Accounting. Window of at most 15 days.
+client.finance.iterateSettlements({ transactionType: "Sale", startDate, endDate });
+client.finance.iterateOtherFinancials({ transactionType: "DeductionInvoices", startDate, endDate });
+
+// Cargo invoice lines: no window. The invoice id is the `id` of the "Kargo Fatura" row
+// of DeductionInvoices. Items arrive a few days after the shipment, so re-read recent invoices.
+client.finance.iterateCargoInvoiceItems(invoiceId);
+```
+
+| Method                                        | Endpoint                                   | Window  | Page size |
+| --------------------------------------------- | ------------------------------------------ | ------- | --------- |
+| `orders.getPackagesStream` / `iterate...`     | `order/.../orders/stream` (cursor)         | 14 days | 1 to 200  |
+| `claims.getClaims` / `iterateClaims`          | `order/.../claims`                         | none    | 1 to 200  |
+| `finance.getSettlements` / `iterate...`       | `finance/che/.../settlements`              | 15 days | 500, 1000 |
+| `finance.getOtherFinancials` / `iterate...`   | `finance/che/.../otherfinancials`          | 15 days | 500, 1000 |
+| `finance.getCargoInvoiceItems` / `iterate...` | `finance/che/.../cargo-invoice/{id}/items` | none    | 1 to 1000 |
+
+Windows are rejected before any request when they reach back more than 85 days, the furthest
+Trendyol serves. A stored stream `nextCursor` only resumes with the same query.
+
+Trendyol quirks worth knowing: `orderDate` is Istanbul wall-clock time encoded as UTC, three hours
+ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistories[].createdDate` is
+true UTC. Money fields on a line are per unit. A package returned after delivery stays `Delivered`;
+only claims show the return.
+
 ### Rate limits
 
-Every endpoint is paced to Trendyol's 50 requests per 10 seconds. A `429` is retried up to
+Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stream additionally waits 5 seconds between calls). A `429` is retried up to
 `maxRetries` times, waiting for `Retry-After` when present and using exponential backoff with
 jitter otherwise (capped at 30 seconds). When retries run out, `TrendyolRateLimitError` is thrown.
 
@@ -100,7 +149,7 @@ Every error extends `TrendyolError` and carries a stable `code`.
 | Class                            | `code`               | When                                                                 |
 | -------------------------------- | -------------------- | -------------------------------------------------------------------- |
 | `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                             |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging input, rejected before any request.                       |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.        |
 | `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `url`, `body`. |
 | `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                   |
 | `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                 |
@@ -120,6 +169,17 @@ rejects with the signal's reason unchanged.
 pnpm install
 pnpm verify   # typecheck, lint, test, build
 ```
+
+Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
+(read-only `GET`s, run by hand, never in CI):
+
+```bash
+node scripts/capture-fixtures.mjs --out test/fixtures/live --keys-file /path/to/keys
+pnpm format
+```
+
+The keys file holds `SUPPLIER_ID`, `API_KEY` and `API_SECRET` lines (or use the `TRENDYOL_*`
+environment variables). Credentials are never printed.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Release notes live in [CHANGELOG.md](CHANGELOG.md) and
 GitHub Releases, both generated automatically from Conventional Commits.
