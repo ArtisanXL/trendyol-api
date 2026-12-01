@@ -15,7 +15,7 @@ For questions, see [SUPPORT.md](SUPPORT.md).
 
 ## Development setup
 
-Requirements: Node >= 22 (`.nvmrc` pins 24), pnpm 12 and git.
+Requirements: Node >= 22 (CI runs 22, 24 and 26; `.nvmrc` pins 24), pnpm 12 and git.
 
 ```bash
 pnpm install
