@@ -136,6 +136,35 @@ ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistorie
 true UTC. Money fields on a line are per unit. A package returned after delivery stays `Delivered`;
 only claims show the return.
 
+### Claim extras
+
+```ts
+// Status history of one claim item (the `id` of an entry in a claim's `claimItems`).
+// Who made each change is not returned: Trendyol puts names and e-mail addresses there.
+const audits = await client.claims.getClaimItemAudits(claimItemId);
+
+// Reasons a seller can give when disputing a claim.
+const reasons = await client.claims.getClaimIssueReasons();
+
+// Trendyol Express compensation tickets. Dates are optional but must come as a pair.
+for await (const { page } of client.claims.iterateCompensationTickets({ startDate, endDate })) {
+  for (const ticket of page.content) {
+    // ticket.currentState, ticket.totalItemsAmount, ticket.itemDetails[]
+  }
+}
+```
+
+| Method                                         | Endpoint                            | Page size |
+| ---------------------------------------------- | ----------------------------------- | --------- |
+| `claims.getClaimItemAudits`                    | `order/.../claims/items/{id}/audit` | none      |
+| `claims.getClaimIssueReasons`                  | `order/claim-issue-reasons`         | none      |
+| `claims.getCompensationTickets` / `iterate...` | `tex/compensation/.../tickets`      | 1 to 200  |
+
+The compensation endpoint answers `{ data, totalCount }`, exposed here as `content` and
+`totalElements`. Trendyol's docs say both 100 and 200 for the page size and give no window limit; the
+test account has no tickets, so these limits could not be verified live and the client only rejects
+reversed or non-integer dates.
+
 ### Rate limits
 
 Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stream additionally waits 5 seconds between calls). A `429` is retried up to
