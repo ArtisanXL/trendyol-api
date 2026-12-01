@@ -39,8 +39,13 @@ export class ProductsApi {
 
   /** Basic approval state of one product, looked up by barcode. */
   async getBase(barcode: string): Promise<TrendyolProductBase> {
-    if (typeof barcode !== "string" || barcode.trim() === "") {
-      throw new TrendyolRequestError("`barcode` must not be empty");
+    if (
+      typeof barcode !== "string" ||
+      barcode.trim() === "" ||
+      barcode === "." ||
+      barcode === ".."
+    ) {
+      throw new TrendyolRequestError("`barcode` must be a plain barcode");
     }
     const payload = await this.#client.get(
       `product/sellers/${this.#client.sellerId}/product/${encodeURIComponent(barcode)}`,

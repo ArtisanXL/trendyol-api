@@ -73,8 +73,8 @@ export class ClaimsApi {
   /** The status history of one claim item: the `id` of an entry in a claim's `claimItems`. */
   async getClaimItemAudits(claimItemId: string | number): Promise<TrendyolClaimItemAudit[]> {
     const id = String(claimItemId).trim();
-    if (id === "" || id === "NaN") {
-      throw new TrendyolRequestError("`claimItemId` must not be empty");
+    if (id === "" || id === "NaN" || id === "." || id === "..") {
+      throw new TrendyolRequestError("`claimItemId` must be a plain id");
     }
     const body = await this.#client.get(
       `order/sellers/${this.#client.sellerId}/claims/items/${encodeURIComponent(id)}/audit`,

@@ -15,8 +15,9 @@ export type TrendyolSellerAddress = z.infer<typeof TrendyolSellerAddress>;
 
 export const TrendyolSellerAddresses = z.object({
   supplierAddresses: listOf(TrendyolSellerAddress),
-  defaultShipmentAddress: lenient(TrendyolSellerAddress),
-  defaultInvoiceAddress: lenient(TrendyolSellerAddress),
+  // A malformed default must not hide the address list, so it falls back to undefined.
+  defaultShipmentAddress: z.catch(lenient(TrendyolSellerAddress), undefined),
+  defaultInvoiceAddress: z.catch(lenient(TrendyolSellerAddress), undefined),
   defaultReturningAddress: lenient(z.object({ present: lenient(z.boolean()) })),
 });
 export type TrendyolSellerAddresses = z.infer<typeof TrendyolSellerAddresses>;

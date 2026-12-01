@@ -64,7 +64,7 @@ function headersOf(options: CatalogOptions = {}): Record<string, string> {
   ] as const;
   for (const [header, option, value] of entries) {
     if (value === undefined) continue;
-    if (!HEADER_VALUE.test(value)) {
+    if (value.trim() === "" || !HEADER_VALUE.test(value)) {
       throw new TrendyolRequestError(`\`${option}\` must be a non-empty plain header value`);
     }
     headers[header] = value;
@@ -158,7 +158,7 @@ export class CatalogApi {
     return this.#attributeValues(categoryId, attributeId, options).get(request);
   }
 
-  iterateCategoryAttributeValues(
+  async *iterateCategoryAttributeValues(
     categoryId: number,
     attributeId: number,
     options: IterateOptions & CatalogOptions = {},
@@ -168,7 +168,7 @@ export class CatalogApi {
       ...(storefrontCode !== undefined && { storefrontCode }),
       ...(acceptLanguage !== undefined && { acceptLanguage }),
     });
-    return listing.iterate(iterate);
+    yield* listing.iterate(iterate);
   }
 
   async getCargoProviders(options: CatalogOptions = {}): Promise<TrendyolCargoProvider[]> {

@@ -252,8 +252,10 @@ function normalizePaymentOrderId(value: string | number): string {
 }
 
 function assertIsoDate(value: string, name: string): void {
+  const date = new Date(`${value}T00:00:00Z`);
   const valid =
     /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().startsWith(value);
   if (!valid) throw new TrendyolRequestError(`\`${name}\` must be a real date as yyyy-MM-dd`);
 }

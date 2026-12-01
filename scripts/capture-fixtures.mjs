@@ -500,10 +500,7 @@ async function get(path, params, paceMs, extraHeaders) {
     }
   }
   if (res.status !== 200) {
-    const detail = path.includes("/product/")
-      ? ` ${new URLSearchParams(params)} ${redact((await res.text()).slice(0, 200))}`
-      : "";
-    throw new Error(`${res.status} ${redact(path)}${detail}`);
+    throw new Error(`${res.status} ${redact(path)}`);
   }
   return res.json();
 }
