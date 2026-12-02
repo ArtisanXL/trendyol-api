@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ArtisanXL/trendyol-api/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* expose sanitized live captures as ./testing ([#11](https://github.com/ArtisanXL/trendyol-api/issues/11)) ([25e3ec5](https://github.com/ArtisanXL/trendyol-api/commit/25e3ec520b44757bdcc9f84fc2cbb95c6409e8e7))
+
 ## [0.2.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.1.0...v0.2.0) (2026-12-01)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@artisanxl/trendyol-api",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Typed TypeScript client for the Trendyol marketplace seller API",
   "keywords": [
     "trendyol",
