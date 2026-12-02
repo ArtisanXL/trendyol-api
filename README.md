@@ -277,6 +277,33 @@ pnpm install
 pnpm verify   # typecheck, lint, test, build
 ```
 
+### Sanitized live captures for your own tests (`/testing`)
+
+`@artisanxl/trendyol-api/testing` exports the sanitized captures of real responses (order stream, claims,
+finance by transaction type, finance by payment order, cargo invoices, payment orders, claim item audits),
+so you can check real shapes and values without copying files. **For tests only: shapes and values may
+change whenever the captures are refreshed.** The main entry never imports them, so they stay out of
+production bundles.
+
+```ts
+import { TrendyolClient } from "@artisanxl/trendyol-api";
+import { financeCaptures } from "@artisanxl/trendyol-api/testing";
+
+// Raw wire pages: replay them through a client with a fake `fetch` to get the parsed types.
+const [window] = financeCaptures.Stoppage ?? [];
+const client = new TrendyolClient({
+  sellerId: 1111,
+  apiKey: "key",
+  apiSecret: "secret",
+  rateLimit: false,
+  fetch: async () => new Response(JSON.stringify(window?.pages[0])),
+});
+```
+
+Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
+`cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`. Ids are pseudonymized per capture
+file and are not guaranteed to join across files.
+
 Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
 (read-only `GET`s, run by hand, never in CI):
 

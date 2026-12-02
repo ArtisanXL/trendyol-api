@@ -4678,7 +4678,7 @@ export const orderStreamWindows = [
             packageTotalDiscount: 60,
             discountDisplays: [
               {
-                displayName: "Memolax - Ürüne Özel Kupon 🏷️",
+                displayName: "X",
                 discountAmount: 60,
               },
             ],
