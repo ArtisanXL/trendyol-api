@@ -673,7 +673,7 @@ const PERSONAL_KEY =
   /customer|firstName|lastName|fullName|email|phone|gsm|address|identity|tckn|taxNumber|taxOffice|district|city|neighborhood|postalCode|^note$|acceptDetail|storeName|storeAddress|companyName|sellerCollectionPointDetails|iban|bank|account|executor|requestedBy/i;
 // Seller-private extras: address parts the base pattern misses, and webhook callback URLs and credentials.
 const PRIVATE_KEY =
-  /^(postCode|zipCode|zip|stateCountyProvince|buildingNumber|shortAddress|contact\w*|authorizedPerson\w*|responsiblePerson\w*|managerName|title|url|callbackUrl|webhookUrl|username|password|apiKey|apiSecret|secret|token|accessToken|authToken|authorization|authenticationKey|credentials?)$/i;
+  /^(postCode|zipCode|zip|stateCountyProvince|buildingNumber|shortAddress|contact\w*|authorizedPerson\w*|responsiblePerson\w*|managerName|title|url|callbackUrl|webhookUrl|username|password|apiKey|apiSecret|secret|token|accessToken|authToken|authorization|authenticationKey|credentials?|displayName)$/i;
 // Keys that match PERSONAL_KEY only by name: the containers hold the ids and type flags worth keeping, whose
 // private children (address lines, city, postal code) are still blanked on their own keys.
 const SAFE_ADDRESS_KEY =
