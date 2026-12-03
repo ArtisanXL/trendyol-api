@@ -321,6 +321,41 @@ Every error extends `TrendyolError` and carries a stable `code`.
 The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`
 rejects with the signal's reason unchanged.
 
+### Stage test orders (`/stage`, `@experimental`)
+
+`@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
+are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
+`baseUrl` is the production host (a plain hostname check; a forwarder host is accepted).
+
+```ts
+import { STAGE_BASE_URL, TrendyolClient } from "@artisanxl/trendyol-api";
+import { StageApi } from "@artisanxl/trendyol-api/stage";
+
+const client = new TrendyolClient({ sellerId, apiKey, apiSecret, baseUrl: STAGE_BASE_URL });
+const stage = new StageApi(client);
+
+const { orderNumber } = await stage.createTestOrder({
+  customer: { customerFirstName: "Test", customerLastName: "Buyer" },
+  invoiceAddress: {
+    /* addressText, city, district, invoiceFirstName, invoiceLastName, phone, email */
+  },
+  shippingAddress: {
+    /* addressText, city, district, phone, shippingFirstName, shippingLastName, email */
+  },
+  lines: [{ barcode: "ABC-1", quantity: 1 }],
+});
+// Find the package in the order stream, then move it forward (statuses only move forward).
+await stage.updateTestOrderStatus(shipmentPackageId, {
+  status: "Shipped", // Shipped, AtCollectionPoint, Delivered, UnDelivered, Returned
+  lines: [{ lineId, quantity: 1 }],
+});
+// After a Returned package shows up as a claim, `orderShipmentPackageId` of the claim:
+await stage.moveTestClaimToWaitingInAction(orderShipmentPackageId);
+```
+
+`createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
+`scripts/stage-write-smoke.mjs` runs the whole flow by hand against stage; it is never run by tests or CI.
+
 ## Development
 
 ```bash

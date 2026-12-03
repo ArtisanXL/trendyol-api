@@ -129,6 +129,8 @@ export interface RequestOptions {
 
 export class TrendyolClient {
   readonly sellerId: string;
+  /** The effective base URL, without trailing slashes. */
+  readonly baseUrl: string;
   readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
@@ -201,6 +203,7 @@ export class TrendyolClient {
     this.#authorization = `Basic ${Buffer.from(`${options.apiKey}:${options.apiSecret}`).toString("base64")}`;
     this.#userAgent = `${sellerId} - ${options.integratorName ?? DEFAULT_INTEGRATOR_NAME}`;
     this.#baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
+    this.baseUrl = this.#baseUrl;
     this.#timeoutMs = timeoutMs;
     this.#maxRetries = maxRetries;
     this.#maxResponseBytes = maxResponseBytes;
