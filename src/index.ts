@@ -94,20 +94,26 @@ export type {
   TrendyolOrderPackage,
   TrendyolOrderStreamPage,
 } from "./order-schemas.ts";
+export type { TrendyolSplitResult } from "./order-split-schemas.ts";
 export type { TrendyolCommonLabel } from "./order-write-schemas.ts";
 export type {
+  AlternativeDeliveryInput,
   BoxInfoInput,
   CancelPackageItemInput,
   CargoProviderCode,
   CreateCommonLabelInput,
+  DeliveryWriteOptions,
   LaborCost,
   OrderStreamQuery,
   PackageLineQuantity,
+  SplitByQuantityInput,
   UnsuppliedReasonId,
   UpdatePackageStatusInput,
 } from "./orders.ts";
 export {
   CARGO_PROVIDER_CODES,
+  DIGITAL_CODE_MAX_LENGTH,
+  DIGITAL_CODE_MIN_LENGTH,
   ORDER_STREAM_MAX_SIZE,
   ORDER_STREAM_MAX_WINDOW_DAYS,
   ORDER_STREAM_MIN_INTERVAL_MS,

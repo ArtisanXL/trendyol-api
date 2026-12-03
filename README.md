@@ -250,6 +250,41 @@ write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A
 a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
 `seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
 
+### Package splits and alternative delivery (`@experimental`)
+
+Stage-checked on 2026-12-03 (see `docs/endpoints.md`), except the digital-goods success path, which needs a
+package of the "Digital Goods" business unit that stage did not have. All of it is `@experimental`
+(ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
+
+```ts
+// Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried; after a
+// timeout or network error (`outcomeUnknown`) read the order stream (`originPackageIds`) first.
+await client.orders.splitPackageByLines(packageId, [[lineId1]]); // /split
+await client.orders.splitPackageByLines(packageId, [[lineId1], [lineId2, lineId3]]); // /multi-split
+await client.orders.splitPackageByQuantity(packageId, {
+  packages: [{ lines: [{ lineId, quantity: 1 }] }], // /split-packages
+});
+await client.orders.splitPackageByQuantity(packageId, {
+  lineQuantities: [{ lineId, quantities: [1, 1] }], // /quantity-split
+});
+// Stage answers 200 with an empty body, so `newPackageIds` is [] there.
+
+await client.orders.deliveredByService(packageId);
+await client.orders.processAlternativeDelivery(packageId, {
+  isPhoneNumber: true,
+  trackingInfo: "5550000000", // or a link with isPhoneNumber: false
+  digitalCode: "ABC123", // digital goods only
+});
+await client.orders.manualDeliverByPackageId(packageId);
+await client.orders.manualDeliverByTrackingNumber(cargoTrackingNumber);
+await client.orders.manualReturnByPackageId(packageId);
+await client.orders.manualReturnByTrackingNumber(cargoTrackingNumber);
+```
+
+The four split endpoints are two methods (lines, quantities); the two `processAlternativeDelivery`
+variants are one method. The reference paths `alternative-delivery-digital` and `manual-invoice-delivery*`
+answered 401 on stage, so the guide's paths are used.
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
