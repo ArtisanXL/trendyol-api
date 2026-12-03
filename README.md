@@ -148,6 +148,35 @@ a non-Turkish order. On the invoice endpoints `invoiceNumber` must match
 fetch a link is Trendyol's concern). `changeCargoProvider` and `cancelOrderPackageItem` accept codes beyond
 the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are suggestions only).
 
+### Webhooks (`@experimental`)
+
+`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
+against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https` (a convenience
+check, not a security boundary). Credentials are secrets: they are never put in errors, and `list()`
+drops the callback URL and every credential.
+
+```ts
+const { id } = await client.webhooks.create({
+  url: "https://example.com/trendyol-hook",
+  authenticationType: "BASIC_AUTHENTICATION", // needs username + password; "API_KEY" needs apiKey
+  username: "hook-user",
+  password: process.env.HOOK_PASSWORD,
+  subscribedStatuses: ["CREATED", "SHIPPED"], // omit or [] for every status, including future ones
+});
+
+await client.webhooks.deactivate(id);
+await client.webhooks.activate(id);
+// A full replacement: url and authenticationType are required. Credentials may be left out to keep them.
+await client.webhooks.update(id, { url: "https://example.com/v2", authenticationType: "API_KEY" });
+await client.webhooks.delete(id);
+const webhooks = await client.webhooks.list();
+```
+
+Stage allows 15 webhooks per seller (400 `max.webhook.count.exceed` beyond that) and answers 404 for an
+unknown id. A create is not retried after a 5xx or network error: if the error has `outcomeUnknown`,
+`list()` before creating again. `seller.getWebhooks()` is deprecated; it is an alias of
+`webhooks.list()` and is removed in the next minor version.
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
@@ -269,7 +298,7 @@ const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id,
 | Method                                                                | Endpoint                                                          |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `seller.getAddresses({ storefrontCode? })`                            | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
-| `seller.getWebhooks()`                                                | `webhook/sellers/{id}/webhooks`                                   |
+| `seller.getWebhooks()` (deprecated, use `webhooks.list()`)            | `webhook/sellers/{id}/webhooks`                                   |
 | `location.getCountries()`                                             | `member/countries`                                                |
 | `location.getTurkeyCities()`                                          | `member/countries/domestic/TR/cities`                             |
 | `location.getTurkeyDistricts(cityCode)`                               | `.../TR/cities/{cityCode}/districts`                              |

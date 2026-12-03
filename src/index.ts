@@ -156,3 +156,10 @@ export type {
   TrendyolSellerAddresses,
   TrendyolWebhook,
 } from "./seller-schemas.ts";
+export type { TrendyolWebhookCreated } from "./webhook-schemas.ts";
+export type {
+  WebhookAuthenticationType,
+  WebhookInput,
+  WebhookSubscribedStatus,
+} from "./webhooks.ts";
+export { WEBHOOK_AUTHENTICATION_TYPES, WebhooksApi } from "./webhooks.ts";
