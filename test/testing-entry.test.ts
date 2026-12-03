@@ -65,6 +65,7 @@ describe("@artisanxl/trendyol-api/testing", () => {
       "financeCaptures",
       "orderStreamCaptures",
       "paymentOrderCaptures",
+      "stageTestOrderCaptures",
     ]);
     for (const [name, capture] of exported) {
       expect(Object.keys(capture as object).length, name).toBeGreaterThan(0);

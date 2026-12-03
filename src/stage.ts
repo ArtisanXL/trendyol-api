@@ -210,7 +210,7 @@ function statusBody(input: UpdateTestOrderStatusInput) {
 /**
  * Test-order endpoints of Trendyol's stage environment. Construct it with a client whose `baseUrl` is the
  * stage host (or a forwarder to it); the constructor throws `TrendyolConfigError` for the production host.
- * @experimental Verified against stage for the paths listed in the README (ADR-0008).
+ * @experimental Run against stage on 2026-12-03 (see the README); still marked experimental (ADR-0008).
  */
 export class StageApi {
   readonly #client: TrendyolClient;
@@ -251,7 +251,9 @@ export class StageApi {
 
   /**
    * Moves one test package forward to `Shipped`, `AtCollectionPoint`, `Delivered`, `UnDelivered` or `Returned`.
-   * Trendyol only moves statuses forward and does not document which jumps it accepts.
+   * Trendyol documents "forward only", but stage accepted skipped, repeated and backward moves too. A package
+   * created a moment ago can answer 404 for a few seconds; retry. `Returned` opens a claim that stage accepts
+   * on its own within seconds, so it never rests in `WaitingInAction` (see {@link moveTestClaimToWaitingInAction}).
    * @experimental
    */
   async updateTestOrderStatus(
@@ -266,13 +268,19 @@ export class StageApi {
         { sellerId: this.#client.sellerId, packageId },
         ["packageId"],
       ),
-      { body, ...signalOption(options.signal) },
+      {
+        body,
+        headers: { sellerID: this.#client.sellerId },
+        ...signalOption(options.signal),
+      },
     );
   }
 
   /**
-   * Moves the claim of a returned test package to `WaitingInAction`, so it can be approved or disputed.
-   * `shipmentPackageId` is the `orderShipmentPackageId` of the claim from `getClaims`.
+   * Moves a claim in `Created` to `WaitingInAction`, so it can be approved or disputed. Pass the claim's
+   * `orderShipmentPackageId` from `getClaims`; it is NOT the order package's own `shipmentPackageId` (that
+   * answers 404). Works on a claim made with `createClaim` on a `Delivered` test package; the claim a `Returned`
+   * status opens is already accepted by the time it can be listed.
    * @experimental
    */
   async moveTestClaimToWaitingInAction(
@@ -284,7 +292,11 @@ export class StageApi {
       buildPath("test/order/sellers/{sellerId}/claims/waiting-in-action", {
         sellerId: this.#client.sellerId,
       }),
-      { body: { shipmentPackageId: id }, ...signalOption(options.signal) },
+      {
+        body: { shipmentPackageId: id },
+        headers: { sellerID: this.#client.sellerId },
+        ...signalOption(options.signal),
+      },
     );
   }
 }

@@ -349,9 +349,14 @@ await stage.updateTestOrderStatus(shipmentPackageId, {
   status: "Shipped", // Shipped, AtCollectionPoint, Delivered, UnDelivered, Returned
   lines: [{ lineId, quantity: 1 }],
 });
-// After a Returned package shows up as a claim, `orderShipmentPackageId` of the claim:
-await stage.moveTestClaimToWaitingInAction(orderShipmentPackageId);
+// A claim in `Created` (e.g. from createClaim on a Delivered package) -> WaitingInAction. Use the claim's
+// `orderShipmentPackageId` from getClaims, which differs from the package's own shipmentPackageId.
+await stage.moveTestClaimToWaitingInAction(claim.orderShipmentPackageId);
 ```
+
+Checked against stage on 2026-12-03: all three calls work with the `sellerID` header (the status and
+waiting-in-action calls need it too). The claim a `Returned` status opens is accepted by stage within
+seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` package instead.
 
 `createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
 `scripts/stage-write-smoke.mjs` runs the whole flow by hand against stage; it is never run by tests or CI.

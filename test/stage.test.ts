@@ -9,7 +9,7 @@ import {
   TrendyolUnauthorizedError,
 } from "../src/index.ts";
 import { StageApi, TEST_ORDER_STATUSES } from "../src/stage.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import { createRecordingFetch, stageTestOrderCaptures } from "../src/testing.ts";
 import {
   createTestOrderInput,
   missingSellerError,
@@ -171,6 +171,7 @@ describe("updateTestOrderStatus", () => {
       await expect(stage.updateTestOrderStatus("777", statusInput)).resolves.toBeUndefined();
       const [request] = requests;
       expect(request?.method).toBe("PUT");
+      expect(request?.headers.sellerid).toBe("12345");
       expect(request?.url).toBe(`${STAGE}/test/order/sellers/12345/shipment-packages/777/status`);
       expect(JSON.parse(request?.body as string)).toEqual({
         lines: [{ lineId: 500001, quantity: 1 }],
@@ -230,6 +231,7 @@ describe("moveTestClaimToWaitingInAction", () => {
     await expect(stage.moveTestClaimToWaitingInAction("888")).resolves.toBeUndefined();
     const [request] = requests;
     expect(request?.method).toBe("PUT");
+    expect(request?.headers.sellerid).toBe("12345");
     expect(request?.url).toBe(`${STAGE}/test/order/sellers/12345/claims/waiting-in-action`);
     expect(JSON.parse(request?.body as string)).toEqual({ shipmentPackageId: 888 });
   });
@@ -238,5 +240,43 @@ describe("moveTestClaimToWaitingInAction", () => {
     const { stage, requests } = make();
     await expect(stage.moveTestClaimToWaitingInAction("x")).rejects.toThrow(TrendyolRequestError);
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("sanitized stage captures", () => {
+  const { createTestOrder, updateTestOrderStatus, moveTestClaimToWaitingInAction, errors } =
+    stageTestOrderCaptures;
+  const reply = (capture: { status: number; body: unknown }) =>
+    new Response(capture.body === null ? "" : JSON.stringify(capture.body), {
+      status: capture.status,
+    });
+
+  it("parses the real createTestOrder answer", async () => {
+    const { stage } = make(() => reply(createTestOrder));
+    expect(await stage.createTestOrder(createTestOrderInput() as never)).toEqual({
+      orderNumber: "1000000001",
+    });
+  });
+
+  it("accepts the empty 200 bodies of the PUT endpoints", async () => {
+    const { stage } = make(() => reply(updateTestOrderStatus));
+    await expect(stage.updateTestOrderStatus(1, statusInput)).resolves.toBeUndefined();
+    const claim = make(() => reply(moveTestClaimToWaitingInAction));
+    await expect(claim.stage.moveTestClaimToWaitingInAction(1)).resolves.toBeUndefined();
+  });
+
+  it("maps the real error answers to typed errors, once each", async () => {
+    const cases = [
+      [errors.missingSellerHeader, TrendyolUnauthorizedError],
+      [errors.unknownPackage, TrendyolApiError],
+      [errors.unknownBarcode, TrendyolApiError],
+    ] as const;
+    for (const [capture, errorClass] of cases) {
+      const { stage, requests } = make(() => reply(capture));
+      const call = stage.createTestOrder(createTestOrderInput() as never);
+      await expect(call).rejects.toBeInstanceOf(errorClass);
+      await expect(call).rejects.toMatchObject({ status: capture.status });
+      expect(requests).toHaveLength(1);
+    }
   });
 });

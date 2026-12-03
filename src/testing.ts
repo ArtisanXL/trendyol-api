@@ -18,6 +18,7 @@ import { financeWindows as financeRaw } from "../test/fixtures/live/finance.ts";
 import { financeByPaymentOrderPages as financeByPaymentOrderRaw } from "../test/fixtures/live/finance-by-payment-order.ts";
 import { orderStreamWindows as orderStreamRaw } from "../test/fixtures/live/orders-stream.ts";
 import { paymentOrderPages as paymentOrdersRaw } from "../test/fixtures/live/payment-orders.ts";
+import { stageTestOrderCaptures as stageTestOrdersRaw } from "../test/fixtures/live/stage-test-orders.ts";
 import type { TrendyolClaimItemAudit as ClaimItemAuditSchema } from "./claim-extras-schemas.ts";
 import type {
   TrendyolCargoInvoicePage,
@@ -83,6 +84,12 @@ export const batchResultCaptures: CapturedPagesFor<BatchResultWire>[] = batchRes
 export const buyboxCaptures: CapturedPages<BuyboxWire>[] = [
   { params: { barcodes: "BC-0001,BC-0002" }, pages: [buyboxRaw] },
 ];
+
+/**
+ * Stage answers of the test-order endpoints (`/stage` entry): status codes and bodies of the happy paths
+ * (`createTestOrder`, the two empty-bodied PUTs) and of the errors stage was seen to send.
+ */
+export const stageTestOrderCaptures = stageTestOrdersRaw;
 
 /** One request seen by {@link createRecordingFetch}. Header names are lower-cased. */
 export interface RecordedRequest {

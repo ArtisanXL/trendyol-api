@@ -211,5 +211,5 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 ### Test endpoints
 
 - `createTestOrder` needs the `sellerID` header and exists only on the stage base URL. The guide shows `lines[].trendyolDiscountPercentage`, which the reference lacks, and says phone must be 10 digits.
-- `updateTestClaimToWaitingInAction`: the reference mentions seller verification in a header but lists no `sellerID` header parameter.
-- Valid transitions for `updateTestOrderStatus` beyond "forward only" are undocumented.
+- `updateTestClaimToWaitingInAction`: the reference lists no `sellerID` header; stage (2026-12-03) answers 401 without it, so it is sent. `shipmentPackageId` must be the claim's `orderShipmentPackageId`, not the order package id (404). Only a claim in `Created` can be moved; claims opened by a `Returned` test status are auto-accepted within seconds.
+- `updateTestOrderStatus` also needs the `sellerID` header (stage: 401 without it). Stage (2026-12-03) accepted skipped, repeated and backward transitions; a just-created package can answer 404 for a few seconds.
