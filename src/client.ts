@@ -14,6 +14,7 @@ import {
   TrendyolUnauthorizedError,
 } from "./errors.ts";
 import { FinanceApi } from "./finance.ts";
+import { InvoicesApi } from "./invoices.ts";
 import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
 import { assertSafePath } from "./path.ts";
@@ -132,6 +133,7 @@ export class TrendyolClient {
   readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
+  readonly invoices: InvoicesApi = new InvoicesApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
   readonly finance: FinanceApi = new FinanceApi(this);
   readonly seller: SellerApi = new SellerApi(this);

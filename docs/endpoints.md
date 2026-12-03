@@ -213,3 +213,18 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 - `createTestOrder` needs the `sellerID` header and exists only on the stage base URL. The guide shows `lines[].trendyolDiscountPercentage`, which the reference lacks, and says phone must be 10 digits.
 - `updateTestClaimToWaitingInAction`: the reference mentions seller verification in a header but lists no `sellerID` header parameter.
 - Valid transitions for `updateTestOrderStatus` beyond "forward only" are undocumented.
+
+## Stage observations (order fulfilment writes, invoices, common label)
+
+Checked on stage on 2026-12-03 through the client (issue #18). Stage is not production: treat these as hints.
+
+- Success is `200` with an empty body for every order write and for `createCommonLabel`; the three invoice calls answer `201` with an empty body (`deleteInvoiceLink` is `201`, not the documented `202`).
+- `updatePackageStatus` without `lines` is refused (`404`, key `order.filter.request.can.not.be.empty`); with `lines` it works for `Picking` and for `Invoiced` with `params.invoiceNumber`. The new status shows up in the order stream a moment later.
+- `cancelOrderPackageItem` with an unknown `reasonId` is a `400`; cancelling one unit of a two-unit line cancelled the whole package.
+- `changeCargoProvider` is limited to one change per package per 5 minutes (`409`, `errorCode` `RTE003`), even to the same provider.
+- `updateBoxInfo` works only for packages of CEVAMP, UPSMP, HOROZMP, CEVATEDARIK, MARSMP, OCTOMP, STARLINKSHB, FLOWPL and BIRGUNDEMP, wants `deci` and `boxQuantity` both positive, rejected `deci` 10 and accepted 30, and refuses a second assignment.
+- `updateLaborCosts` answered `400` (category not eligible) for the only package tried; its success path is unverified. An unknown line is a `404`.
+- `updateWarehouse` with an unknown warehouse is a `400`.
+- Order write errors use `{ timestamp, exception, errors: [{ key, message, errorCode, args }] }`, not the documented `{ error, message }`. Invoice errors use `{ errors: [{ statusCode, message }], timestamp, path }`; common label errors use `{ error: { status, errors: [...] } }`. Messages are in Turkish.
+- Invoices: `sendInvoiceLink` and `uploadInvoiceFile` required `invoiceNumber` and `invoiceDateTime` for a package whose order country was not Turkey, and a `400` listed both as missing. Sending the link twice for one package answered `201` both times, and the same link for another package also `201` (no `409` seen). An upload while a link exists is a `400` ("package already exists"). An unknown package is a `404`.
+- `getCommonLabel` answered `200` for any numeric tracking number, also one that belongs to no package, with `{ data: [{ label, format: "PDF", labelType: "CARGO" }] }` where `label` is a link, not a ZPL string. A non-numeric tracking number is a `500`. `createCommonLabel` rejects any `format` but `ZPL` (`400`). No "not ready" answer was ever seen.

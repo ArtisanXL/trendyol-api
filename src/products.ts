@@ -24,6 +24,7 @@ import {
   TrendyolProductBase,
   TrendyolUnapprovedContentPage,
 } from "./schemas.ts";
+import { signalOption } from "./write-input.ts";
 
 /** Documented stock cap of one product (see `docs/endpoints.md`). */
 export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
@@ -46,10 +47,6 @@ export interface WaitForBatchOptions {
   /** Gives up with `TrendyolTimeoutError` after this long. Default 120000. */
   timeoutMs?: number;
   signal?: AbortSignal;
-}
-
-function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
-  return signal ? { signal } : {};
 }
 
 /**

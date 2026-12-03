@@ -61,6 +61,7 @@ describe("@artisanxl/trendyol-api/testing", () => {
       "cargoInvoiceCaptures",
       "claimCaptures",
       "claimItemAuditCaptures",
+      "commonLabelCaptures",
       "financeByPaymentOrderCaptures",
       "financeCaptures",
       "orderStreamCaptures",
