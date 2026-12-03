@@ -35,7 +35,7 @@ const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 /** One stock/price change. Send only the fields you want to change. */
 export interface PriceAndInventoryItem {
   barcode: string;
-  /** Whole units, 0 to 20,000. */
+  /** Whole units, at most 20,000. */
   quantity?: number;
   salePrice?: number;
   /** Must be >= `salePrice` when both are sent. */
@@ -50,6 +50,10 @@ export interface WaitForBatchOptions {
   signal?: AbortSignal;
 }
 
+function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
+  return signal ? { signal } : {};
+}
+
 function assertBarcode(value: unknown): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new TrendyolRequestError("`barcode` must be a non-empty string");
@@ -57,8 +61,8 @@ function assertBarcode(value: unknown): asserts value is string {
 }
 
 function assertPrice(value: unknown, name: string): asserts value is number | undefined {
-  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-negative number`);
+  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
+    throw new TrendyolRequestError(`\`${name}\` must be a finite number`);
   }
 }
 
@@ -75,10 +79,10 @@ function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
       assertBarcode(barcode);
       if (
         quantity !== undefined &&
-        (!Number.isInteger(quantity) || quantity < 0 || quantity > PRICE_INVENTORY_MAX_QUANTITY)
+        (!Number.isInteger(quantity) || quantity > PRICE_INVENTORY_MAX_QUANTITY)
       ) {
         throw new TrendyolRequestError(
-          `\`quantity\` must be a whole number from 0 to ${PRICE_INVENTORY_MAX_QUANTITY}`,
+          `\`quantity\` must be a whole number up to ${PRICE_INVENTORY_MAX_QUANTITY}`,
         );
       }
       assertPrice(salePrice, "salePrice");
@@ -150,7 +154,7 @@ export class ProductsApi {
       }),
       {
         body,
-        ...(options.signal ? { signal: options.signal } : {}),
+        ...signalOption(options.signal),
         pacing: { group: "inventory-price-write" },
       },
     );
@@ -173,7 +177,7 @@ export class ProductsApi {
         sellerId: this.#client.sellerId,
         batchRequestId,
       }),
-      { ...(options.signal ? { signal: options.signal } : {}), pacing: { group: "product-read" } },
+      { ...signalOption(options.signal), pacing: { group: "product-read" } },
     );
     const parsed = TrendyolBatchResult.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -199,10 +203,7 @@ export class ProductsApi {
     }
     const deadline = this.#client.now() + timeoutMs;
     for (;;) {
-      const result = await this.getBatchRequestResult(
-        batchRequestId,
-        options.signal ? { signal: options.signal } : {},
-      );
+      const result = await this.getBatchRequestResult(batchRequestId, signalOption(options.signal));
       if (result.status === "COMPLETED") return result;
       if (this.#client.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
       await this.#client.wait(intervalMs, options.signal);
@@ -231,7 +232,7 @@ export class ProductsApi {
       }),
       {
         body: { barcodes },
-        ...(options.signal ? { signal: options.signal } : {}),
+        ...signalOption(options.signal),
         pacing: { group: "product-write" },
       },
     );

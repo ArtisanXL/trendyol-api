@@ -30,6 +30,8 @@ export const TrendyolBatchResult = z.object({
   failedItemCount: lenient(z.int()),
   batchRequestType: lenient(z.string()),
   items: listOf(TrendyolBatchItem),
+  /** Only in the guide's examples. */
+  notes: lenient(z.string()),
 });
 export type TrendyolBatchResult = z.infer<typeof TrendyolBatchResult>;
 
