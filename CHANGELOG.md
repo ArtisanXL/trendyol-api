@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.2.1...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* add opt-in maxLookbackDays client option ([#13](https://github.com/ArtisanXL/trendyol-api/issues/13)) ([9323f06](https://github.com/ArtisanXL/trendyol-api/commit/9323f0616a8f088649bce22b3352acdbdf357d1d))
+
 ## [0.2.1](https://github.com/ArtisanXL/trendyol-api/compare/v0.2.0...v0.2.1) (2026-12-02)
 
 
