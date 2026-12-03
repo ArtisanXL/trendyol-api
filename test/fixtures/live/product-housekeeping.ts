@@ -134,8 +134,8 @@ export const stageBrandExists = {
   timestamp: 1_733_423_300_000,
   errors: [
     {
-      key: "axl20.error",
-      message: "AXL20 Test ABC123 marka adına sahip bir marka zaten tanımlıdır.",
+      key: "brand.exists.error",
+      message: "Brand X marka adına sahip bir marka zaten tanımlıdır.",
       errorCode: "brandAlreadyExists",
     },
   ],

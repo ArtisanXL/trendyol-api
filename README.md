@@ -162,7 +162,11 @@ needs a boolean `archived` per item) and answer a batch id like the other produc
 multipart and answers synchronously. Input is validated before sending and errors name the item or image
 index, never a value. The caps are 100 items for delete and 1000 for unlock (the docs state none, both are our
 own choice) and 1000 for archive (documented). Same retry rules as the other product writes: no retry after a
-5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry.
+5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry. Unlike #19's writes, items
+keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers a
+second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`, so
+do not chain deletes quickly. `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
+not by a declared type), refuses empty files, and checks no size limit (the docs state none; unverified).
 
 ```ts
 await client.products.archiveProducts([{ barcode: "ABC-1", archived: true }]);

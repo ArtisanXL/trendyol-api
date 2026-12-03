@@ -8,7 +8,7 @@ export const DELETE_PRODUCTS_MAX_ITEMS = 100;
 /** Our own cap: the docs state none for unlock; it mirrors the other product writes. */
 export const UNLOCK_PRODUCTS_MAX_ITEMS = PRODUCT_WRITE_MAX_ITEMS;
 /** Documented cap of `archiveProducts`. */
-export const ARCHIVE_PRODUCTS_MAX_ITEMS = 1000;
+export const ARCHIVE_PRODUCTS_MAX_ITEMS = PRODUCT_WRITE_MAX_ITEMS;
 /** Documented bounds of the brand logo files. */
 export const BRAND_IMAGES_MAX = 3;
 

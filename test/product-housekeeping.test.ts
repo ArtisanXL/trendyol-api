@@ -217,8 +217,66 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
     )) as TrendyolApiError;
     expect(error).toBeInstanceOf(TrendyolApiError);
     expect(error.status).toBe(400);
-    for (const text of [error.message, String(error), error.stack ?? "", String(error.url)]) {
+    for (const text of [
+      error.message,
+      String(error),
+      error.stack ?? "",
+      String(error.url),
+      String(error.cause),
+    ]) {
       expect(text).not.toContain(secret);
+    }
+  });
+});
+
+describe("pacing and abort across the housekeeping writes", () => {
+  it("delete, archive, unlock and createBrand share the product-write group", async () => {
+    const { client, sleeps } = make(() => json({ ...batchAccepted, brandId: 1 }), {
+      pacing: { groups: { "product-write": { limit: 1 } } },
+    });
+    await client.products.deleteProducts([{ barcode: "A" }]);
+    await client.products.archiveProducts([{ barcode: "A", archived: true }]);
+    await client.products.unlockProducts([{ barcode: "A" }]);
+    await client.products.createBrand({ name: "X", images: [PNG] });
+    expect(sleeps).toEqual([60_000, 60_000, 60_000]);
+  });
+
+  it("an abort during the 429 backoff stops without another request", async () => {
+    const controller = new AbortController();
+    const recorder = createRecordingFetch(limited);
+    const client = new TrendyolClient({
+      sellerId: 12345,
+      apiKey: "key",
+      apiSecret: "secret",
+      fetch: recorder.fetch,
+      sleep: async () => controller.abort(new Error("stop")),
+      random: () => 0,
+    });
+    await expect(
+      client.products.archiveProducts([{ barcode: "A", archived: true }], {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("stop");
+    expect(recorder.requests).toHaveLength(1);
+  });
+});
+
+describe("serialized errors carry no request data", () => {
+  it("JSON.stringify and cause stay clean when the server does not echo the request", async () => {
+    const secret = "SECRET-INPUT";
+    const calls = [
+      (c: TrendyolClient) => c.products.deleteProducts([{ barcode: secret }]),
+      (c: TrendyolClient) => c.products.archiveProducts([{ barcode: secret, archived: true }]),
+      (c: TrendyolClient) => c.products.unlockProducts([{ barcode: secret }]),
+      (c: TrendyolClient) => c.products.createBrand({ name: secret, images: [PNG] }),
+    ];
+    for (const run of calls) {
+      const { client } = make(() => json({ errors: [{ key: "x", message: "bad" }] }, 400));
+      const error = (await run(client).catch((e: unknown) => e)) as TrendyolApiError;
+      expect(error).toBeInstanceOf(TrendyolApiError);
+      for (const text of [JSON.stringify(error), String(error.cause), error.message]) {
+        expect(text).not.toContain(secret);
+      }
     }
   });
 });
@@ -303,11 +361,12 @@ describe("products.createBrand", () => {
     expect(new Uint8Array(await (files[0] as File).arrayBuffer())).toEqual(PNG);
   });
 
-  it("sends storefrontCode from the options and the type of each image", async () => {
+  it("sends storefrontCode from the options and derives type and extension from the bytes", async () => {
     const { client, requests } = make(() => json(stageBrandCreated, 201));
-    const typed = new Blob([Uint8Array.from([1, 2, 3])], { type: "image/webp" });
+    const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+    const gif = new Blob([Uint8Array.from([0x47, 0x49, 0x46, 0x38, 1])], { type: "text/plain" });
     await client.products.createBrand(
-      { name: "Brand X", images: [JPEG, typed, new Uint8Array([9])] },
+      { name: "Brand X", images: [JPEG, webp, gif] },
       { storefrontCode: "AZ" },
     );
     expect(requests[0]?.headers.storefrontcode).toBe("AZ");
@@ -316,8 +375,50 @@ describe("products.createBrand", () => {
     expect(files.map((f) => [f.name, f.type])).toEqual([
       ["image-1.jpg", "image/jpeg"],
       ["image-2.webp", "image/webp"],
-      ["image-3.bin", "application/octet-stream"],
+      ["image-3.gif", "image/gif"],
     ]);
+  });
+
+  it("ignores a mismatched Blob type and refuses bytes that are not a known image", async () => {
+    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const lying = new Blob([PNG], { type: "image/jpeg" });
+    await client.products.createBrand({ name: "X", images: [lying] });
+    const form = requests[0]?.body as FormData;
+    const sent = form.get("images") as File;
+    expect([sent.name, sent.type]).toEqual(["image-1.png", "image/png"]);
+
+    const html = new Blob(["<html></html>"], { type: "image/png" });
+    for (const file of [html, Uint8Array.from([1, 2, 3])]) {
+      await expect(client.products.createBrand({ name: "X", images: [PNG, file] })).rejects.toThrow(
+        "images[1]: unsupported image type",
+      );
+    }
+    expect(requests).toHaveLength(1);
+  });
+
+  it("refuses empty images before sending", async () => {
+    const { client, requests } = make();
+    for (const file of [new Uint8Array(0), new Blob([])]) {
+      await expect(client.products.createBrand({ name: "X", images: [file] })).rejects.toThrow(
+        "images[0]: must not be empty",
+      );
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("validates storefrontCode locally without echoing it", async () => {
+    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const bad = ["", " ", "T", "TURKEYLAND", "T\r\nX: y", "T R", "ÇÖ", "T1", 5 as never];
+    for (const storefrontCode of bad) {
+      const error = (await client.products
+        .createBrand(input, { storefrontCode })
+        .catch((e: unknown) => e)) as Error;
+      expect(error).toBeInstanceOf(TrendyolRequestError);
+      expect(error.message).not.toContain(String(storefrontCode).trim() || "\u0000");
+    }
+    expect(requests).toHaveLength(0);
+    await client.products.createBrand(input, { storefrontCode: "tr" });
+    expect(requests[0]?.headers.storefrontcode).toBe("tr");
   });
 
   it("accepts a numeric or string brand id and a 200 answer", async () => {
@@ -455,7 +556,13 @@ describe("products.createBrand", () => {
       .createBrand({ name: secret, images: [PNG] })
       .catch((e: unknown) => e)) as TrendyolApiError;
     expect(error).toBeInstanceOf(TrendyolApiError);
-    for (const text of [error.message, String(error), error.stack ?? "", String(error.url)]) {
+    for (const text of [
+      error.message,
+      String(error),
+      error.stack ?? "",
+      String(error.url),
+      String(error.cause),
+    ]) {
       expect(text).not.toContain(secret);
     }
   });
