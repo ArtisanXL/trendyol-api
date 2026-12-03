@@ -64,3 +64,34 @@ export const paymentOrderCaptures: CapturedPages<PaymentOrderPageWire>[] = payme
 /** Claim item audit trails, one capture per claim item (`parentId`); pages are bare arrays. */
 export const claimItemAuditCaptures: CapturedPagesFor<TrendyolClaimItemAuditWire[]>[] =
   claimItemAuditsRaw;
+
+/** One request seen by {@link createRecordingFetch}. Header names are lower-cased. */
+export interface RecordedRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  /** The JSON string, the `FormData` of a multipart call, or `undefined` for a bodiless request. */
+  body: string | FormData | undefined;
+}
+
+/**
+ * A fake `fetch` that records every request, for write tests. Pass it as the client's `fetch`. Without a
+ * `respond` function every call answers 200 with `{}`.
+ */
+export function createRecordingFetch(
+  respond: (request: RecordedRequest, index: number) => Response | Promise<Response> = () =>
+    new Response("{}", { status: 200 }),
+): { fetch: typeof globalThis.fetch; requests: RecordedRequest[] } {
+  const requests: RecordedRequest[] = [];
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request: RecordedRequest = {
+      method: init?.method ?? "GET",
+      url: String(input instanceof Request ? input.url : input),
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: init?.body as string | FormData | undefined,
+    };
+    requests.push(request);
+    return respond(request, requests.length - 1);
+  };
+  return { fetch: fetch as typeof globalThis.fetch, requests };
+}

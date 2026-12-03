@@ -10,7 +10,9 @@ dependency, ESM only.
 
 > **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and
 > validated read-only access to products, order packages, claims and finance records are in place.
-> Anything else can be called with `client.request()`. Minor versions may contain breaking changes
+> The client also has the write-request plumbing (`patch`, multipart `form`, default `headers`,
+> per-group pacing, safe path building); write methods built on it are marked `@experimental` until
+> they have been run against stage. Anything else can be called with `client.request()`. Minor versions may contain breaking changes
 > before 1.0.
 
 ## Install
@@ -242,21 +244,30 @@ Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stre
 `maxRetries` times, waiting for `Retry-After` when present and using exponential backoff with
 jitter otherwise (capped at 30 seconds). When retries run out, `TrendyolRateLimitError` is thrown.
 
+Write requests (anything but `GET`) follow a stricter policy (ADR-0002): only a `429` is retried,
+and `retry: false` on a call disables even that. A timeout or network failure on a write sets
+`outcomeUnknown: true` on the error, because the server may already have applied it; read the
+resource back before trying again. Write endpoints are paced per service group, using the 50k
+listing tier by default (`pacing: { tier }` or `pacing: { groups }` to change it). A call with group pacing uses it
+instead of the default per-endpoint window.
+
 ### Options
 
-| Option                   | Default                                  | Description                                                 |
-| ------------------------ | ---------------------------------------- | ----------------------------------------------------------- |
-| `sellerId`               | required                                 | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits. |
-| `apiKey`                 | required                                 | API key from the Trendyol seller panel.                     |
-| `apiSecret`              | required                                 | API secret from the Trendyol seller panel.                  |
-| `integratorName`         | `SelfIntegration`                        | Integrator name used in the `User-Agent`.                   |
-| `baseUrl`                | `https://apigw.trendyol.com/integration` | Override for proxies or test environments.                  |
-| `timeoutMs`              | `30000`                                  | Per-attempt timeout, including reading the body.            |
-| `maxRetries`             | `4`                                      | How often a `429` is retried.                               |
-| `maxResponseBytes`       | `20000000`                               | Larger responses are refused.                               |
-| `rateLimit`              | `{ limit: 50, windowMs: 10000 }`         | Per-endpoint pacing; `false` disables it.                   |
-| `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                              |
-| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                         |
+| Option                   | Default                                  | Description                                                                |
+| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------- |
+| `sellerId`               | required                                 | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits.                |
+| `apiKey`                 | required                                 | API key from the Trendyol seller panel.                                    |
+| `apiSecret`              | required                                 | API secret from the Trendyol seller panel.                                 |
+| `integratorName`         | `SelfIntegration`                        | Integrator name used in the `User-Agent`.                                  |
+| `baseUrl`                | `https://apigw.trendyol.com/integration` | Override for proxies or test environments (`STAGE_BASE_URL` is exported).  |
+| `timeoutMs`              | `30000`                                  | Per-attempt timeout, including reading the body.                           |
+| `maxRetries`             | `4`                                      | How often a `429` is retried.                                              |
+| `maxResponseBytes`       | `20000000`                               | Larger responses are refused.                                              |
+| `rateLimit`              | `{ limit: 50, windowMs: 10000 }`         | Per-endpoint pacing; `false` disables all pacing.                          |
+| `pacing`                 | `{ tier: "50k" }`                        | Service-group pacing for write endpoints: `tier`, `groups`.                |
+| `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
+| `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
+| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                                        |
 
 Redirects are never followed, so credentials cannot be sent to another host.
 
@@ -264,19 +275,19 @@ Redirects are never followed, so credentials cannot be sent to another host.
 
 Every error extends `TrendyolError` and carries a stable `code`.
 
-| Class                            | `code`               | When                                                                 |
-| -------------------------------- | -------------------- | -------------------------------------------------------------------- |
-| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                             |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.        |
-| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `url`, `body`. |
-| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                   |
-| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                 |
-| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                          |
-| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`.                                    |
-| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`.              |
-| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                      |
-| `TrendyolResponseTooLargeError`  | `response_too_large` | The body passed `maxResponseBytes`.                                  |
-| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                   |
+| Class                            | `code`               | When                                                                                          |
+| -------------------------------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                      |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                 |
+| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked). |
+| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                            |
+| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                          |
+| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                   |
+| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`.                                                             |
+| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`.                                       |
+| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                               |
+| `TrendyolResponseTooLargeError`  | `response_too_large` | The body passed `maxResponseBytes`.                                                           |
+| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                                            |
 
 The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`
 rejects with the signal's reason unchanged.

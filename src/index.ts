@@ -38,6 +38,7 @@ export {
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_MAX_RETRIES,
   DEFAULT_TIMEOUT_MS,
+  STAGE_BASE_URL,
   TrendyolClient,
 } from "./client.ts";
 export type { DateWindow } from "./dates.ts";
@@ -105,8 +106,8 @@ export type {
 } from "./pagination.ts";
 export { DEFAULT_MAX_PAGES, MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
 export { ProductsApi } from "./products.ts";
-export type { RateLimit } from "./rate-limit.ts";
-export { DEFAULT_RATE_LIMIT } from "./rate-limit.ts";
+export type { PacingOptions, PacingSpec, PacingTier, RateLimit } from "./rate-limit.ts";
+export { DEFAULT_RATE_LIMIT, PACING_GROUPS } from "./rate-limit.ts";
 export type {
   TrendyolContent,
   TrendyolContentPage,

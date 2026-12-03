@@ -8,6 +8,7 @@ import {
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRedirectError,
+  TrendyolRequestError,
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
@@ -15,11 +16,23 @@ import {
 import { FinanceApi } from "./finance.ts";
 import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
+import { assertSafePath } from "./path.ts";
 import { ProductsApi } from "./products.ts";
-import { DEFAULT_RATE_LIMIT, Pacer, type RateLimit } from "./rate-limit.ts";
+import {
+  DEFAULT_RATE_LIMIT,
+  isPacingTier,
+  Pacer,
+  type PacingOptions,
+  type PacingSpec,
+  type PacingWindow,
+  type RateLimit,
+  resolvePacingLimit,
+} from "./rate-limit.ts";
 import { SellerApi } from "./seller.ts";
 
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
+/** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
+export const STAGE_BASE_URL = "https://stageapigw.trendyol.com/integration";
 export const DEFAULT_INTEGRATOR_NAME = "SelfIntegration";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 4;
@@ -30,6 +43,11 @@ const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CAP_MS = 30_000;
 const BACKOFF_JITTER_MS = 250;
 const MAX_RETRY_AFTER_SECONDS = 3_600;
+const PROTECTED_HEADERS = new Set(["authorization", "user-agent", "content-type"]);
+
+function protectedHeader(headers: Record<string, string> | undefined): string | undefined {
+  return Object.keys(headers ?? {}).find((name) => PROTECTED_HEADERS.has(name.toLowerCase()));
+}
 
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -57,6 +75,16 @@ export interface TrendyolClientOptions {
   maxResponseBytes?: number;
   /** Per-endpoint pacing. Default 50 requests per 10 seconds; `false` disables it. */
   rateLimit?: RateLimit | false;
+  /**
+   * Pacing of requests that name a service group (write endpoints). `tier` picks the built-in group limits
+   * (default `"50k"`); `groups` overrides single groups. Ignored when `rateLimit` is `false`.
+   */
+  pacing?: PacingOptions;
+  /**
+   * Default headers on every request. Must not set `Authorization`, `User-Agent` or `Content-Type`.
+   * Per-request headers win over these.
+   */
+  headers?: Record<string, string>;
   fetch?: typeof globalThis.fetch;
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
@@ -73,11 +101,30 @@ export interface TrendyolClientOptions {
 
 export interface RequestOptions {
   query?: Record<string, QueryValue>;
+  /** JSON-serialized. Mutually exclusive with `form`. */
   body?: unknown;
+  /**
+   * Multipart body. Sent as is: no JSON serialization and no `Content-Type`, so `fetch` adds the multipart
+   * boundary itself. `FormData` is buffered, so a 429 retry resends it unchanged.
+   */
+  form?: FormData;
+  /** Extra headers. Must not set `Authorization`, `User-Agent` or `Content-Type`. */
   headers?: Record<string, string>;
   signal?: AbortSignal;
   /** Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`. */
   minIntervalMs?: number;
+  /**
+   * Service-group pacing. Pass two entries to pace a call by its group and by a narrower window as well
+   * (an endpoint or a barcode). When set, it replaces the default per-endpoint window.
+   */
+  pacing?: PacingSpec | readonly PacingSpec[];
+  /**
+   * Key of the default per-endpoint window. Pass the path template, not the resolved path, so per-id paths
+   * do not grow the pacer's map. Defaults to the resolved path.
+   */
+  pacingKey?: string;
+  /** `false` disables the 429 retry for this call, so the first 429 throws `TrendyolRateLimitError`. */
+  retry?: boolean;
 }
 
 export class TrendyolClient {
@@ -97,6 +144,9 @@ export class TrendyolClient {
   readonly #maxRetries: number;
   readonly #maxResponseBytes: number;
   readonly #pacer: Pacer | undefined;
+  readonly #pacing: PacingOptions | undefined;
+  readonly #defaultHeaders: Record<string, string>;
+  readonly #defaultRateLimit: RateLimit | undefined;
   readonly #fetch: typeof globalThis.fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #random: () => number;
@@ -131,6 +181,21 @@ export class TrendyolClient {
       throw new TrendyolConfigError("`rateLimit` needs a limit >= 1 and a positive windowMs");
     }
 
+    if (options.pacing?.tier !== undefined && !isPacingTier(options.pacing.tier)) {
+      throw new TrendyolConfigError("`pacing.tier` must be 50k, 75k, 150k, 500k or unlimited");
+    }
+    for (const [group, limit] of Object.entries(options.pacing?.groups ?? {})) {
+      if (limit && (!(limit.limit >= 1) || !((limit.windowMs ?? 1) > 0))) {
+        throw new TrendyolConfigError(
+          `\`pacing.groups.${group}\` needs a limit >= 1 and a windowMs`,
+        );
+      }
+    }
+    const forbidden = protectedHeader(options.headers);
+    if (forbidden) {
+      throw new TrendyolConfigError(`\`headers\` must not set ${forbidden}`);
+    }
+
     this.sellerId = sellerId;
     this.maxLookbackDays = maxLookbackDays;
     this.#authorization = `Basic ${Buffer.from(`${options.apiKey}:${options.apiSecret}`).toString("base64")}`;
@@ -144,7 +209,10 @@ export class TrendyolClient {
       options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.#random = options.random ?? Math.random;
     this.#now = options.now ?? Date.now;
-    this.#pacer = rateLimit ? new Pacer(rateLimit, this.#now, this.#sleep) : undefined;
+    this.#pacer = rateLimit ? new Pacer(this.#now, this.#sleep) : undefined;
+    this.#defaultRateLimit = rateLimit || undefined;
+    this.#pacing = options.pacing;
+    this.#defaultHeaders = { ...options.headers };
   }
 
   /** Epoch milliseconds from the injected clock. */
@@ -158,30 +226,47 @@ export class TrendyolClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const url = this.#buildUrl(path, options.query);
-    const pacingKey = `${method} ${new URL(url).pathname}`;
+    const forbidden = protectedHeader(options.headers);
+    if (forbidden) {
+      throw new TrendyolRequestError(`\`headers\` must not set ${forbidden}`);
+    }
+    if (options.body !== undefined && options.form !== undefined) {
+      throw new TrendyolRequestError("Pass either `body` or `form`, not both");
+    }
+    const isWrite = method !== "GET";
+    const maxRetries = options.retry === false ? 0 : this.#maxRetries;
+    const pacingKey = options.pacingKey ?? `${method} ${new URL(url).pathname}`;
+    const windows = this.#windowsFor(pacingKey, options);
     const headers: Record<string, string> = {
       Accept: "application/json",
+      ...this.#defaultHeaders,
+      ...options.headers,
       Authorization: this.#authorization,
       "User-Agent": this.#userAgent,
-      ...options.headers,
     };
-    let body: string | undefined;
-    if (options.body !== undefined) {
+    let body: string | FormData | undefined;
+    if (options.form !== undefined) {
+      body = options.form;
+    } else if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(options.body);
     }
 
     for (let retry = 0; ; retry++) {
       options.signal?.throwIfAborted();
-      await this.#pacer?.acquire(pacingKey, options.minIntervalMs);
+      for (const window of windows) {
+        await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs);
+      }
       options.signal?.throwIfAborted();
 
       const timeout = AbortSignal.timeout(this.#timeoutMs);
       const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       const failure = (error: unknown): unknown => {
         if (options.signal?.aborted) return error;
-        if (timeout.aborted) return new TrendyolTimeoutError(this.#timeoutMs);
-        return new TrendyolNetworkError(error);
+        if (timeout.aborted) {
+          return new TrendyolTimeoutError(this.#timeoutMs, { outcomeUnknown: isWrite });
+        }
+        return new TrendyolNetworkError(error, { outcomeUnknown: isWrite });
       };
 
       let response: Response;
@@ -207,7 +292,7 @@ export class TrendyolClient {
         throw new TrendyolRedirectError(response.status);
       }
 
-      if (response.status === 429 && retry < this.#maxRetries) {
+      if (response.status === 429 && retry < maxRetries) {
         const retryAfter = response.headers.get("retry-after");
         await discard(response);
         await this.#sleep(this.#backoffMs(retry, retryAfter));
@@ -244,11 +329,45 @@ export class TrendyolClient {
     return this.request<T>("PUT", path, options);
   }
 
+  patch<T = unknown>(path: string, options?: RequestOptions): Promise<T> {
+    return this.request<T>("PATCH", path, options);
+  }
+
   delete<T = unknown>(path: string, options?: RequestOptions): Promise<T> {
     return this.request<T>("DELETE", path, options);
   }
 
+  #windowsFor(pacingKey: string, options: RequestOptions): PacingWindow[] {
+    if (!this.#pacer) return [];
+    if (options.pacing === undefined) {
+      return this.#defaultRateLimit
+        ? [
+            {
+              key: pacingKey,
+              rateLimit: this.#defaultRateLimit,
+              minIntervalMs: options.minIntervalMs,
+            },
+          ]
+        : [];
+    }
+    const specs = Array.isArray(options.pacing) ? options.pacing : [options.pacing];
+    const windows: PacingWindow[] = [];
+    for (const spec of specs as readonly PacingSpec[]) {
+      const rateLimit = resolvePacingLimit(spec, this.#pacing);
+      if (rateLimit) {
+        // minIntervalMs belongs to the first window only; the others are plain limits.
+        windows.push({
+          key: spec.group,
+          rateLimit,
+          minIntervalMs: windows.length === 0 ? options.minIntervalMs : undefined,
+        });
+      }
+    }
+    return windows;
+  }
+
   #buildUrl(path: string, query?: Record<string, QueryValue>): string {
+    assertSafePath(path);
     const url = new URL(`${this.#baseUrl}/${path.replace(/^\/+/, "")}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
