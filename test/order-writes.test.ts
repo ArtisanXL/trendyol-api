@@ -1,0 +1,493 @@
+import { describe, expect, it } from "vitest";
+import {
+  INVOICE_FILE_MAX_BYTES,
+  TrendyolApiError,
+  TrendyolClient,
+  TrendyolMalformedResponseError,
+  TrendyolNetworkError,
+  TrendyolRateLimitError,
+  TrendyolRequestError,
+} from "../src/index.ts";
+import { commonLabelCaptures, createRecordingFetch } from "../src/testing.ts";
+import { orderWriteOutcomes } from "./fixtures/live/order-write-outcomes.ts";
+import {
+  commonLabelError,
+  commonLabelResponse,
+  JPEG_BYTES,
+  orderError,
+  PDF_BYTES,
+  PNG_BYTES,
+} from "./fixtures/order-writes.ts";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const empty = (status = 200) => new Response(null, { status });
+const BASE = "https://apigw.trendyol.com/integration";
+const PKG = `${BASE}/order/sellers/12345/shipment-packages/777`;
+const NOW = 1_800_000_000_000;
+
+function make(
+  respond?: Parameters<typeof createRecordingFetch>[0],
+  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
+) {
+  const recorder = createRecordingFetch(respond);
+  const sleeps: number[] = [];
+  let clock = NOW;
+  const client = new TrendyolClient({
+    sellerId: 12345,
+    apiKey: "key",
+    apiSecret: "secret",
+    fetch: recorder.fetch,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    now: () => clock,
+    random: () => 0,
+    ...options,
+  });
+  return { client, sleeps, ...recorder };
+}
+
+const rejectsLocally = async (call: (c: TrendyolClient) => Promise<unknown>) => {
+  const { client, requests } = make();
+  await expect(call(client)).rejects.toBeInstanceOf(TrendyolRequestError);
+  expect(requests).toEqual([]);
+};
+
+const LINES = [{ lineId: 11, quantity: 2 }];
+
+describe("orders.updatePackageStatus", () => {
+  it("puts status, lines and empty params for Picking", async () => {
+    const { client, requests } = make(() => empty());
+    await expect(
+      client.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }),
+    ).resolves.toBeUndefined();
+    expect(requests[0]).toMatchObject({ method: "PUT", url: PKG });
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      status: "Picking",
+      lines: LINES,
+      params: {},
+    });
+  });
+
+  it("sends the invoice number in params for Invoiced", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.updatePackageStatus("777", {
+      status: "Invoiced",
+      lines: LINES,
+      invoiceNumber: "INV-1",
+    });
+    expect(JSON.parse(requests[0]?.body as string).params).toEqual({ invoiceNumber: "INV-1" });
+  });
+
+  it("rejects invalid input before sending anything", async () => {
+    const bad: [unknown, unknown][] = [
+      [777, { status: "Shipped", lines: LINES }],
+      [777, { status: "Picking" }],
+      [777, { status: "Picking", lines: [] }],
+      [777, { status: "Picking", lines: [{ lineId: 0, quantity: 1 }] }],
+      [777, { status: "Picking", lines: [{ lineId: 1, quantity: 1.5 }] }],
+      [777, { status: "Picking", lines: LINES, invoiceNumber: "X" }],
+      [777, { status: "Invoiced", lines: LINES, invoiceNumber: " " }],
+      ["../777", { status: "Picking", lines: LINES }],
+      ["7/8", { status: "Picking", lines: LINES }],
+      [null, { status: "Picking", lines: LINES }],
+      [777, null],
+    ];
+    for (const [id, input] of bad) {
+      await rejectsLocally((c) => c.orders.updatePackageStatus(id as number, input as never));
+    }
+  });
+
+  it("surfaces a documented 400 as TrendyolApiError with the body", async () => {
+    const { client } = make(() => json(orderError, 400));
+    await expect(
+      client.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }),
+    ).rejects.toMatchObject({ status: 400, body: orderError });
+  });
+});
+
+describe("orders.cancelOrderPackageItem", () => {
+  it("puts lines and reasonId to /items/unsupplied", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId: 500 });
+    expect(requests[0]).toMatchObject({ method: "PUT", url: `${PKG}/items/unsupplied` });
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ lines: LINES, reasonId: 500 });
+  });
+
+  it("accepts every documented reason and rejects others", async () => {
+    for (const reasonId of [500, 501, 502, 504, 505, 506] as const) {
+      const { client } = make(() => empty());
+      await expect(
+        client.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId }),
+      ).resolves.toBeUndefined();
+    }
+    for (const reasonId of [503, 0, "500", undefined]) {
+      await rejectsLocally((c) =>
+        c.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId } as never),
+      );
+    }
+    await rejectsLocally((c) => c.orders.cancelOrderPackageItem(777, { lines: [], reasonId: 500 }));
+  });
+});
+
+describe("orders.updateBoxInfo", () => {
+  it("puts deci and boxQuantity", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.updateBoxInfo(777, { deci: 2.5, boxQuantity: 3 });
+    expect(requests[0]).toMatchObject({ method: "PUT", url: `${PKG}/box-info` });
+    expect(requests[0]?.body).toBe('{"deci":2.5,"boxQuantity":3}');
+  });
+
+  it("omits fields that are not set and validates the rest", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.updateBoxInfo(777, { deci: 0 });
+    expect(requests[0]?.body).toBe('{"deci":0}');
+    await rejectsLocally((c) => c.orders.updateBoxInfo(777, { deci: -1 }));
+    await rejectsLocally((c) => c.orders.updateBoxInfo(777, { deci: Number.NaN }));
+    await rejectsLocally((c) => c.orders.updateBoxInfo(777, { boxQuantity: 0 }));
+    await rejectsLocally((c) => c.orders.updateBoxInfo(777, { boxQuantity: 1.5 }));
+  });
+});
+
+describe("orders.changeCargoProvider", () => {
+  it("puts the provider code to /cargo-providers", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.changeCargoProvider(777, "ARASMP");
+    expect(requests[0]).toMatchObject({ method: "PUT", url: `${PKG}/cargo-providers` });
+    expect(requests[0]?.body).toBe('{"cargoProvider":"ARASMP"}');
+  });
+
+  it("rejects codes outside the documented list", async () => {
+    await rejectsLocally((c) => c.orders.changeCargoProvider(777, "FEDEX" as never));
+    await rejectsLocally((c) => c.orders.changeCargoProvider(777, "" as never));
+  });
+});
+
+describe("orders.updateWarehouse", () => {
+  it("puts the warehouse id", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.updateWarehouse(777, 42);
+    expect(requests[0]).toMatchObject({ method: "PUT", url: `${PKG}/warehouse` });
+    expect(requests[0]?.body).toBe('{"warehouseId":42}');
+    await rejectsLocally((c) => c.orders.updateWarehouse(777, 0));
+    await rejectsLocally((c) => c.orders.updateWarehouse(777, 1.5));
+    await rejectsLocally((c) => c.orders.updateWarehouse(777, "5" as never));
+  });
+});
+
+describe("orders.updateLaborCosts", () => {
+  it("puts a top-level array", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.updateLaborCosts(777, [{ orderLineId: 5, laborCostPerItem: 1.25 }]);
+    expect(requests[0]).toMatchObject({ method: "PUT", url: `${PKG}/labor-costs` });
+    expect(requests[0]?.body).toBe('[{"orderLineId":5,"laborCostPerItem":1.25}]');
+  });
+
+  it("rejects bad costs", async () => {
+    await rejectsLocally((c) => c.orders.updateLaborCosts(777, []));
+    await rejectsLocally((c) => c.orders.updateLaborCosts(777, "x" as never));
+    await rejectsLocally((c) =>
+      c.orders.updateLaborCosts(777, [{ orderLineId: 5, laborCostPerItem: -1 }]),
+    );
+    await rejectsLocally((c) =>
+      c.orders.updateLaborCosts(777, [{ orderLineId: 0, laborCostPerItem: 1 }]),
+    );
+    await rejectsLocally((c) => c.orders.updateLaborCosts(777, [{ orderLineId: 5 } as never]));
+  });
+});
+
+describe("common label", () => {
+  it("createCommonLabel posts ZPL by default, with optional fields", async () => {
+    const { client, requests } = make(() => empty());
+    await client.orders.createCommonLabel("7260000000000001");
+    expect(requests[0]).toMatchObject({
+      method: "POST",
+      url: `${BASE}/sellers/12345/common-label/7260000000000001`,
+      body: '{"format":"ZPL"}',
+    });
+    await client.orders.createCommonLabel(7260000000000001, {
+      boxQuantity: 2,
+      volumetricHeight: 10.5,
+    });
+    expect(requests[1]?.body).toBe('{"format":"ZPL","boxQuantity":2,"volumetricHeight":10.5}');
+  });
+
+  it("rejects bad label input", async () => {
+    await rejectsLocally((c) => c.orders.createCommonLabel("abc"));
+    await rejectsLocally((c) => c.orders.createCommonLabel("../1"));
+    await rejectsLocally((c) => c.orders.createCommonLabel(1, { format: "PDF" as never }));
+    await rejectsLocally((c) => c.orders.createCommonLabel(1, { boxQuantity: 0 }));
+    await rejectsLocally((c) => c.orders.createCommonLabel(1, { volumetricHeight: -1 }));
+    await rejectsLocally((c) => c.orders.getCommonLabel("1/2"));
+  });
+
+  it("getCommonLabel returns every label", async () => {
+    const { client, requests } = make(() => json(commonLabelResponse));
+    const labels = await client.orders.getCommonLabel(7260000000000001);
+    expect(requests[0]).toMatchObject({
+      method: "GET",
+      url: `${BASE}/sellers/12345/common-label/7260000000000001`,
+    });
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toMatchObject({ format: "ZPL" });
+  });
+
+  it("getCommonLabel parses the captured stage answer (PDF link, extra labelType)", async () => {
+    for (const { parentId, pages } of commonLabelCaptures) {
+      const { client } = make(() => json(pages[0]));
+      const labels = await client.orders.getCommonLabel(parentId);
+      expect(labels[0]).toEqual({
+        label: "https://example.invalid/label/CARGO-0001",
+        format: "PDF",
+        labelType: "CARGO",
+      });
+    }
+  });
+
+  it("not ready: empty, null or missing data resolves with an empty list", async () => {
+    for (const body of [{ data: [] }, { data: null }, {}]) {
+      const { client } = make(() => json(body));
+      await expect(client.orders.getCommonLabel(1)).resolves.toEqual([]);
+    }
+  });
+
+  it("not ready: a 404 or 400 error status throws TrendyolApiError", async () => {
+    for (const status of [400, 404]) {
+      const { client } = make(() => json(commonLabelError, status));
+      await expect(client.orders.getCommonLabel(1)).rejects.toMatchObject({
+        name: "TrendyolApiError",
+        status,
+        body: commonLabelError,
+      });
+    }
+  });
+
+  it("getCommonLabel throws TrendyolMalformedResponseError on an unusable body", async () => {
+    for (const body of [{ data: "x" }, { data: [{ format: "ZPL" }] }, "oops", []]) {
+      const { client } = make(() => json(body));
+      await expect(client.orders.getCommonLabel(1)).rejects.toBeInstanceOf(
+        TrendyolMalformedResponseError,
+      );
+    }
+  });
+});
+
+describe("invoices.sendInvoiceLink", () => {
+  it("posts the link and package id", async () => {
+    const { client, requests } = make(() => empty(201));
+    await expect(
+      client.invoices.sendInvoiceLink({
+        shipmentPackageId: 777,
+        invoiceLink: "https://example.com/inv/1.pdf",
+      }),
+    ).resolves.toBeUndefined();
+    expect(requests[0]).toMatchObject({
+      method: "POST",
+      url: `${BASE}/sellers/12345/seller-invoice-links`,
+    });
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      invoiceLink: "https://example.com/inv/1.pdf",
+      shipmentPackageId: 777,
+    });
+  });
+
+  it("sends invoiceNumber and invoiceDateTime when given", async () => {
+    const { client, requests } = make(() => empty(201));
+    await client.invoices.sendInvoiceLink({
+      shipmentPackageId: 777,
+      invoiceLink: "https://example.com/inv/1.pdf",
+      invoiceDateTime: NOW - 1000,
+      invoiceNumber: "ABC2026000000001",
+    });
+    expect(JSON.parse(requests[0]?.body as string)).toMatchObject({
+      invoiceDateTime: NOW - 1000,
+      invoiceNumber: "ABC2026000000001",
+    });
+  });
+
+  it("rejects non-https links, credentials, bad numbers and ids", async () => {
+    const ok = { shipmentPackageId: 777, invoiceLink: "https://example.com/a.pdf" };
+    const bad: unknown[] = [
+      { ...ok, invoiceLink: "http://example.com/a.pdf" },
+      { ...ok, invoiceLink: "ftp://example.com/a.pdf" },
+      { ...ok, invoiceLink: "javascript:alert(1)" },
+      { ...ok, invoiceLink: "file:///etc/passwd" },
+      { ...ok, invoiceLink: "/etc/passwd" },
+      { ...ok, invoiceLink: "https://user:pw@example.com/a.pdf" },
+      { ...ok, invoiceLink: "" },
+      { ...ok, shipmentPackageId: 0 },
+      { ...ok, shipmentPackageId: "777" },
+      { ...ok, invoiceNumber: "ABC20260000001" },
+      { ...ok, invoiceNumber: "ABC2019000000001" },
+      { ...ok, invoiceDateTime: 1.5 },
+      null,
+    ];
+    for (const input of bad) {
+      await rejectsLocally((c) => c.invoices.sendInvoiceLink(input as never));
+    }
+  });
+});
+
+describe("invoices.deleteInvoiceLink", () => {
+  it("posts serviceSourceId, channelId 1 and customerId", async () => {
+    const { client, requests } = make(() => empty(202));
+    await client.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 99 });
+    expect(requests[0]).toMatchObject({
+      method: "POST",
+      url: `${BASE}/sellers/12345/seller-invoice-links/delete`,
+    });
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      serviceSourceId: 777,
+      channelId: 1,
+      customerId: 99,
+    });
+    await rejectsLocally((c) =>
+      c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 0 }),
+    );
+    await rejectsLocally((c) =>
+      c.invoices.deleteInvoiceLink({ shipmentPackageId: 0, customerId: 1 }),
+    );
+  });
+});
+
+describe("invoices.uploadInvoiceFile", () => {
+  const upload = (file: Blob | Uint8Array, extra: Record<string, unknown> = {}) => ({
+    shipmentPackageId: 777,
+    file,
+    ...extra,
+  });
+
+  it("sends multipart with the package id and a file named by its detected type", async () => {
+    const { client, requests } = make(() => empty(201));
+    await client.invoices.uploadInvoiceFile(upload(PDF_BYTES));
+    const request = requests[0];
+    expect(request).toMatchObject({
+      method: "POST",
+      url: `${BASE}/sellers/12345/seller-invoice-file`,
+    });
+    expect(request?.headers["content-type"]).toBeUndefined();
+    const form = request?.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get("shipmentPackageId")).toBe("777");
+    const file = form.get("file") as File;
+    expect(file.name).toBe("invoice.pdf");
+    expect(file.type).toBe("application/pdf");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(PDF_BYTES);
+  });
+
+  it("detects PNG and JPEG, accepts Blob input, and adds optional fields", async () => {
+    const { client, requests } = make(() => empty(200));
+    await client.invoices.uploadInvoiceFile(
+      upload(new Blob([PNG_BYTES]), { invoiceNumber: "ABC2026000000001", invoiceDateTime: NOW }),
+    );
+    await client.invoices.uploadInvoiceFile(upload(JPEG_BYTES));
+    const png = requests[0]?.body as FormData;
+    expect((png.get("file") as File).name).toBe("invoice.png");
+    expect(png.get("invoiceNumber")).toBe("ABC2026000000001");
+    expect(png.get("invoiceDateTime")).toBe(String(NOW));
+    const jpeg = requests[1]?.body as FormData;
+    expect((jpeg.get("file") as File).type).toBe("image/jpeg");
+  });
+
+  it("ignores a declared MIME type and file name: only magic bytes count", async () => {
+    const { client } = make(() => empty(201));
+    const fake = new File([new TextEncoder().encode("MZ not a pdf")], "invoice.pdf", {
+      type: "application/pdf",
+    });
+    await expect(client.invoices.uploadInvoiceFile(upload(fake))).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+  });
+
+  it("rejects local paths, empty, oversized, unknown and future-dated input", async () => {
+    const big = new Uint8Array(INVOICE_FILE_MAX_BYTES + 1);
+    big.set(PDF_BYTES);
+    const atLimit = new Uint8Array(INVOICE_FILE_MAX_BYTES);
+    atLimit.set(PDF_BYTES);
+    const bad: unknown[] = [
+      upload("/tmp/invoice.pdf" as never),
+      upload(new Uint8Array(0)),
+      upload(big),
+      upload(new Uint8Array([1, 2, 3, 4, 5, 6])),
+      upload(new TextEncoder().encode("%PDF")),
+      upload(PDF_BYTES, { invoiceDateTime: NOW + 60_000 }),
+      upload(PDF_BYTES, { invoiceNumber: "nope" }),
+      { shipmentPackageId: 0, file: PDF_BYTES },
+      { shipmentPackageId: 777 },
+      null,
+    ];
+    for (const input of bad) {
+      await rejectsLocally((c) => c.invoices.uploadInvoiceFile(input as never));
+    }
+    const { client, requests } = make(() => empty(201));
+    await client.invoices.uploadInvoiceFile(upload(atLimit));
+    expect(requests).toHaveLength(1);
+  });
+});
+
+describe("write behaviour", () => {
+  it("never retries a 5xx or a network error, and marks the outcome unknown", async () => {
+    const { client, requests } = make(() => json({}, 503));
+    await expect(client.orders.updateWarehouse(777, 1)).rejects.toBeInstanceOf(TrendyolApiError);
+    expect(requests).toHaveLength(1);
+
+    const failing = make(() => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(
+      failing.client.invoices.sendInvoiceLink({
+        shipmentPackageId: 777,
+        invoiceLink: "https://example.com/a.pdf",
+      }),
+    ).rejects.toMatchObject({ outcomeUnknown: true });
+    expect(failing.requests).toHaveLength(1);
+    await expect(failing.client.orders.createCommonLabel(1)).rejects.toBeInstanceOf(
+      TrendyolNetworkError,
+    );
+  });
+
+  it("retries a 429, then throws TrendyolRateLimitError when retries are exhausted", async () => {
+    let calls = 0;
+    const { client, requests, sleeps } = make(() =>
+      ++calls === 1
+        ? new Response(null, { status: 429, headers: { "retry-after": "2" } })
+        : empty(),
+    );
+    await client.orders.updateWarehouse(777, 1);
+    expect(requests).toHaveLength(2);
+    expect(sleeps).toContain(2000);
+
+    const exhausted = make(() => empty(429), { maxRetries: 0 });
+    await expect(exhausted.client.orders.updateWarehouse(777, 1)).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+  });
+
+  it("paces package-status writes by their service group", async () => {
+    const { client, sleeps } = make(() => empty(), {
+      pacing: { groups: { "order-package-status": { limit: 1, windowMs: 5000 } } },
+    });
+    await client.orders.updateWarehouse(777, 1);
+    await client.orders.updatePackageStatus(777, { status: "Picking", lines: LINES });
+    expect(sleeps).toEqual([5000]);
+  });
+
+  it("parses every captured stage outcome: 2xx resolves, other statuses throw TrendyolApiError", async () => {
+    for (const outcome of orderWriteOutcomes) {
+      const { client } = make(() =>
+        outcome.body === undefined ? empty(outcome.status) : json(outcome.body, outcome.status),
+      );
+      const call = client.orders.updateWarehouse(777, 1);
+      if (outcome.status < 300) {
+        await expect(call, outcome.call).resolves.toBeUndefined();
+      } else {
+        await expect(call, outcome.call).rejects.toMatchObject({
+          name: "TrendyolApiError",
+          status: outcome.status,
+          body: outcome.body,
+        });
+      }
+    }
+  });
+});

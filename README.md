@@ -101,6 +101,48 @@ A write is never retried after a 5xx or a network error. If the error has `outco
 product back before sending again. Trendyol rejects an identical stock/price request repeated within
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
 
+### Order fulfilment writes, invoices and common label (`@experimental`)
+
+Stage-checked on 2026-12-03 (see `docs/endpoints.md`), still `@experimental` (ADR-0008). Input is
+validated before anything is sent. Every call resolves with nothing on success and is never retried
+after a 5xx or a network error (`outcomeUnknown`), only after a 429.
+
+```ts
+const lines = [{ lineId: 123, quantity: 1 }];
+// Stage refuses a status change without `lines`.
+await client.orders.updatePackageStatus(packageId, { status: "Picking", lines });
+await client.orders.updatePackageStatus(packageId, {
+  status: "Invoiced",
+  lines,
+  invoiceNumber: "INV-1",
+});
+await client.orders.cancelOrderPackageItem(packageId, { lines, reasonId: 500 }); // unable to supply
+await client.orders.updateBoxInfo(packageId, { deci: 30, boxQuantity: 1 });
+await client.orders.changeCargoProvider(packageId, "ARASMP"); // one change per package per 5 minutes on stage
+await client.orders.updateWarehouse(packageId, warehouseId);
+await client.orders.updateLaborCosts(packageId, [{ orderLineId: 123, laborCostPerItem: 1.5 }]);
+
+// Invoices: links must be https; files are a Blob or Uint8Array (PDF, JPEG or PNG, at most 10 MB,
+// detected by magic bytes). No local path is ever read.
+await client.invoices.sendInvoiceLink({
+  shipmentPackageId: packageId,
+  invoiceLink: "https://example.com/inv/1.pdf",
+});
+await client.invoices.uploadInvoiceFile({
+  shipmentPackageId: packageId,
+  file: new Uint8Array(pdfBytes),
+});
+await client.invoices.deleteInvoiceLink({ shipmentPackageId: packageId, customerId });
+
+// Common label. There is no documented "not ready" answer: getCommonLabel is a plain read that
+// resolves with [] when `data` is empty and throws TrendyolApiError on 400/404, so poll it yourself.
+await client.orders.createCommonLabel(cargoTrackingNumber); // format defaults to "ZPL"
+const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ label, format }]
+```
+
+`invoiceNumber` and `invoiceDateTime` are only documented for micro export, but stage demanded them for
+a non-Turkish order. `invoiceNumber` must match `^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`.
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
@@ -353,8 +395,8 @@ const client = new TrendyolClient({
 
 Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
 `cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`, `batchResultCaptures`,
-`buyboxCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join across files.
-The batch and buybox captures come from stage and were taken by hand (they follow real writes), not by the
+`buyboxCaptures`, `commonLabelCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join across files.
+The batch, buybox and common label captures come from stage and were taken by hand (they follow real writes), not by the
 read-only script below.
 
 Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
