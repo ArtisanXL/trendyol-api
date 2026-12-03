@@ -25,10 +25,8 @@ import {
   TrendyolUnapprovedContentPage,
 } from "./schemas.ts";
 
-/** Documented hard limits of the write endpoints (see `docs/endpoints.md`). */
-export const PRICE_INVENTORY_MAX_ITEMS = 1000;
+/** Documented stock cap of one product (see `docs/endpoints.md`). */
 export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
-export const BUYBOX_MAX_BARCODES = 10;
 const DEFAULT_WAIT_INTERVAL_MS = 2000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 
@@ -82,11 +80,7 @@ function assertPrice(value: unknown, name: string): asserts value is number | un
 }
 
 function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
-  if (!Array.isArray(items) || items.length > PRICE_INVENTORY_MAX_ITEMS) {
-    throw new TrendyolRequestError(
-      `\`items\` must hold at most ${PRICE_INVENTORY_MAX_ITEMS} entries`,
-    );
-  }
+  if (!Array.isArray(items)) throw new TrendyolRequestError("`items` must be an array");
   return {
     items: items.map((item) => {
       if (typeof item !== "object" || item === null) {
@@ -154,7 +148,7 @@ export class ProductsApi {
   }
 
   /**
-   * Changes stock and/or prices for up to 1000 barcodes in one asynchronous batch. Resolves with the batch id;
+   * Changes stock and/or prices for many barcodes in one asynchronous batch (Trendyol rejects more than 1000 items with a 400). Resolves with the batch id;
    * read the outcome with {@link getBatchRequestResult} or {@link waitForBatch}. Trendyol rejects an identical
    * request repeated within 15 minutes and caps price changes at 30 per minute per barcode (reported as item
    * failures in the batch result). Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
@@ -228,18 +222,14 @@ export class ProductsApi {
   }
 
   /**
-   * Buybox position and price for up to 10 barcodes. A POST that only reads.
+   * Buybox position and price for up to 10 unique barcodes (Trendyol answers 400 beyond that). A POST that only reads.
    * @experimental Not verified against stage yet (ADR-0008).
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
     options: { signal?: AbortSignal } = {},
   ): Promise<TrendyolBuyboxInfo[]> {
-    if (!Array.isArray(barcodes) || barcodes.length > BUYBOX_MAX_BARCODES) {
-      throw new TrendyolRequestError(
-        `\`barcodes\` must hold at most ${BUYBOX_MAX_BARCODES} entries`,
-      );
-    }
+    if (!Array.isArray(barcodes)) throw new TrendyolRequestError("`barcodes` must be an array");
     for (const barcode of barcodes) assertBarcode(barcode);
     const payload = await this.#client.post(
       buildPath("product/sellers/{sellerId}/products/buybox-information", {

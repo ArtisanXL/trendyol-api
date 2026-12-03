@@ -113,8 +113,6 @@ export type {
 } from "./product-write-schemas.ts";
 export type { PriceAndInventoryItem, WaitForBatchOptions } from "./products.ts";
 export {
-  BUYBOX_MAX_BARCODES,
-  PRICE_INVENTORY_MAX_ITEMS,
   PRICE_INVENTORY_MAX_QUANTITY,
   ProductsApi,
 } from "./products.ts";

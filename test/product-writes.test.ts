@@ -59,7 +59,6 @@ describe("products.updatePriceAndInventory", () => {
     const { client, requests } = make();
     const bad: unknown[] = [
       "A",
-      Array.from({ length: 1001 }, (_, i) => ({ barcode: `B${i}`, quantity: 1 })),
       [{ barcode: "", quantity: 1 }],
       [{ barcode: "A", quantity: 1.5 }],
       [{ barcode: "A", quantity: 20_001 }],
@@ -81,9 +80,9 @@ describe("products.updatePriceAndInventory", () => {
     expect(requests[0]?.body).toBe('{"items":[]}');
   });
 
-  it("accepts the boundaries: 1000 items, equal prices, stock 0 and 20000", async () => {
+  it("sends more than 1000 items too, and accepts equal prices, stock 0 and 20000", async () => {
     const { client } = make(() => json({ batchRequestId: "b" }));
-    const items = Array.from({ length: 1000 }, (_, i) => ({
+    const items = Array.from({ length: 1001 }, (_, i) => ({
       barcode: `B${i}`,
       quantity: i % 2 ? 0 : 20_000,
       listPrice: 10,
@@ -261,17 +260,18 @@ describe("products.getBuyboxInformation", () => {
     ]);
   });
 
-  it("allows 0 or 10 barcodes and rejects 11 or blank ones before sending", async () => {
+  it("sends any number of barcodes and rejects blank ones before sending", async () => {
     const { client, requests } = make(() => json({ buyboxInfo: [] }));
-    const ten = Array.from({ length: 10 }, (_, i) => `B${i}`);
-    await expect(client.products.getBuyboxInformation(ten)).resolves.toEqual([]);
+    const eleven = Array.from({ length: 11 }, (_, i) => `B${i}`);
+    await expect(client.products.getBuyboxInformation(eleven)).resolves.toEqual([]);
     await expect(client.products.getBuyboxInformation([])).resolves.toEqual([]);
-    for (const barcodes of [[...ten, "X"], [""], "A"]) {
+    for (const barcodes of [[""], "A"]) {
       await expect(client.products.getBuyboxInformation(barcodes as never)).rejects.toBeInstanceOf(
         TrendyolRequestError,
       );
     }
     expect(requests).toHaveLength(2);
+    expect(JSON.parse(String(requests[0]?.body)).barcodes).toHaveLength(11);
   });
 
   it("treats a missing buyboxInfo as empty and a non-object body as malformed", async () => {

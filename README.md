@@ -78,7 +78,7 @@ These methods are written from Trendyol's docs and not yet verified against stag
 Input is validated before anything is sent (documented hard limits only).
 
 ```ts
-// Up to 1000 items; send only the fields you change. listPrice must be >= salePrice.
+// Trendyol takes up to 1000 items per batch; send only the fields you change. listPrice must be >= salePrice.
 const { batchRequestId } = await client.products.updatePriceAndInventory([
   { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
 ]);
