@@ -221,8 +221,9 @@ export class ProductsApi {
    * Changes stock and/or prices for many barcodes in one asynchronous batch (Trendyol rejects more than 1000 items with a 400). Resolves with the batch id;
    * read the outcome with {@link getBatchRequestResult} or {@link waitForBatch}. Trendyol rejects an identical
    * request repeated within 15 minutes and caps price changes at 30 per minute per barcode (reported as item
-   * failures in the batch result). Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * failures in the batch result). `listPrice` below `salePrice` is refused locally, a rule the docs do not state.
+   * Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updatePriceAndInventory(
     items: readonly PriceAndInventoryItem[],
@@ -257,7 +258,7 @@ export class ProductsApi {
    * title <= 100, at most 8 images, plus the documented length caps of the other text fields. Use `extra` per
    * item for fields the typed core does not model. Resolves with the batch id; read the outcome with
    * {@link waitForBatch}. Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
-   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async createProducts(
     items: readonly CreateProductItem[],
@@ -279,7 +280,7 @@ export class ProductsApi {
    * answers a second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`,
    * so do not chain deletes quickly. Items keep only `barcode`: unknown keys, including `extra`, are dropped on
    * purpose (unlike the create and update writes).
-   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async deleteProducts(
     items: readonly BarcodeItem[],
@@ -297,7 +298,7 @@ export class ProductsApi {
   /**
    * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items. Items keep only `barcode` and `archived`:
    * unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
-   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async archiveProducts(
     items: readonly ArchiveItem[],
@@ -316,7 +317,8 @@ export class ProductsApi {
    * Unlocks products Trendyol stopped for a low or high price, a critical price error or a failure to supply.
    * The docs state no item cap; at most 1000 items are accepted here, our own choice. Items keep only
    * `barcode`: unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
-   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   * Stage only ever failed the items (no locked product was available), so the success path is unverified.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async unlockProducts(
     items: readonly BarcodeItem[],
@@ -339,7 +341,7 @@ export class ProductsApi {
    * `storeFrontCode` header (default `TR`, 2 to 8 ASCII letters). Resolves with the new `brandId` (a string).
    * Not retried on 5xx or network errors (`outcomeUnknown`). A repeated name answers 400 `brandAlreadyExists`,
    * and the brand list can lag behind a creation, so a lookup right after is not proof of absence.
-   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async createBrand(
     input: CreateBrandInput,
@@ -394,7 +396,7 @@ export class ProductsApi {
    * call as a full replace: send the whole product (at least `title`, `productMainId`, `categoryId`, `vatRate`
    * and `attributes`), because an omitted field is not reliably kept. Same limits and batch semantics as
    * {@link createProducts}.
-   * @experimental Written from the docs (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateUnapprovedProducts(
     items: readonly UpdateUnapprovedProductItem[],
@@ -411,7 +413,7 @@ export class ProductsApi {
   /**
    * Updates title, description, images and attributes of approved content, addressed by `contentId`
    * (at most 1000 items, title <= 100, at most 8 images). Send every attribute when any changes.
-   * @experimental Written from the docs (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
@@ -427,7 +429,7 @@ export class ProductsApi {
 
   /**
    * Updates variant-level fields (stock code, VAT rate, addresses, weight, lot number) by barcode.
-   * @experimental Written from the docs (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
@@ -443,7 +445,7 @@ export class ProductsApi {
 
   /**
    * Updates delivery duration and fast-delivery type by barcode. The item key is `deliveryOptions` (plural).
-   * @experimental Written from the docs (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateDeliveryInfoBulk(
     items: readonly UpdateDeliveryInfoItem[],
@@ -461,7 +463,7 @@ export class ProductsApi {
    * Reads the outcome of the content updates (title, description, media, attributes) sent for one content.
    * `contentId` goes in as a number and comes back as a string (like every id in this client); stage counts
    * `page` from 1 and sends ISO-8601 date strings, which are returned as received.
-   * @experimental Written from the docs (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async getUpdateAudits(
     contentId: number,
@@ -503,7 +505,7 @@ export class ProductsApi {
   /**
    * Reads the outcome of one batch. A batch with failed items is a successful call; look at `items`.
    * Trendyol keeps results for 4 hours.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async getBatchRequestResult(
     batchRequestId: string,
@@ -528,7 +530,7 @@ export class ProductsApi {
    * result) is returned as is after 5 polls in a row with an unchanged item count, so compare `items.length`
    * with `itemCount` if you need every item. Throws `TrendyolTimeoutError` when `timeoutMs` passes first; the
    * batch may still finish later.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async waitForBatch(
     batchRequestId: string,
@@ -560,7 +562,7 @@ export class ProductsApi {
 
   /**
    * Buybox position and price for up to 10 unique barcodes (Trendyol answers 400 beyond that). A POST that only reads.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async getBuyboxInformation(
     barcodes: readonly string[],

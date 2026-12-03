@@ -1,6 +1,6 @@
 # Write endpoint spec table
 
-Facts below are what Trendyol's per-endpoint pages state (`reference/<name>.md` and the matching `docs/` guide, both linked from <https://developers.trendyol.com/llms.txt>). "Not documented" means neither page says. Nothing here has been verified against stage yet (see ADR-0008).
+Facts below are what Trendyol's per-endpoint pages state (`reference/<name>.md` and the matching `docs/` guide, both linked from <https://developers.trendyol.com/llms.txt>). "Not documented" means neither page says. The tables are the documented spec, not observed behaviour: stage observations (2026-12-03) live in the "Stage verification" and "Stage observations" notes below and in the "Documented contradictions and unknowns" section, which win over a table row where they differ. All write methods have been run on stage; what it could not show is tracked in issues #37, #38 and #39 (ADR-0008).
 
 Reference page URL pattern: `https://developers.trendyol.com/reference/<name>.md`.
 
@@ -8,13 +8,14 @@ Reference page URL pattern: `https://developers.trendyol.com/reference/<name>.md
 
 - Production base: `https://apigw.trendyol.com/integration`. Stage base: `https://stageapigw.trendyol.com/integration`. Paths below are relative to the base.
 - Authentication is HTTP Basic with the seller's API key and secret.
+- Operation names are Trendyol's, not always the library's: `createWebhook` is `webhooks.create`, `splitShipmentPackage` and `multiSplitShipmentPackage` are `orders.splitPackageByLines`, the two quantity splits are `orders.splitPackageByQuantity`, `processAlternativeDeliveryDigital` is `orders.processAlternativeDelivery` with `digitalCode`, and `updateTestClaimToWaitingInAction` is `StageApi.moveTestClaimToWaitingInAction`. Every other operation name is the method name.
 - Unless stated, every endpoint documents only 200 (or 201/202), 400 and 401. No page documents a 429 response, rate-limit headers or retry guidance.
 - `{sellerId}` is an int64 path parameter on every seller-scoped path.
 - Documented 400 body on product endpoints: `{ errors: [{ key, message, errorCode }] }`. Order endpoints: `{ error, message }` where documented.
 
 ## Rate-limit groups
 
-Limits are shared per group, not per endpoint (ADR-0007). Two regimes exist: the old per-service one valid until 14 Sept 2026, and the group one from that date. Values are requests per minute, 50k listing tier first (default), then 75k / 150k / 500k / unlimited.
+Limits are shared per group, not per endpoint (ADR-0007). Two regimes exist: the old per-service one, valid until 14 Sept 2026 (already past), and the group one from that date; the library implements the group one. Values are requests per minute, 50k listing tier first (default), then 75k / 150k / 500k / unlimited.
 
 | Group                      | 50k  | 75k  | 150k | 500k     | Unlimited | Members                                                                                                          |
 | -------------------------- | ---- | ---- | ---- | -------- | --------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -28,9 +29,9 @@ Limits are shared per group, not per endpoint (ADR-0007). Two regimes exist: the
 | `claims-approve`           | 5    | 5    | 5    | 5        | 5         | approveClaimLineItems                                                                                            |
 | `claims-issue`             | 5    | 5    | 5    | 5        | 5         | createClaimIssue                                                                                                 |
 
-Before 14 Sept 2026 the old regime applied per service instead: product create 1000, product update 1000, batch result 1000, product delete 100, update-audit check 100, stock and price update no limit.
+Until 14 Sept 2026 the old regime applied per service instead (not implemented): product create 1000, product update 1000, batch result 1000, product delete 100, update-audit check 100, stock and price update no limit.
 
-Q&A groups (`qna-read` 1000, `qna-answer` 500 per minute) have no tiers. Not documented anywhere: limits for createClaim, invoice endpoints, webhooks and test (stage) endpoints; whether the order, claims, finance and Q&A tables also change on 14 Sept 2026. Rows below mark such endpoints `unlisted`. Webhook and test endpoints are `unlisted` too (their tables have no group column).
+Q&A groups (`qna-read` 1000, `qna-answer` 500 per minute) have no tiers. The `Members` column is Trendyol's membership; the client applies a group only to the calls named in `src/*.ts` (for `product-read`: `getBatchRequestResult` and `getUpdateAudits`; brands, categories and addresses keep the default window). Not documented anywhere: limits for createClaim, invoice endpoints, webhooks and test (stage) endpoints; whether the order, claims, finance and Q&A tables also change on 14 Sept 2026. Rows below mark such endpoints `unlisted`. Webhook and test endpoints are `unlisted` too (their tables have no group column). The client still paces the six webhook methods in a group of its own, `webhooks`, at 50 per 10 seconds without tiers; that is our default, not a Trendyol limit. Every other `unlisted` call keeps the default per-endpoint window (50 per 10 seconds).
 
 ## Products
 
@@ -48,7 +49,7 @@ All product write bodies carry `items[]` with at most 1000 entries. Accepted req
 | `getBatchRequestResult`    | `GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}`                 | `product-read`          | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `batchRequestId`, `status` (`IN_PROGRESS`, `COMPLETED`), `creationDate`, `lastModification` (int64, unit not stated), `sourceType` (`API`, `WEB`), `itemCount`, `failedItemCount`, `batchRequestType`, `items[{requestItem, status, failureReasons[]}]`, guide also `notes`. Item `status`: `SUCCESS`, `FAILED`; guide examples also show `IN_PROGRESS`. | [ref](https://developers.trendyol.com/reference/getbatchrequestresult.md), [guide](https://developers.trendyol.com/docs/toplu-i̇şlem-kontrolü-getbatchrequestresult-1.md)         |
 | `getUpdateAudits`          | `GET /product/sellers/{sellerId}/products/{contentId}/update-audits`                       | `product-read`          | Query `page`, `size`, `status` (`SUCCESS`, `FAIL`, `RUNNING`). Headers `storefrontcode` (TR default), `Accept-Language` (`tr`, `en`, `ro`, `ar`, `el`; default `en`, TR storefront always Turkish).                                                                                                                                                                                                                                                                                                  | `{ page, size, totalPage, content[{barcode, contentId, batchRequestId, requestDate, updates[{type, status, completedDate, rejectReasons[{type, reason, detail, parameters}], ...}]}] }`. Update `type`: `TITLE`, `DESCRIPTION`, `MEDIA`, `ATTRIBUTE`.                                                                                                    | [ref](https://developers.trendyol.com/reference/getupdateaudits.md), [guide](https://developers.trendyol.com/docs/ürün-bilgileri-güncelleme-sonucu-kontrol-servisi.md)           |
 
-Batch result retention is 4 hours for create, update and stock/price batches; not stated for delete. `batchRequestType` values: `ProductV2OnBoarding`, `ProductV2Update`, `ProductInventoryUpdate`, `ProductArchiveUpdate`, `ProductDeletion` (reference; stage answered `ProductDelete`) plus `ApprovedProductContentUpdate`, `ApprovedProductVariantUpdate`, `ProductDeliveryOptionUpdate`, `ProductUnlockUpdate` (guide), `ProductDelete` (stage). Treat the enum as open.
+Batch result retention is 4 hours for create, update and stock/price batches; not stated for delete. `batchRequestType` values: the reference lists `ProductV2OnBoarding`, `ProductV2Update`, `ProductInventoryUpdate`, `ProductArchiveUpdate` and `ProductDeletion`; the guide adds `ApprovedProductContentUpdate`, `ApprovedProductVariantUpdate`, `ProductDeliveryOptionUpdate` and `ProductUnlockUpdate`. Stage answered `ProductDelete` (not `ProductDeletion`) for deletes and `ProductUpdate` (not `ProductV2Update`) for unapproved updates. Treat the enum as open (the client keeps it a plain string).
 
 ## Orders
 
@@ -101,7 +102,7 @@ Paths are under `/order/sellers/{sellerId}/claims`.
 
 ## Webhooks
 
-Paths are under `/webhook/sellers/{sellerId}/webhooks`, with the base above including `/webhook` (`.../integration/webhook/...`). Documented statuses on all five: 400, 401, 500; delete, activate and deactivate also 404. No limit group is documented.
+Full paths are `/webhook/sellers/{sellerId}/webhooks...` (`.../integration/webhook/...`); the rows below omit the `/webhook` prefix. Documented statuses on all five: 400, 401, 500; delete, activate and deactivate also 404. No limit group is documented.
 
 | Operation           | Method and path                                    | Request fields                                                                                                                                                                                                                                                       | Response              | Docs                                                                                                                                            |
 | ------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -182,7 +183,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 - `updateUnapprovedProducts`: the reference requires only `barcode`, the guide says the body must carry every field mandatory for creation.
 - `updateVariantBulk`: the reference says partial update is unsupported, the guide says to send only the fields to change.
 - The delivery key is `deliveryOption` in create and unapproved update but `deliveryOptions` in `updateDeliveryInfoBulk`. From August 2026 `fastDeliveryType` is ignored and `deliveryDuration` 0 means ships today, 1 means by tomorrow. The valid range of `deliveryDuration` is not documented.
-- Stock/price: after an update, check item-level status because no batch-level status is returned. Behaviour of omitted fields, currency and price constraints are not documented.
+- Stock/price: after an update, check item-level status because no batch-level status is returned. Behaviour of omitted fields, currency and price constraints are not documented; the client's refusal of `listPrice` below `salePrice` is our own rule (ADR-0003), as is rejecting a non-integer `quantity`.
 
 Stage observations for the create and update writes (2026-12-03, one barcode or content per batch unless noted):
 
@@ -194,6 +195,13 @@ Stage observations for the create and update writes (2026-12-03, one barcode or 
 - `requestItem` echoes differ per batch type: `{ product, barcode }` for create and unapproved update, `{ updateRequest, supplierId }` for content and variant update, `{ storeFrontId, request, supplierId, storeFrontCode, barcode }` for delivery update. `deliveryOption` was echoed on unapproved update but not on create.
 - `getUpdateAudits`: `page` is 1-based in the answer (a request for page 0 answered `page: 1`), `contentId` is a number, `requestDate` and `completedDate` are ISO-8601 strings, update entries also carry `changedTitle` and `existingTitle` (not modelled). The `status=SUCCESS` filter works (empty `content` when nothing matches). A content update on an approved stage product ended `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") in the audit while the batch itself said `SUCCESS`, so a stage content update cannot be seen to take effect.
 - Not verified on stage: the 1000-item cap, `attributes` with real attribute values (the stage test category has none), `locationBasedDelivery` values, the `channels` and `cargoProviders` guide fields.
+
+Stage observations for stock and price, batch results and buybox (2026-12-03, fixtures in `test/fixtures/live/batch-results.ts`, exported as `batchResultCaptures` and `buyboxCaptures`):
+
+- `updatePriceAndInventory` answered 200 `{ batchRequestId }`. Polling the batch gave, in order: an answer with `items: []` and every other field null, then `items: []` with `itemCount` and `batchRequestType: ProductInventoryUpdate` set, then the items. These batches carry no top-level `status` at all, so `waitForBatch` treats one as done once it lists `itemCount` items none of which is `IN_PROGRESS`. Items come back in a different order than sent, and `requestItem` echoes `{ updateRequestDate, quantity, salePrice, barcode, listPrice }` with unsent prices as null.
+- An unknown barcode fails its item with a Turkish "product not found" text (`failedItemCount` 1) while the other items succeed; the call itself is a success.
+- The identical-request-within-15-minutes rule and the 30-per-minute price cap were not exercised.
+- `getBuyboxInformation` answered `{ buyboxInfo: [{ barcode, buyboxPrice, buyboxOrder, hasMultipleSeller }] }` for two barcodes of one product.
 
 Stage observations for the housekeeping writes (2026-12-03, STAGE only, fixtures in `test/fixtures/live/product-housekeeping.ts`):
 
