@@ -1,0 +1,269 @@
+import { describe, expect, it } from "vitest";
+import {
+  PACING_GROUPS,
+  STAGE_BASE_URL,
+  TrendyolApiError,
+  TrendyolClient,
+  TrendyolConfigError,
+  TrendyolNetworkError,
+  TrendyolRateLimitError,
+  TrendyolRequestError,
+  TrendyolTimeoutError,
+} from "../src/index.ts";
+import { buildPath, numericPathId, pathSegment } from "../src/path.ts";
+import { createRecordingFetch } from "../src/testing.ts";
+
+const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
+
+function make(
+  respond?: Parameters<typeof createRecordingFetch>[0],
+  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
+) {
+  const recorder = createRecordingFetch(respond);
+  const sleeps: number[] = [];
+  let clock = 0;
+  const client = new TrendyolClient({
+    ...credentials,
+    fetch: recorder.fetch,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    now: () => clock,
+    random: () => 0,
+    ...options,
+  });
+  return { client, sleeps, ...recorder };
+}
+
+const rateLimited = () => new Response("{}", { status: 429 });
+
+describe("write request shape", () => {
+  it("sends PATCH with a JSON body and Content-Type", async () => {
+    const { client, requests } = make();
+    await client.patch("/x/y", { body: { a: 1 } });
+    expect(requests[0]).toMatchObject({ method: "PATCH", body: '{"a":1}' });
+    expect(requests[0]?.url).toBe("https://apigw.trendyol.com/integration/x/y");
+    expect(requests[0]?.headers["content-type"]).toBe("application/json");
+  });
+
+  it("exposes the stage host constant only", () => {
+    expect(STAGE_BASE_URL).toBe("https://stageapigw.trendyol.com/integration");
+  });
+
+  it("sends multipart as is and leaves Content-Type to fetch", async () => {
+    const { client, requests } = make();
+    const form = new FormData();
+    form.set("file", new Blob(["hello"], { type: "text/plain" }), "a.txt");
+    await client.post("/upload", { form });
+    expect(requests[0]?.body).toBe(form);
+    expect(requests[0]?.headers["content-type"]).toBeUndefined();
+  });
+
+  it("refuses body and form together", async () => {
+    const { client, requests } = make();
+    await expect(client.post("/x", { body: {}, form: new FormData() })).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("default headers", () => {
+  it("applies client headers to every request and lets per-request headers win", async () => {
+    const { client, requests } = make(undefined, { headers: { "X-Env": "a", "X-Other": "1" } });
+    await client.get("/a");
+    await client.get("/b", { headers: { "X-Env": "b" } });
+    expect(requests[0]?.headers["x-env"]).toBe("a");
+    expect(requests[1]?.headers["x-env"]).toBe("b");
+    expect(requests[1]?.headers["x-other"]).toBe("1");
+  });
+
+  it("rejects protected headers at construction and per request, in any case", async () => {
+    for (const name of ["Authorization", "user-agent", "CONTENT-TYPE"]) {
+      expect(() => make(undefined, { headers: { [name]: "x" } })).toThrow(TrendyolConfigError);
+      const { client, requests } = make();
+      await expect(client.get("/a", { headers: { [name]: "x" } })).rejects.toBeInstanceOf(
+        TrendyolRequestError,
+      );
+      expect(requests).toHaveLength(0);
+    }
+  });
+});
+
+describe("write retries", () => {
+  it("does not retry 5xx or other errors on writes", async () => {
+    for (const status of [400, 500, 502, 504]) {
+      const { client, requests } = make(() => new Response("{}", { status }));
+      await expect(client.post("/x", { body: {} })).rejects.toBeInstanceOf(TrendyolApiError);
+      expect(requests).toHaveLength(1);
+    }
+  });
+
+  it("retries 429 on writes and resends an identical body", async () => {
+    const { client, requests } = make((_r, i) =>
+      i < 2 ? rateLimited() : new Response("{}", { status: 200 }),
+    );
+    await client.post("/x", { body: { items: [1, 2] } });
+    expect(requests.map((r) => r.body)).toEqual([
+      '{"items":[1,2]}',
+      '{"items":[1,2]}',
+      '{"items":[1,2]}',
+    ]);
+  });
+
+  it("resends the same multipart form on a 429 retry", async () => {
+    const { client, requests } = make((_r, i) =>
+      i === 0 ? rateLimited() : new Response("{}", { status: 200 }),
+    );
+    const form = new FormData();
+    form.set("n", "1");
+    await client.post("/x", { form });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.body).toBe(form);
+    expect(requests[1]?.body).toBe(form);
+  });
+
+  it("does not retry 429 with retry: false", async () => {
+    const { client, requests } = make(rateLimited);
+    await expect(client.post("/x", { body: {}, retry: false })).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it("marks network failures and timeouts of writes as outcomeUnknown, reads not", async () => {
+    const failing = () => {
+      throw new TypeError("socket hang up");
+    };
+    const write = make(failing);
+    const writeError = await write.client.post("/x", { body: {} }).catch((e: unknown) => e);
+    expect(writeError).toBeInstanceOf(TrendyolNetworkError);
+    expect((writeError as TrendyolNetworkError).outcomeUnknown).toBe(true);
+
+    const read = make(failing);
+    const readError = await read.client.get("/x").catch((e: unknown) => e);
+    expect((readError as TrendyolNetworkError).outcomeUnknown).toBe(false);
+
+    const slow = createRecordingFetch(() => {
+      throw new DOMException("timed out", "TimeoutError");
+    });
+    const client = new TrendyolClient({ ...credentials, fetch: slow.fetch, timeoutMs: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    const timeoutError = await client.put("/x", { body: {} }).catch((e: unknown) => e);
+    expect(timeoutError).toBeInstanceOf(Error);
+    expect(slow.requests).toHaveLength(1);
+    expect(new TrendyolTimeoutError(1, { outcomeUnknown: true }).outcomeUnknown).toBe(true);
+    expect(new TrendyolTimeoutError(1).outcomeUnknown).toBe(false);
+  });
+});
+
+describe("group pacing", () => {
+  it("shares one window across endpoints of a group", async () => {
+    const { client, sleeps } = make(undefined, {
+      pacing: { groups: { g: { limit: 2, windowMs: 1000 } } },
+    });
+    await client.post("/a", { pacing: { group: "g" } });
+    await client.post("/b", { pacing: { group: "g" } });
+    expect(sleeps).toEqual([]);
+    await client.post("/c", { pacing: { group: "g" } });
+    expect(sleeps).toEqual([1000]);
+  });
+
+  it("uses the built-in 50k limit by default and the chosen tier otherwise", async () => {
+    expect(PACING_GROUPS["claims-approve"]?.["50k"]).toBe(5);
+    const a = make(undefined);
+    for (let i = 0; i < 6; i++) await a.client.post("/a", { pacing: { group: "claims-approve" } });
+    expect(a.sleeps).toEqual([60_000]);
+    const b = make(undefined, { pacing: { tier: "unlimited" } });
+    for (let i = 0; i < 201; i++) await b.client.post("/a", { pacing: { group: "product-write" } });
+    expect(b.sleeps).toEqual([]);
+    const c = make(undefined);
+    for (let i = 0; i < 201; i++) await c.client.post("/a", { pacing: { group: "product-write" } });
+    expect(c.sleeps).toEqual([60_000]);
+  });
+
+  it("honours a second window per call and keys it by name, not path", async () => {
+    const { client, sleeps } = make();
+    const pacing = [
+      { group: "inventory-price-write" },
+      { group: "inventory-price-write:barcode", limit: 1, windowMs: 500 },
+    ];
+    await client.post("/a/1", { pacing });
+    await client.post("/a/2", { pacing });
+    expect(sleeps).toEqual([500]);
+  });
+
+  it("is off when rateLimit is false, and a group override of false skips the group", async () => {
+    const off = make(undefined, { rateLimit: false });
+    for (let i = 0; i < 10; i++) await off.client.post("/a", { pacing: { group: "claims-issue" } });
+    expect(off.sleeps).toEqual([]);
+    const skip = make(undefined, { pacing: { groups: { "claims-issue": false } } });
+    for (let i = 0; i < 10; i++)
+      await skip.client.post("/a", { pacing: { group: "claims-issue" } });
+    expect(skip.sleeps).toEqual([]);
+  });
+
+  it("keys the default window by pacingKey so per-id paths share it", async () => {
+    const { client, sleeps } = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
+    await client.get("/o/1", { pacingKey: "GET /o/{id}" });
+    await client.get("/o/2", { pacingKey: "GET /o/{id}" });
+    expect(sleeps).toEqual([1000]);
+  });
+
+  it("rejects bad pacing options", () => {
+    expect(() => make(undefined, { pacing: { tier: "1k" as never } })).toThrow(TrendyolConfigError);
+    expect(() => make(undefined, { pacing: { groups: { g: { limit: 0, windowMs: 1 } } } })).toThrow(
+      TrendyolConfigError,
+    );
+  });
+});
+
+describe("path safety", () => {
+  it("encodes ids structurally", () => {
+    expect(pathSegment("a b/c?d#e")).toBe("a%20b%2Fc%3Fd%23e");
+    expect(
+      buildPath("/p/{sellerId}/x/{code}", { sellerId: 12345, code: "a/b" }, ["sellerId"]),
+    ).toBe("/p/12345/x/a%2Fb");
+  });
+
+  it("rejects non-numeric ids and dot-segments", () => {
+    for (const bad of ["12a", "", "-1", "1 2", "../1"]) {
+      expect(() => numericPathId(bad)).toThrow(TrendyolRequestError);
+    }
+    for (const bad of ["..", ".", ""]) {
+      expect(() => pathSegment(bad)).toThrow(TrendyolRequestError);
+    }
+    expect(() => buildPath("/x/{id}", {}, [])).toThrow(TrendyolRequestError);
+  });
+
+  it("refuses traversal, query and fragment in the final path before sending", async () => {
+    const { client, requests } = make();
+    for (const path of [
+      "/a/../b",
+      "/a/%2e%2e/b",
+      "/a/./b",
+      "/a?x=1",
+      "/a#f",
+      "/a/..\\b",
+      "/a/%zz",
+    ]) {
+      await expect(client.get(path)).rejects.toBeInstanceOf(TrendyolRequestError);
+    }
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("error redaction", () => {
+  it("masks query values in the url and message, and never attaches the request body", async () => {
+    const { client } = make(() => new Response('{"error":"bad"}', { status: 400 }));
+    const error = (await client
+      .post("/orders", { query: { barcode: "SECRET-1", page: 2 }, body: { tckn: "11111111111" } })
+      .catch((e: unknown) => e)) as TrendyolApiError;
+    expect(error.url).toBe("https://apigw.trendyol.com/integration/orders?barcode=***&page=***");
+    expect(error.message).not.toContain("SECRET-1");
+    const dump = JSON.stringify({ ...error, message: error.message, stack: error.stack });
+    expect(dump).not.toContain("11111111111");
+    expect(dump).not.toContain(Buffer.from("key:secret").toString("base64"));
+  });
+});

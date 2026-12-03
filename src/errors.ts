@@ -11,6 +11,19 @@ export type TrendyolErrorCode =
   | "http_error"
   | "malformed_response";
 
+/** Replaces every query value with `***`, keeping the keys, so the URL is safe to log (ADR-0005). */
+export function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    for (const key of [...new Set(parsed.searchParams.keys())]) {
+      parsed.searchParams.set(key, "***");
+    }
+    return parsed.toString().replace(/%2A%2A%2A/g, "***");
+  } catch {
+    return url.split(/[?#]/, 1)[0] ?? "";
+  }
+}
+
 export class TrendyolError extends Error {
   override name = "TrendyolError";
   readonly code: TrendyolErrorCode;
@@ -44,17 +57,20 @@ export class TrendyolApiError extends TrendyolError {
   override name = "TrendyolApiError";
   readonly status: number;
   readonly method: string;
+  /** The request URL with every query value masked as `***`. */
   readonly url: string;
+  /** The parsed response body. Request bodies are never attached. */
   readonly body: unknown;
 
   constructor(
     init: { status: number; method: string; url: string; body: unknown },
     code: TrendyolErrorCode = "http_error",
   ) {
-    super(code, `Trendyol API ${init.method} ${init.url} failed with status ${init.status}`);
+    const url = redactUrl(init.url);
+    super(code, `Trendyol API ${init.method} ${url} failed with status ${init.status}`);
     this.status = init.status;
     this.method = init.method;
-    this.url = init.url;
+    this.url = url;
     this.body = init.body;
   }
 }
@@ -88,18 +104,24 @@ export class TrendyolRateLimitError extends TrendyolApiError {
 
 export class TrendyolTimeoutError extends TrendyolError {
   override name = "TrendyolTimeoutError";
+  /** True for a non-GET request: the server may already have applied the write. Reconcile by reading back. */
+  readonly outcomeUnknown: boolean;
 
-  constructor(timeoutMs: number) {
+  constructor(timeoutMs: number, options: { outcomeUnknown?: boolean } = {}) {
     super("timeout", `Trendyol API request timed out after ${timeoutMs}ms`);
+    this.outcomeUnknown = options.outcomeUnknown ?? false;
   }
 }
 
 /** Transport failure before a complete response was received. The cause is attached. */
 export class TrendyolNetworkError extends TrendyolError {
   override name = "TrendyolNetworkError";
+  /** True for a non-GET request: the server may already have applied the write. Reconcile by reading back. */
+  readonly outcomeUnknown: boolean;
 
-  constructor(cause: unknown) {
+  constructor(cause: unknown, options: { outcomeUnknown?: boolean } = {}) {
     super("network", "Trendyol API request failed before a response was received", { cause });
+    this.outcomeUnknown = options.outcomeUnknown ?? false;
   }
 }
 
