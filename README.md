@@ -72,6 +72,35 @@ The maximum page size is 100. Iterators fail rather than silently lose data when
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
 repeated page token, or more than `maxPages` (default 5000) pages.
 
+### Stock and price updates, batch results, buybox (`@experimental`)
+
+These methods are written from Trendyol's docs and not yet verified against stage (ADR-0008).
+Input is validated before anything is sent (documented hard limits only).
+
+```ts
+// Trendyol takes up to 1000 items per batch; send only the fields you change. listPrice must be >= salePrice.
+const { batchRequestId } = await client.products.updatePriceAndInventory([
+  { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
+]);
+
+// Polls until the batch status is COMPLETED. Failed items are data, never thrown.
+const result = await client.products.waitForBatch(batchRequestId, {
+  intervalMs: 2000,
+  timeoutMs: 60_000,
+});
+const failed = result.items.filter((item) => item.status === "FAILED");
+
+// One-off read, e.g. from your own poller. Trendyol keeps results for 4 hours.
+await client.products.getBatchRequestResult(batchRequestId);
+
+// Up to 10 barcodes.
+const buybox = await client.products.getBuyboxInformation(["ABC-1"]);
+```
+
+A write is never retried after a 5xx or a network error. If the error has `outcomeUnknown`, read the
+product back before sending again. Trendyol rejects an identical stock/price request repeated within
+15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,
@@ -323,8 +352,10 @@ const client = new TrendyolClient({
 ```
 
 Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
-`cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`. Ids are pseudonymized per capture
-file and are not guaranteed to join across files.
+`cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`, `batchResultCaptures`,
+`buyboxCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join across files.
+The batch and buybox captures come from stage and were taken by hand (they follow real writes), not by the
+read-only script below.
 
 Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
 (read-only `GET`s, run by hand, never in CI):

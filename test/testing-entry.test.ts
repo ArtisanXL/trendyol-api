@@ -56,6 +56,8 @@ describe("@artisanxl/trendyol-api/testing", () => {
   it("exports the documented captures, all non-empty", () => {
     expect(typeof createRecordingFetch).toBe("function");
     expect(Object.keys(captures).sort()).toEqual([
+      "batchResultCaptures",
+      "buyboxCaptures",
       "cargoInvoiceCaptures",
       "claimCaptures",
       "claimItemAuditCaptures",
