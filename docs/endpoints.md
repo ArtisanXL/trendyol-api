@@ -115,7 +115,7 @@ Paths are under `/webhook/sellers/{sellerId}/webhooks`, with the base above incl
 
 ## Test (stage-only) endpoints
 
-Stage base only; a production URL is not documented, so these refuse the production host locally (ADR-0001). The `sellerID` header (int64) is required and Basic auth is checked against it. No limit group is documented.
+In this library the third operation is `moveTestClaimToWaitingInAction`; Trendyol names it `updateTestClaimToWaitingInAction`. Stage base only; a production URL is not documented, so these refuse the production host locally (ADR-0001, ADR-0009); they live in the separate `/stage` entry. The `sellerID` header (int64) is required and Basic auth is checked against it. No limit group is documented.
 
 | Operation                          | Method and path                                                           | Request fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Response          | Docs                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -239,8 +239,8 @@ Stage observations for the housekeeping writes (2026-12-03, STAGE only, fixtures
 ### Test endpoints
 
 - `createTestOrder` needs the `sellerID` header and exists only on the stage base URL. The guide shows `lines[].trendyolDiscountPercentage`, which the reference lacks, and says phone must be 10 digits.
-- `updateTestClaimToWaitingInAction`: the reference mentions seller verification in a header but lists no `sellerID` header parameter.
-- Valid transitions for `updateTestOrderStatus` beyond "forward only" are undocumented.
+- `moveTestClaimToWaitingInAction` (Trendyol's `updateTestClaimToWaitingInAction`): the reference lists no `sellerID` header; stage (2026-12-03) answers 401 without it, so it is sent. `shipmentPackageId` must be the claim's `orderShipmentPackageId`, not the order package id (404). Only a claim in `Created` can be moved; claims opened by a `Returned` test status are auto-accepted within seconds.
+- `updateTestOrderStatus` also needs the `sellerID` header (stage: 401 without it). Stage (2026-12-03) accepted skipped, repeated and backward transitions; a just-created package can answer 404 for a few seconds.
 
 ## Stage observations (order fulfilment writes, invoices, common label)
 

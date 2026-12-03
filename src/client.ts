@@ -219,6 +219,11 @@ export class TrendyolClient {
     this.#defaultHeaders = { ...options.headers };
   }
 
+  /** The effective base URL, without trailing slashes. Read-only: it is the very value requests are built from. */
+  get baseUrl(): string {
+    return this.#baseUrl;
+  }
+
   /** Epoch milliseconds from the injected clock. */
   now(): number {
     return this.#now();

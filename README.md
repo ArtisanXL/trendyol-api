@@ -536,6 +536,46 @@ Every error extends `TrendyolError` and carries a stable `code`.
 The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`
 rejects with the signal's reason unchanged.
 
+### Stage test orders (`/stage`, `@experimental`)
+
+`@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
+are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
+`baseUrl` points at Trendyol production: any `trendyol.com` host except `stageapigw.trendyol.com`, with trailing dots ignored (a plain hostname check on `baseUrl`; a forwarder host is accepted). The check cannot see a custom `fetch`, client `headers` or a forwarder that sends traffic to production, so do not combine those with production credentials (ADR-0009).
+
+```ts
+import { STAGE_BASE_URL, TrendyolClient } from "@artisanxl/trendyol-api";
+import { StageApi } from "@artisanxl/trendyol-api/stage";
+
+const client = new TrendyolClient({ sellerId, apiKey, apiSecret, baseUrl: STAGE_BASE_URL });
+const stage = new StageApi(client);
+
+const { orderNumber } = await stage.createTestOrder({
+  customer: { customerFirstName: "Test", customerLastName: "Buyer" },
+  invoiceAddress: {
+    /* addressText, city, district, invoiceFirstName, invoiceLastName, phone, email */
+  },
+  shippingAddress: {
+    /* addressText, city, district, phone, shippingFirstName, shippingLastName, email */
+  },
+  lines: [{ barcode: "ABC-1", quantity: 1 }],
+});
+// Find the package in the order stream, then change its status (Trendyol documents forward-only moves; stage also accepted skipped, repeated and backward ones).
+await stage.updateTestOrderStatus(shipmentPackageId, {
+  status: "Shipped", // Shipped, AtCollectionPoint, Delivered, UnDelivered, Returned
+  lines: [{ lineId, quantity: 1 }],
+});
+// A claim in `Created` (e.g. from createClaim on a Delivered package) -> WaitingInAction. Use the claim's
+// `orderShipmentPackageId` from getClaims, which differs from the package's own shipmentPackageId.
+await stage.moveTestClaimToWaitingInAction(claim.orderShipmentPackageId);
+```
+
+Checked against stage on 2026-12-03: all three calls work with the `sellerID` header (the status and
+waiting-in-action calls need it too). The claim a `Returned` status opens is accepted by stage within
+seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` package instead.
+
+`createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
+`scripts/stage-write-smoke.mjs` runs the whole flow by hand against stage; it is never run by tests or CI.
+
 ## Development
 
 ```bash
