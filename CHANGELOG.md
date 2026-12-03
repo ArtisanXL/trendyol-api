@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.3.0...v0.4.0) (2026-12-03)
+
+
+### Features
+
+* claim writes and customer questions ([#21](https://github.com/ArtisanXL/trendyol-api/issues/21)) ([#33](https://github.com/ArtisanXL/trendyol-api/issues/33)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* package split and alternative delivery writes ([#23](https://github.com/ArtisanXL/trendyol-api/issues/23)) ([#35](https://github.com/ArtisanXL/trendyol-api/issues/35)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* product housekeeping writes ([#20](https://github.com/ArtisanXL/trendyol-api/issues/20)) ([#36](https://github.com/ArtisanXL/trendyol-api/issues/36)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* stage-only test-order APIs behind a guarded entry ([#24](https://github.com/ArtisanXL/trendyol-api/issues/24)) ([#30](https://github.com/ArtisanXL/trendyol-api/issues/30)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* write-request infrastructure ([#16](https://github.com/ArtisanXL/trendyol-api/issues/16)) ([#28](https://github.com/ArtisanXL/trendyol-api/issues/28)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+
+
+### Documentation
+
+* add write-endpoint ADRs, glossary and endpoint spec table ([#26](https://github.com/ArtisanXL/trendyol-api/issues/26)) ([3122d7f](https://github.com/ArtisanXL/trendyol-api/commit/3122d7f3aa78201e29d91fc7f6f8103e28d887ec))
+
 ## [0.3.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.2.1...v0.3.0) (2026-12-03)
 
 
