@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/ArtisanXL/trendyol-api/compare/v0.4.0...v0.4.1) (2026-12-03)
+
+
+### Documentation
+
+* reconcile README and endpoint docs after 0.4.0 ([#42](https://github.com/ArtisanXL/trendyol-api/issues/42)) ([757b31c](https://github.com/ArtisanXL/trendyol-api/commit/757b31c0e997875497448886551d258a608daee3))
+
 ## [0.4.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.3.0...v0.4.0) (2026-12-03)
 
 
