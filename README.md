@@ -511,7 +511,7 @@ rejects with the signal's reason unchanged.
 
 `@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
 are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
-`baseUrl` is the production host (a plain hostname check; a forwarder host is accepted).
+`baseUrl` points at Trendyol production: any `trendyol.com` host except `stageapigw.trendyol.com`, with trailing dots ignored (a plain hostname check on `baseUrl`; a forwarder host is accepted). The check cannot see a custom `fetch`, client `headers` or a forwarder that sends traffic to production, so do not combine those with production credentials (ADR-0009).
 
 ```ts
 import { STAGE_BASE_URL, TrendyolClient } from "@artisanxl/trendyol-api";
@@ -530,7 +530,7 @@ const { orderNumber } = await stage.createTestOrder({
   },
   lines: [{ barcode: "ABC-1", quantity: 1 }],
 });
-// Find the package in the order stream, then move it forward (statuses only move forward).
+// Find the package in the order stream, then change its status (Trendyol documents forward-only moves; stage also accepted skipped, repeated and backward ones).
 await stage.updateTestOrderStatus(shipmentPackageId, {
   status: "Shipped", // Shipped, AtCollectionPoint, Delivered, UnDelivered, Returned
   lines: [{ lineId, quantity: 1 }],

@@ -2,21 +2,45 @@
 // Every method here changes data on Trendyol's test environment, so the constructor refuses a client that
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
-import type { TrendyolClient } from "./client.ts";
+import { TrendyolClient } from "./client.ts";
 import {
   TrendyolConfigError,
   TrendyolMalformedResponseError,
   TrendyolRequestError,
 } from "./errors.ts";
-import { buildPath, numericPathId } from "./path.ts";
+import { buildPath } from "./path.ts";
 import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
-/** Hosts a stage-only API refuses. Compared by hostname only; no forwarder or proxy knowledge. */
-export const PRODUCTION_HOSTS: readonly string[] = ["apigw.trendyol.com", "api.trendyol.com"];
+const STAGE_HOST = "stageapigw.trendyol.com";
 
-/** Statuses `updateTestOrderStatus` documents. Trendyol only moves a package forward. */
+/**
+ * Refuses `trendyol.com` and every host under it except the stage host. Trailing dots are removed first, so
+ * `apigw.trendyol.com.` (and its `%2e` spelling, which `URL` decodes) cannot slip past. A forwarder host is not
+ * under `trendyol.com`, so it passes: the library knows nothing about forwarders (ADR-0001, ADR-0009).
+ */
+function isRefusedHost(baseUrl: string): boolean {
+  let host = new URL(baseUrl).hostname.toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  return host !== STAGE_HOST && (host === "trendyol.com" || host.endsWith(".trendyol.com"));
+}
+
+// The prototype getter reads the private `#baseUrl` that requests are built from. Going through it, not
+// through `client.baseUrl`, keeps an own property defined on the instance from steering the guard.
+const readBaseUrl = Object.getOwnPropertyDescriptor(TrendyolClient.prototype, "baseUrl")?.get as (
+  this: TrendyolClient,
+) => string;
+
+/** A positive id given as a number or a digit string, within the safe integer range. */
+function safeId(value: unknown, name: string): number {
+  const id = typeof value === "string" && /^[0-9]{1,16}$/.test(value) ? Number(value) : value;
+  assertPositiveId(id, name);
+  return id;
+}
+
+/** Statuses `updateTestOrderStatus` documents. Trendyol documents forward-only moves; stage also accepted others. */
 export const TEST_ORDER_STATUSES = [
   "Shipped",
   "AtCollectionPoint",
@@ -80,14 +104,6 @@ export interface UpdateTestOrderStatusInput {
   lines: readonly { lineId: string | number; quantity: number }[];
   /** Free-form string map the endpoint accepts. */
   params?: Readonly<Record<string, string>>;
-}
-
-interface CallOptions {
-  signal?: AbortSignal;
-}
-
-function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
-  return signal ? { signal } : {};
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -177,7 +193,7 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
     invoiceAddress,
     shippingAddress,
     lines,
-    seller: { sellerId: Number(sellerId) },
+    seller: { sellerId: safeId(sellerId, "sellerId") },
     commercial,
     microRegion,
   };
@@ -194,7 +210,7 @@ function statusBody(input: UpdateTestOrderStatusInput) {
   const lines = root.lines.map((raw: unknown, index: number) => {
     const line = section(raw, `lines[${index}]`);
     return {
-      lineId: Number(numericPathId(line.lineId as string | number, `lines[${index}].lineId`)),
+      lineId: safeId(line.lineId, `lines[${index}].lineId`),
       quantity: positiveInt(line.quantity, `lines[${index}].quantity`),
     };
   });
@@ -210,21 +226,22 @@ function statusBody(input: UpdateTestOrderStatusInput) {
 /**
  * Test-order endpoints of Trendyol's stage environment. Construct it with a client whose `baseUrl` is the
  * stage host (or a forwarder to it); the constructor throws `TrendyolConfigError` for the production host.
- * @experimental Run against stage on 2026-12-03 (see the README); still marked experimental (ADR-0008).
+ * @experimental Stage-checked on 2026-12-03 (see the README); stays experimental (ADR-0008).
  */
 export class StageApi {
   readonly #client: TrendyolClient;
 
   constructor(client: TrendyolClient) {
-    let host: string;
+    if (!(client instanceof TrendyolClient)) {
+      throw new TrendyolConfigError("`StageApi` needs a TrendyolClient");
+    }
+    let refused: boolean;
     try {
-      host = new URL(client.baseUrl).hostname.toLowerCase();
+      refused = isRefusedHost(readBaseUrl.call(client));
     } catch {
       throw new TrendyolConfigError("The client `baseUrl` is not a valid URL");
     }
-    if (PRODUCTION_HOSTS.includes(host)) {
-      throw new TrendyolConfigError("Stage-only APIs refuse the production host");
-    }
+    if (refused) throw new TrendyolConfigError("Stage-only APIs refuse the production host");
     this.#client = client;
   }
 
@@ -236,13 +253,13 @@ export class StageApi {
    */
   async createTestOrder(
     input: CreateTestOrderInput,
-    options: CallOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolTestOrderCreated> {
     const body = createTestOrderBody(input, this.#client.sellerId);
     const payload = await this.#client.post("test/order/orders/core", {
       body,
       headers: { sellerID: this.#client.sellerId },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
     });
     const parsed = TrendyolTestOrderCreated.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -259,19 +276,20 @@ export class StageApi {
   async updateTestOrderStatus(
     packageId: string | number,
     input: UpdateTestOrderStatusInput,
-    options: CallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
+    const id = safeId(packageId, "packageId");
     const body = statusBody(input);
     await this.#client.put(
       buildPath(
         "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
-        { sellerId: this.#client.sellerId, packageId },
+        { sellerId: this.#client.sellerId, packageId: id },
         ["packageId"],
       ),
       {
         body,
         headers: { sellerID: this.#client.sellerId },
-        ...signalOption(options.signal),
+        ...writeRequestOptions(options),
       },
     );
   }
@@ -285,9 +303,9 @@ export class StageApi {
    */
   async moveTestClaimToWaitingInAction(
     shipmentPackageId: string | number,
-    options: CallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
-    const id = Number(numericPathId(shipmentPackageId, "shipmentPackageId"));
+    const id = safeId(shipmentPackageId, "shipmentPackageId");
     await this.#client.put(
       buildPath("test/order/sellers/{sellerId}/claims/waiting-in-action", {
         sellerId: this.#client.sellerId,
@@ -295,7 +313,7 @@ export class StageApi {
       {
         body: { shipmentPackageId: id },
         headers: { sellerID: this.#client.sellerId },
-        ...signalOption(options.signal),
+        ...writeRequestOptions(options),
       },
     );
   }

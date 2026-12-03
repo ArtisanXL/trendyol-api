@@ -36,6 +36,16 @@ const stepsArg = process.argv.includes("--steps")
   ? process.argv[process.argv.indexOf("--steps") + 1]
   : "create,ship,deliver,claim,waiting";
 const steps = new Set(stepsArg.split(","));
+const known = ["create", "ship", "deliver", "return", "claim", "waiting"];
+const unknown = [...steps].filter((name) => !known.includes(name));
+if (unknown.length > 0 || (steps.size > 0 && !steps.has("create"))) {
+  console.error(
+    unknown.length > 0
+      ? `Unknown steps: ${unknown.join(", ")}`
+      : "Every step works on the order this run creates, so `create` must be among the steps",
+  );
+  process.exit(2);
+}
 
 function shape(value, depth = 0) {
   if (Array.isArray(value))
@@ -54,7 +64,16 @@ let extraHeaders;
 try {
   extraHeaders = env.TRENDYOL_STAGE_HEADERS ? JSON.parse(env.TRENDYOL_STAGE_HEADERS) : undefined;
 } catch {
-  console.error("TRENDYOL_STAGE_HEADERS must be a JSON object");
+  extraHeaders = null;
+}
+if (
+  extraHeaders === null ||
+  (extraHeaders !== undefined &&
+    (typeof extraHeaders !== "object" ||
+      Array.isArray(extraHeaders) ||
+      Object.values(extraHeaders).some((value) => typeof value !== "string")))
+) {
+  console.error("TRENDYOL_STAGE_HEADERS must be a JSON object whose values are strings");
   process.exit(2);
 }
 
@@ -120,9 +139,7 @@ async function findPackage() {
       lastModifiedEndDate: now + 60_000,
       size: 200,
     });
-    const found = page.content.find(
-      (p) => orderNumber === undefined || p.orderNumber === orderNumber,
-    );
+    const found = page.content.find((p) => p.orderNumber === orderNumber);
     if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }

@@ -131,8 +131,6 @@ export interface RequestOptions {
 
 export class TrendyolClient {
   readonly sellerId: string;
-  /** The effective base URL, without trailing slashes. */
-  readonly baseUrl: string;
   readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
@@ -207,7 +205,6 @@ export class TrendyolClient {
     this.#authorization = `Basic ${Buffer.from(`${options.apiKey}:${options.apiSecret}`).toString("base64")}`;
     this.#userAgent = `${sellerId} - ${options.integratorName ?? DEFAULT_INTEGRATOR_NAME}`;
     this.#baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
-    this.baseUrl = this.#baseUrl;
     this.#timeoutMs = timeoutMs;
     this.#maxRetries = maxRetries;
     this.#maxResponseBytes = maxResponseBytes;
@@ -220,6 +217,11 @@ export class TrendyolClient {
     this.#defaultRateLimit = rateLimit || undefined;
     this.#pacing = options.pacing;
     this.#defaultHeaders = { ...options.headers };
+  }
+
+  /** The effective base URL, without trailing slashes. Read-only: it is the very value requests are built from. */
+  get baseUrl(): string {
+    return this.#baseUrl;
   }
 
   /** Epoch milliseconds from the injected clock. */
