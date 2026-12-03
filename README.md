@@ -255,6 +255,52 @@ The compensation endpoint answers `{ data, totalCount }`, exposed here as `conte
 test account has no tickets, so these limits could not be verified live and the client only rejects
 reversed or non-integer dates.
 
+### Claim writes and customer questions (`@experimental`)
+
+Written from Trendyol's docs and checked against stage where stage allowed it (see the notes below);
+still `@experimental` (ADR-0008). Question and claim text is customer content: it is returned to you
+but never put in errors or logs, and `userName` / `customerId` of a question are dropped.
+
+```ts
+// Create a return claim for a package that has no return code. Stage refused it without a
+// shipmentCompanyId although the docs call it optional; the list of valid ids is undocumented.
+const { claimId, claimItemIds } = await client.claims.createClaim({
+  orderNumber: "123",
+  claimItems: [{ barcode: "ABC-1", quantity: 1, reasonId: 401 }],
+  shipmentCompanyId: 4,
+});
+
+// 5 requests per minute each. Both answer 200 with no body.
+await client.claims.approveClaimLineItems(claimId, claimItemIds);
+await client.claims.createClaimIssue(claimId, {
+  claimIssueReasonId: 1651, // see claims.getClaimIssueReasons()
+  claimItemIds,
+  description: "At most 500 characters",
+  files: [new File([bytes], "proof.pdf")], // optional, at most 5 MB each
+});
+
+// Questions. `status` is passed through: stage sends WAITING_FOR_ANSWER for new questions and
+// UNANSWERED for old ones, and rejects values it does not know with a 400.
+for await (const { page } of client.questions.iterateQuestions({ status: "WAITING_FOR_ANSWER" })) {
+  for (const q of page.content)
+    await client.questions.answerQuestion(q.id, "10 to 2000 characters");
+}
+const one = await client.questions.getQuestionById(questionId);
+```
+
+A write is never retried after a 5xx or a network error; on `outcomeUnknown` read the claim or question
+back first. A question can only be answered once and only for a limited time after it arrives (stage
+answers 400 afterwards); the answer is reviewed before it is published.
+
+| Method                                        | Endpoint                                       | Page size | Limit      |
+| --------------------------------------------- | ---------------------------------------------- | --------- | ---------- |
+| `claims.createClaim`                          | `POST order/.../claims/create`                 | none      | not listed |
+| `claims.approveClaimLineItems`                | `PUT order/.../claims/{id}/items/approve`      | none      | 5 / minute |
+| `claims.createClaimIssue`                     | `POST order/.../claims/{id}/issue` (multipart) | none      | 5 / minute |
+| `questions.getQuestions` / `iterateQuestions` | `GET qna/.../questions/filter`                 | 1 to 200  | 1000 / min |
+| `questions.getQuestionById`                   | `GET qna/.../questions/{id}`                   | none      | 1000 / min |
+| `questions.answerQuestion`                    | `POST qna/.../questions/{id}/answers`          | none      | 500 / min  |
+
 ### Seller account and address reference
 
 ```ts

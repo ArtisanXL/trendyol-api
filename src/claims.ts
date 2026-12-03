@@ -4,6 +4,7 @@ import {
   TrendyolClaimItemAudits,
   TrendyolCompensationTicketPage,
 } from "./claim-extras-schemas.ts";
+import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
@@ -16,6 +17,7 @@ import {
   type PagingRules,
   pagedListing,
 } from "./pagination.ts";
+import { buildPath } from "./path.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 
@@ -33,6 +35,128 @@ const COMPENSATION_TICKETS_PAGING: PagingRules = {
   pageTokens: false,
   echoesSize: false, // the response carries no page size
 };
+
+/** Documented limit of a claim issue description. */
+export const CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH = 500;
+/** Documented size limit of one claim issue attachment. */
+export const CLAIM_ISSUE_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+export interface CreateClaimItem {
+  barcode: string;
+  /** Positive whole number of units to return. */
+  quantity: number;
+  /** Trendyol's return reason id. The docs suggest 401 ("Vazgectim"); the full list is undocumented. */
+  reasonId: number;
+  customerNote?: string;
+}
+
+export interface CreateClaimInput {
+  orderNumber: string;
+  claimItems: readonly CreateClaimItem[];
+  customerId?: number;
+  excludeListing?: boolean;
+  forcePackageCreation?: boolean;
+  shipmentCompanyId?: number;
+}
+
+export interface CreateClaimIssueInput {
+  /** An id from {@link ClaimsApi.getClaimIssueReasons}. */
+  claimIssueReasonId: number;
+  /** The `id`s of the claim items to dispute. */
+  claimItemIds: readonly (string | number)[];
+  /** At most 500 characters. */
+  description: string;
+  /** Attachments, each at most 5 MB. Trendyol requires them for most reasons. */
+  files?: readonly File[];
+}
+
+interface WriteCallOptions {
+  signal?: AbortSignal;
+}
+
+function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
+  return signal ? { signal } : {};
+}
+
+function assertText(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new TrendyolRequestError(`\`${name}\` must be a non-empty string`);
+  }
+}
+
+function assertInteger(value: unknown, name: string): asserts value is number {
+  if (!Number.isSafeInteger(value)) {
+    throw new TrendyolRequestError(`\`${name}\` must be a whole number`);
+  }
+}
+
+function assertOptional(
+  value: unknown,
+  name: string,
+  check: (value: unknown, name: string) => void,
+): void {
+  if (value !== undefined) check(value, name);
+}
+
+function assertBoolean(value: unknown, name: string): void {
+  if (typeof value !== "boolean") throw new TrendyolRequestError(`\`${name}\` must be a boolean`);
+}
+
+function claimIdSegment(claimId: unknown): string {
+  assertText(claimId, "claimId");
+  return claimId;
+}
+
+function claimBody(input: CreateClaimInput) {
+  if (typeof input !== "object" || input === null) {
+    throw new TrendyolRequestError("`input` must be an object");
+  }
+  const { orderNumber, claimItems, customerId, excludeListing, forcePackageCreation } = input;
+  assertText(orderNumber, "orderNumber");
+  if (!Array.isArray(claimItems) || claimItems.length === 0) {
+    throw new TrendyolRequestError("`claimItems` must be a non-empty array");
+  }
+  assertOptional(customerId, "customerId", assertInteger);
+  assertOptional(excludeListing, "excludeListing", assertBoolean);
+  assertOptional(forcePackageCreation, "forcePackageCreation", assertBoolean);
+  assertOptional(input.shipmentCompanyId, "shipmentCompanyId", assertInteger);
+  return {
+    orderNumber,
+    claimItems: claimItems.map((item) => {
+      if (typeof item !== "object" || item === null) {
+        throw new TrendyolRequestError("Each claim item must be an object");
+      }
+      assertText(item.barcode, "barcode");
+      assertInteger(item.quantity, "quantity");
+      if (item.quantity < 1) throw new TrendyolRequestError("`quantity` must be at least 1");
+      assertInteger(item.reasonId, "reasonId");
+      assertOptional(item.customerNote, "customerNote", (v, n) => {
+        if (typeof v !== "string") throw new TrendyolRequestError(`\`${n}\` must be a string`);
+      });
+      return {
+        barcode: item.barcode,
+        quantity: item.quantity,
+        reasonId: item.reasonId,
+        customerNote: item.customerNote,
+      };
+    }),
+    customerId,
+    excludeListing,
+    forcePackageCreation,
+    shipmentCompanyId: input.shipmentCompanyId,
+  };
+}
+
+function claimItemIdList(ids: unknown, name: string): string[] {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new TrendyolRequestError(`\`${name}\` must be a non-empty array`);
+  }
+  return ids.map((value) => {
+    const text = typeof value === "number" ? String(value) : value;
+    assertText(text, name);
+    return text;
+  });
+}
 
 export interface CompensationTicketsQuery {
   /** Epoch milliseconds; give both or neither. */
@@ -106,6 +230,108 @@ export class ClaimsApi {
     options?: IterateOptions,
   ): AsyncGenerator<PageResult<TrendyolCompensationTicketPage>> {
     yield* this.#compensationListing(query).iterate(options);
+  }
+
+  /**
+   * Creates a return claim for an order package that came without a return code. Not retried on 5xx or
+   * network errors: if the error has `outcomeUnknown`, read the claims back before sending again.
+   * @experimental Not verified against stage yet (ADR-0008).
+   */
+  async createClaim(
+    input: CreateClaimInput,
+    options: WriteCallOptions = {},
+  ): Promise<TrendyolCreatedClaim> {
+    const body = claimBody(input);
+    const payload = await this.#client.post(
+      buildPath("order/sellers/{sellerId}/claims/create", { sellerId: this.#client.sellerId }),
+      { body, ...signalOption(options.signal) },
+    );
+    const parsed = TrendyolCreatedClaim.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
+  }
+
+  /**
+   * Approves returned claim items; Trendyol accepts only claims in `WaitingInAction`. Limited to 5 requests
+   * per minute. What happens with a partly invalid or already approved id list is undocumented, so send the
+   * ids you expect to succeed and read the claim back afterwards.
+   * @experimental Not verified against stage yet (ADR-0008).
+   */
+  async approveClaimLineItems(
+    claimId: string,
+    claimLineItemIds: readonly (string | number)[],
+    params: Record<string, string> = {},
+    options: WriteCallOptions = {},
+  ): Promise<void> {
+    const segment = claimIdSegment(claimId);
+    const claimLineItemIdList = claimItemIdList(claimLineItemIds, "claimLineItemIds");
+    if (typeof params !== "object" || params === null) {
+      throw new TrendyolRequestError("`params` must be an object");
+    }
+    for (const value of Object.values(params)) {
+      if (typeof value !== "string") {
+        throw new TrendyolRequestError("`params` values must be strings");
+      }
+    }
+    await this.#client.put(
+      buildPath("order/sellers/{sellerId}/claims/{claimId}/items/approve", {
+        sellerId: this.#client.sellerId,
+        claimId: segment,
+      }),
+      {
+        body: { claimLineItemIdList, params },
+        ...signalOption(options.signal),
+        pacing: { group: "claims-approve" },
+      },
+    );
+  }
+
+  /**
+   * Disputes returned claim items (a "reject request"). Sent as `multipart/form-data` as the reference
+   * describes; the guide says query parameters instead (open point). Limited to 5 requests per minute.
+   * Description and ids travel in the body, never in the URL.
+   * @experimental Not verified against stage yet (ADR-0008).
+   */
+  async createClaimIssue(
+    claimId: string,
+    input: CreateClaimIssueInput,
+    options: WriteCallOptions = {},
+  ): Promise<void> {
+    const segment = claimIdSegment(claimId);
+    if (typeof input !== "object" || input === null) {
+      throw new TrendyolRequestError("`input` must be an object");
+    }
+    const { claimIssueReasonId, description, files = [] } = input;
+    assertInteger(claimIssueReasonId, "claimIssueReasonId");
+    const ids = claimItemIdList(input.claimItemIds, "claimItemIds");
+    if (ids.some((value) => value.includes(","))) {
+      throw new TrendyolRequestError("`claimItemIds` entries must not contain a comma");
+    }
+    assertText(description, "description");
+    if (description.length > CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH) {
+      throw new TrendyolRequestError(
+        `\`description\` must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters`,
+      );
+    }
+    if (!Array.isArray(files)) throw new TrendyolRequestError("`files` must be an array");
+    const form = new FormData();
+    form.append("claimIssueReasonId", String(claimIssueReasonId));
+    form.append("claimItemIdList", ids.join(","));
+    form.append("description", description);
+    for (const file of files) {
+      if (!(file instanceof Blob)) throw new TrendyolRequestError("`files` must hold File objects");
+      if (file.size > CLAIM_ISSUE_FILE_MAX_BYTES) {
+        throw new TrendyolRequestError("Each file must be at most 5 MB");
+      }
+      form.append("files", file, file instanceof File ? file.name : "file");
+    }
+    await this.#client.post(
+      buildPath("order/sellers/{sellerId}/claims/{claimId}/issue", {
+        sellerId: this.#client.sellerId,
+        claimId: segment,
+      }),
+      { form, ...signalOption(options.signal), pacing: { group: "claims-issue" } },
+    );
   }
 
   #compensationListing(

@@ -24,8 +24,21 @@ export type {
   TrendyolCompensationTicket,
   TrendyolCompensationTicketPage,
 } from "./claim-extras-schemas.ts";
-export type { ClaimsQuery, CompensationTicketsQuery } from "./claims.ts";
-export { CLAIMS_MAX_SIZE, ClaimsApi, COMPENSATION_TICKETS_MAX_SIZE } from "./claims.ts";
+export type { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
+export type {
+  ClaimsQuery,
+  CompensationTicketsQuery,
+  CreateClaimInput,
+  CreateClaimIssueInput,
+  CreateClaimItem,
+} from "./claims.ts";
+export {
+  CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH,
+  CLAIM_ISSUE_FILE_MAX_BYTES,
+  CLAIMS_MAX_SIZE,
+  ClaimsApi,
+  COMPENSATION_TICKETS_MAX_SIZE,
+} from "./claims.ts";
 export type {
   HttpMethod,
   QueryValue,
@@ -135,6 +148,14 @@ export {
   PRICE_INVENTORY_MAX_QUANTITY,
   ProductsApi,
 } from "./products.ts";
+export type { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
+export type { QuestionsQuery } from "./questions.ts";
+export {
+  ANSWER_MAX_LENGTH,
+  ANSWER_MIN_LENGTH,
+  QUESTIONS_MAX_SIZE,
+  QuestionsApi,
+} from "./questions.ts";
 export type { PacingOptions, PacingSpec, PacingTier, RateLimit } from "./rate-limit.ts";
 export { DEFAULT_RATE_LIMIT, PACING_GROUPS } from "./rate-limit.ts";
 export type {

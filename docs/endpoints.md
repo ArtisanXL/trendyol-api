@@ -186,9 +186,9 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 
 ### Claims
 
-- `approveClaimLineItems`: behaviour for partial or already-approved ids is unspecified, as is idempotency and maximum list size.
-- `createClaim`: the lists of valid `reasonId` and `shipmentCompanyId` and the meaning of `excludeListing` and `forcePackageCreation` are undocumented. `cargoTrackingNumber` is typed int64 but shown as a string.
-- `createClaimIssue`: the reference says multipart form fields, the guide says query parameters (and once names `claimLineItemIdList`).
+- `approveClaimLineItems`: behaviour for partial or already-approved ids is unspecified, as is idempotency and maximum list size. Stage (2026-12-03): approving a claim in `Created` (not `WaitingInAction`) answered 200 with an empty body and the item became `Accepted`; partial and repeated ids were not tried.
+- `createClaim`: the lists of valid `reasonId` and `shipmentCompanyId` and the meaning of `excludeListing` and `forcePackageCreation` are undocumented. `cargoTrackingNumber` is typed int64 but shown as a string (stage sends a string). Stage: `shipmentCompanyId` is effectively required (400 "ShipmentCompanyId: 0 hatalıdır" without it; `4` worked); `reasonId` 401 worked on a `Delivered` package; a package with no claimable line answers 400 `order.line.not.claimable`. The client does not require `shipmentCompanyId` (undocumented rule).
+- `createClaimIssue`: the reference says multipart form fields, the guide says query parameters (and once names `claimLineItemIdList`). The client sends multipart. Stage could not settle it: both forms answered the same 409 on claims in `Created` or `Unresolved` and 400 (empty error body) for an empty request; the success path needs a `WaitingInAction` claim, which stage could not produce (see Test endpoints). Description is also not validated before the state check. The "files mandatory except reasons 1651, 451, 2101" rule is not enforced locally.
 
 ### Invoices and labels
 
@@ -202,7 +202,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 - `getBuyboxInformation` is listed at 1000 per minute in the old regime and under Product Integration Write in the new one. `createBrand` is multipart, unlike the other product writes. `unlockProducts` has no item cap and `updateLaborCosts` has no documented limit group.
 - `cancelOrderPackageItem`: how a partial cancel differs from a full one is not documented. `changeCargoProvider` does not say which package statuses allow it.
 - Extra supply time has a limit row but no endpoint page.
-- Question endpoints document only 200.
+- Question endpoints document only 200. Stage (2026-12-03): `answerQuestion` boundaries confirmed (10 and 2000 characters accepted, 9 and 2001 answer 400); the 200 body is `{}`, not the documented plain string; answering twice gives 400 `business.rule.question.has.already.answered`; older questions give 400 `business.rule.question.unanswered.time.limit`; an unknown id gives 404. New questions have status `WAITING_FOR_ANSWER`, older ones `UNANSWERED` (not documented; filtering by it works, filtering by an unknown value is a 400). The filter echoes the requested `size` in the response even when the page holds fewer items. A question created through the stage-only `POST /qna/sellers/{sellerId}/questions` shows up in the filter at once but answers 404 on `getQuestionById` for a few seconds.
 
 ### Webhooks
 
@@ -211,7 +211,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 ### Test endpoints
 
 - `createTestOrder` needs the `sellerID` header and exists only on the stage base URL. The guide shows `lines[].trendyolDiscountPercentage`, which the reference lacks, and says phone must be 10 digits.
-- `updateTestClaimToWaitingInAction`: the reference mentions seller verification in a header but lists no `sellerID` header parameter.
+- `updateTestClaimToWaitingInAction`: the reference mentions seller verification in a header but lists no `sellerID` header parameter. Through the egress forwarder every `/test/...` call answered 401 "SellerID or Authorization can not be empty on header" (2026-12-03), with or without a `sellerID` header, so no claim could be moved to `WaitingInAction`.
 - Valid transitions for `updateTestOrderStatus` beyond "forward only" are undocumented.
 
 ## Stage observations (order fulfilment writes, invoices, common label)
