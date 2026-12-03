@@ -5,6 +5,7 @@ import { TrendyolOrderStreamPage } from "./order-schemas.ts";
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { buildPath } from "./path.ts";
+import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -23,11 +24,13 @@ export interface OrderStreamQuery {
 
 const PACKAGE_PATH = "order/sellers/{sellerId}/shipment-packages/{packageId}";
 
-/** Documented `reasonId` values of `cancelOrderPackageItem`. */
+/** Documented `reasonId` values of `cancelOrderPackageItem`. Suggestions only: any positive whole number is sent. */
 export const UNSUPPLIED_REASON_IDS = [500, 501, 502, 504, 505, 506] as const;
 export type UnsuppliedReasonId = (typeof UNSUPPLIED_REASON_IDS)[number];
 
-/** Documented `cargoProvider` values of `changeCargoProvider`. */
+type OpenReasonId = UnsuppliedReasonId | (number & {});
+
+/** Documented `cargoProvider` values of `changeCargoProvider`. Suggestions only: stage also accepts UPSMP, MARSMP, OCTOMP and more. */
 export const CARGO_PROVIDER_CODES = [
   "YKMP",
   "ARASMP",
@@ -41,6 +44,9 @@ export const CARGO_PROVIDER_CODES = [
   "CEVATEDARIK",
 ] as const;
 export type CargoProviderCode = (typeof CARGO_PROVIDER_CODES)[number];
+
+type OpenCargoProvider = CargoProviderCode | (string & {});
+const CARGO_PROVIDER_PATTERN = /^[A-Z0-9]{2,32}$/;
 
 /** A package line with the quantity that the call applies to. */
 export interface PackageLineQuantity {
@@ -59,7 +65,7 @@ export interface UpdatePackageStatusInput {
 
 export interface CancelPackageItemInput {
   lines: readonly PackageLineQuantity[];
-  reasonId: UnsuppliedReasonId;
+  reasonId: OpenReasonId;
 }
 
 export interface BoxInfoInput {
@@ -80,18 +86,6 @@ export interface CreateCommonLabelInput {
   boxQuantity?: number;
   /** Unit not stated in the docs. */
   volumetricHeight?: number;
-}
-
-type WriteOptions = { signal?: AbortSignal };
-
-function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
-  return signal ? { signal } : {};
-}
-
-function assertPositiveId(value: unknown, name: string): asserts value is number {
-  if (!Number.isSafeInteger(value) || (value as number) < 1) {
-    throw new TrendyolRequestError(`\`${name}\` must be a positive whole number`);
-  }
 }
 
 function assertNonNegativeNumber(value: unknown, name: string): asserts value is number {
@@ -183,9 +177,11 @@ export class OrdersApi {
       options,
     );
   }
+
   /**
-   * Moves a package to `Picking` or `Invoiced`; the new status shows in the order stream a moment later. Resolves when Trendyol answers 200 (no body). Never retried
-   * after a 5xx or network error (`outcomeUnknown`): read the package back before sending again.
+   * Moves a package to `Picking` or `Invoiced`; the new status shows in the order stream a moment later.
+   * Resolves when Trendyol answers 200 (no body). Never retried after a 5xx or network error
+   * (`outcomeUnknown`): read the package back before sending again. `invoiceNumber` is any non-empty string.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async updatePackageStatus(
@@ -229,11 +225,7 @@ export class OrdersApi {
   ): Promise<void> {
     assertObject(input, "input");
     const { lines, reasonId } = input;
-    if (!(UNSUPPLIED_REASON_IDS as readonly unknown[]).includes(reasonId)) {
-      throw new TrendyolRequestError(
-        `\`reasonId\` must be one of ${UNSUPPLIED_REASON_IDS.join(", ")}`,
-      );
-    }
+    assertPositiveId(reasonId, "reasonId");
     await this.#client.put(this.#packagePath(packageId, "/items/unsupplied"), {
       body: { lines: lineBody(lines, "lines"), reasonId },
       ...signalOption(options.signal),
@@ -244,7 +236,8 @@ export class OrdersApi {
   /**
    * Sets the volumetric weight and box count of a package. Stage accepts it only for CEVAMP, UPSMP, HOROZMP,
    * CEVATEDARIK, MARSMP, OCTOMP, STARLINKSHB, FLOWPL and BIRGUNDEMP packages, wants both values positive, a
-   * minimum `deci` above 10 (30 passed), and refuses a second assignment.
+   * minimum `deci` above 10 (30 passed), and refuses a second assignment. The docs mark neither field required,
+   * but stage's message asks for positive values, so an empty call and a non-positive `deci` are refused locally.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async updateBoxInfo(
@@ -254,7 +247,12 @@ export class OrdersApi {
   ): Promise<void> {
     assertObject(input, "input");
     const { deci, boxQuantity } = input;
-    if (deci !== undefined) assertNonNegativeNumber(deci, "deci");
+    if (deci === undefined && boxQuantity === undefined) {
+      throw new TrendyolRequestError("Pass `deci`, `boxQuantity` or both");
+    }
+    if (deci !== undefined && (typeof deci !== "number" || !Number.isFinite(deci) || deci <= 0)) {
+      throw new TrendyolRequestError("`deci` must be a positive finite number");
+    }
     if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
     await this.#client.put(this.#packagePath(packageId, "/box-info"), {
       body: { deci, boxQuantity },
@@ -270,13 +268,11 @@ export class OrdersApi {
    */
   async changeCargoProvider(
     packageId: number | string,
-    cargoProvider: CargoProviderCode,
+    cargoProvider: OpenCargoProvider,
     options: WriteOptions = {},
   ): Promise<void> {
-    if (!(CARGO_PROVIDER_CODES as readonly unknown[]).includes(cargoProvider)) {
-      throw new TrendyolRequestError(
-        `\`cargoProvider\` must be one of ${CARGO_PROVIDER_CODES.join(", ")}`,
-      );
+    if (typeof cargoProvider !== "string" || !CARGO_PROVIDER_PATTERN.test(cargoProvider)) {
+      throw new TrendyolRequestError("`cargoProvider` must be an upper-case provider code");
     }
     await this.#client.put(this.#packagePath(packageId, "/cargo-providers"), {
       body: { cargoProvider },

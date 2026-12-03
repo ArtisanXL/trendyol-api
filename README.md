@@ -103,7 +103,8 @@ product back before sending again. Trendyol rejects an identical stock/price req
 
 ### Order fulfilment writes, invoices and common label (`@experimental`)
 
-Stage-checked on 2026-12-03 (see `docs/endpoints.md`), still `@experimental` (ADR-0008). Input is
+Stage-checked on 2026-12-03 (see `docs/endpoints.md`) except `updateLaborCosts`: only refusals were seen there,
+so its success path is unverified. All of it is still `@experimental` (ADR-0008). Input is
 validated before anything is sent. Every call resolves with nothing on success and is never retried
 after a 5xx or a network error (`outcomeUnknown`), only after a 429.
 
@@ -141,7 +142,11 @@ const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ la
 ```
 
 `invoiceNumber` and `invoiceDateTime` are only documented for micro export, but stage demanded them for
-a non-Turkish order. `invoiceNumber` must match `^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`.
+a non-Turkish order. On the invoice endpoints `invoiceNumber` must match
+`^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`; `updatePackageStatus` takes any non-empty string. The https check on
+`invoiceLink` is syntactic: `https://localhost` and `https://127.0.0.1` pass it (whether Trendyol can
+fetch a link is Trendyol's concern). `changeCargoProvider` and `cancelOrderPackageItem` accept codes beyond
+the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are suggestions only).
 
 ### Orders, claims and finance
 
@@ -395,7 +400,8 @@ const client = new TrendyolClient({
 
 Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
 `cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`, `batchResultCaptures`,
-`buyboxCaptures`, `commonLabelCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join across files.
+`buyboxCaptures`, `commonLabelCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join
+across files.
 The batch, buybox and common label captures come from stage and were taken by hand (they follow real writes), not by the
 read-only script below.
 

@@ -1,6 +1,7 @@
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import { buildPath } from "./path.ts";
+import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
 export const INVOICE_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -13,7 +14,7 @@ export interface SendInvoiceLinkInput {
   shipmentPackageId: number;
   /** Must be an `https` URL. Trendyol requires the link to stay available for 10 years. */
   invoiceLink: string;
-  /** Epoch ms. Micro export and overseas mediation only. */
+  /** Epoch milliseconds. Documented for micro export and overseas mediation only. */
   invoiceDateTime?: number;
   /** 16 characters, `^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`. Micro export and overseas mediation only. */
   invoiceNumber?: string;
@@ -28,13 +29,11 @@ export interface UploadInvoiceFileInput {
   shipmentPackageId: number;
   /** PDF, JPEG or PNG, at most 10 MB, checked by magic bytes. A local path is never read. */
   file: Blob | Uint8Array;
-  /** Epoch ms, not in the future. Micro export only. */
+  /** Epoch milliseconds, not in the future. Documented for micro export only. */
   invoiceDateTime?: number;
   /** Same pattern as {@link SendInvoiceLinkInput.invoiceNumber}. Micro export only. */
   invoiceNumber?: string;
 }
-
-type WriteOptions = { signal?: AbortSignal };
 
 const FILE_TYPES = [
   { magic: [0x25, 0x50, 0x44, 0x46, 0x2d], type: "application/pdf", name: "invoice.pdf" },
@@ -45,12 +44,6 @@ const FILE_TYPES = [
     name: "invoice.png",
   },
 ] as const;
-
-function assertPackageId(value: unknown, name = "shipmentPackageId"): asserts value is number {
-  if (!Number.isSafeInteger(value) || (value as number) < 1) {
-    throw new TrendyolRequestError(`\`${name}\` must be a positive whole number`);
-  }
-}
 
 function assertInvoiceFields(
   invoiceDateTime: unknown,
@@ -76,17 +69,29 @@ function assertInvoiceFields(
   }
 }
 
+// Whitespace and control characters are stripped or encoded by `new URL`, so they are refused up front.
+function hasUnsafeChar(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) as number;
+    if (code <= 0x20 || code === 0x7f || /\s/.test(char)) return true;
+  }
+  return false;
+}
+const HTTPS_PREFIX = /^https:\/\/[^/\\?#@]/;
+
+/** The check is syntactic only: `https://localhost` and `https://127.0.0.1` pass; fetching is Trendyol's concern. */
 function assertHttpsLink(value: unknown): asserts value is string {
-  let url: URL | undefined;
-  if (typeof value === "string") {
+  let valid = false;
+  if (typeof value === "string" && !hasUnsafeChar(value) && HTTPS_PREFIX.test(value)) {
     try {
-      url = new URL(value);
+      const url = new URL(value);
+      valid = url.protocol === "https:" && url.hostname !== "" && !url.username && !url.password;
     } catch {
-      url = undefined;
+      valid = false;
     }
   }
-  if (url?.protocol !== "https:" || url.hostname === "" || url.username || url.password) {
-    throw new TrendyolRequestError("`invoiceLink` must be an https URL without credentials");
+  if (!valid) {
+    throw new TrendyolRequestError("`invoiceLink` must be an https:// URL without credentials");
   }
 }
 
@@ -99,8 +104,9 @@ export class InvoicesApi {
   }
 
   /**
-   * Registers a link to an invoice that you host. 409 means an invoice already exists for the package or
-   * the link is used by another package (the docs do not say which).
+   * Registers a link to an invoice that you host. The docs say 409 means an invoice already exists for the
+   * package or the link is used by another package (without telling which); stage never answered 409, it
+   * accepted a repeated link for the same package and the same link for another package, each with 201.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async sendInvoiceLink(input: SendInvoiceLinkInput, options: WriteOptions = {}): Promise<void> {
@@ -108,18 +114,18 @@ export class InvoicesApi {
       throw new TrendyolRequestError("`input` must be an object");
     }
     const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = input;
-    assertPackageId(shipmentPackageId);
+    assertPositiveId(shipmentPackageId, "shipmentPackageId");
     assertHttpsLink(invoiceLink);
     assertInvoiceFields(invoiceDateTime, invoiceNumber, this.#client.now(), false);
     await this.#client.post(this.#path("seller-invoice-links"), {
       body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber },
-      ...(options.signal && { signal: options.signal }),
+      ...signalOption(options.signal),
     });
   }
 
   /**
-   * Deletes the invoice link of a package. Trendyol answers 202; whether deletion is asynchronous is not
-   * documented.
+   * Deletes the invoice link of a package. The docs say 202 and do not say whether deletion is asynchronous;
+   * stage answered 201 with an empty body.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async deleteInvoiceLink(
@@ -129,21 +135,23 @@ export class InvoicesApi {
     if (typeof input !== "object" || input === null) {
       throw new TrendyolRequestError("`input` must be an object");
     }
-    assertPackageId(input.shipmentPackageId);
-    assertPackageId(input.customerId, "customerId");
+    assertPositiveId(input.shipmentPackageId, "shipmentPackageId");
+    assertPositiveId(input.customerId, "customerId");
     await this.#client.post(this.#path("seller-invoice-links/delete"), {
       body: {
         serviceSourceId: input.shipmentPackageId,
         channelId: INVOICE_CHANNEL_ID,
         customerId: input.customerId,
       },
-      ...(options.signal && { signal: options.signal }),
+      ...signalOption(options.signal),
     });
   }
 
   /**
    * Uploads an invoice file as multipart form data. The file must be a `Blob` or `Uint8Array` (no path is
-   * ever read); its type comes from its magic bytes, not from a name or a declared MIME type.
+   * ever read); its type comes from its magic bytes, not from a name or a declared MIME type. A timeout or network failure
+   * sets `outcomeUnknown` (the upload may have been stored, and the client's `timeoutMs` bounds each attempt, so
+   * a large file on a slow link may need a higher value): read the package's invoice state before uploading again.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async uploadInvoiceFile(
@@ -154,7 +162,7 @@ export class InvoicesApi {
       throw new TrendyolRequestError("`input` must be an object");
     }
     const { shipmentPackageId, file, invoiceDateTime, invoiceNumber } = input;
-    assertPackageId(shipmentPackageId);
+    assertPositiveId(shipmentPackageId, "shipmentPackageId");
     assertInvoiceFields(invoiceDateTime, invoiceNumber, this.#client.now(), true);
     if (!(file instanceof Blob) && !(file instanceof Uint8Array)) {
       throw new TrendyolRequestError("`file` must be a Blob or a Uint8Array");
@@ -182,7 +190,7 @@ export class InvoicesApi {
     );
     await this.#client.post(this.#path("seller-invoice-file"), {
       form,
-      ...(options.signal && { signal: options.signal }),
+      ...signalOption(options.signal),
     });
   }
 
