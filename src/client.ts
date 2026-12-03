@@ -24,6 +24,7 @@ import {
   Pacer,
   type PacingOptions,
   type PacingSpec,
+  type PacingWindow,
   type RateLimit,
   resolvePacingLimit,
 } from "./rate-limit.ts";
@@ -184,7 +185,7 @@ export class TrendyolClient {
       throw new TrendyolConfigError("`pacing.tier` must be 50k, 75k, 150k, 500k or unlimited");
     }
     for (const [group, limit] of Object.entries(options.pacing?.groups ?? {})) {
-      if (limit && (!(limit.limit >= 1) || !(limit.windowMs > 0))) {
+      if (limit && (!(limit.limit >= 1) || !((limit.windowMs ?? 1) > 0))) {
         throw new TrendyolConfigError(
           `\`pacing.groups.${group}\` needs a limit >= 1 and a windowMs`,
         );
@@ -336,10 +337,7 @@ export class TrendyolClient {
     return this.request<T>("DELETE", path, options);
   }
 
-  #windowsFor(
-    pacingKey: string,
-    options: RequestOptions,
-  ): { key: string; rateLimit: RateLimit; minIntervalMs: number | undefined }[] {
+  #windowsFor(pacingKey: string, options: RequestOptions): PacingWindow[] {
     if (!this.#pacer) return [];
     if (options.pacing === undefined) {
       return this.#defaultRateLimit
@@ -353,11 +351,16 @@ export class TrendyolClient {
         : [];
     }
     const specs = Array.isArray(options.pacing) ? options.pacing : [options.pacing];
-    const windows: { key: string; rateLimit: RateLimit; minIntervalMs: number | undefined }[] = [];
+    const windows: PacingWindow[] = [];
     for (const spec of specs as readonly PacingSpec[]) {
       const rateLimit = resolvePacingLimit(spec, this.#pacing);
       if (rateLimit) {
-        windows.push({ key: spec.group, rateLimit, minIntervalMs: options.minIntervalMs });
+        // minIntervalMs belongs to the first window only; the others are plain limits.
+        windows.push({
+          key: spec.group,
+          rateLimit,
+          minIntervalMs: windows.length === 0 ? options.minIntervalMs : undefined,
+        });
       }
     }
     return windows;

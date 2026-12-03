@@ -248,7 +248,8 @@ Write requests (anything but `GET`) follow a stricter policy (ADR-0002): only a 
 and `retry: false` on a call disables even that. A timeout or network failure on a write sets
 `outcomeUnknown: true` on the error, because the server may already have applied it; read the
 resource back before trying again. Write endpoints are paced per service group, using the 50k
-listing tier by default (`pacing: { tier }` or `pacing: { groups }` to change it).
+listing tier by default (`pacing: { tier }` or `pacing: { groups }` to change it). A call with group pacing uses it
+instead of the default per-endpoint window.
 
 ### Options
 

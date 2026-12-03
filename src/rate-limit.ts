@@ -27,6 +27,13 @@ class Window {
   }
 }
 
+/** One sliding window a request must pass through. */
+export interface PacingWindow {
+  key: string;
+  rateLimit: RateLimit;
+  minIntervalMs: number | undefined;
+}
+
 /** Sliding-window pacing, tracked separately for every key. */
 export class Pacer {
   readonly #windows = new Map<string, Window>();
@@ -57,9 +64,12 @@ export class Pacer {
   }
 }
 
-export type PacingTier = "50k" | "75k" | "150k" | "500k" | "unlimited";
+const TIERS = ["50k", "75k", "150k", "500k", "unlimited"] as const;
+
+export type PacingTier = (typeof TIERS)[number];
 
 export const PACING_WINDOW_MS = 60_000;
+export const DEFAULT_PACING_TIER: PacingTier = "50k";
 
 /**
  * Requests per minute per service group, by listing tier (docs/endpoints.md, ADR-0007). `null` means
@@ -97,7 +107,7 @@ export interface PacingOptions {
   /** Listing tier that picks the built-in group limits. Default `"50k"`. */
   tier?: PacingTier;
   /** Replaces the limit of a group; `windowMs` defaults to one minute. */
-  groups?: Record<string, RateLimit | false>;
+  groups?: Record<string, { limit: number; windowMs?: number } | false>;
 }
 
 /** Per-request pacing: one window keyed by `group` (shared by every endpoint of that group). */
@@ -113,8 +123,6 @@ export interface PacingSpec {
   windowMs?: number;
 }
 
-const TIERS: readonly PacingTier[] = ["50k", "75k", "150k", "500k", "unlimited"];
-
 export function isPacingTier(value: unknown): value is PacingTier {
   return TIERS.includes(value as PacingTier);
 }
@@ -126,8 +134,8 @@ export function resolvePacingLimit(
 ): RateLimit | undefined {
   const override = options?.groups?.[spec.group];
   if (override === false) return undefined;
-  if (override) return override;
-  const builtIn = PACING_GROUPS[spec.group]?.[options?.tier ?? "50k"];
+  if (override) return { limit: override.limit, windowMs: override.windowMs ?? PACING_WINDOW_MS };
+  const builtIn = PACING_GROUPS[spec.group]?.[options?.tier ?? DEFAULT_PACING_TIER];
   const limit = builtIn !== undefined ? builtIn : spec.limit;
   if (limit === null || limit === undefined) return undefined;
   return { limit, windowMs: spec.windowMs ?? PACING_WINDOW_MS };
