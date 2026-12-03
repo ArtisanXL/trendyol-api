@@ -5,6 +5,10 @@
 
 ### Features
 
+* stock/price update, batch result polling and buybox ([#17](https://github.com/ArtisanXL/trendyol-api/issues/17)) ([#29](https://github.com/ArtisanXL/trendyol-api/issues/29)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* order fulfilment writes, invoices and common label ([#18](https://github.com/ArtisanXL/trendyol-api/issues/18)) ([#32](https://github.com/ArtisanXL/trendyol-api/issues/32)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* product create and update writes ([#19](https://github.com/ArtisanXL/trendyol-api/issues/19)) ([#31](https://github.com/ArtisanXL/trendyol-api/issues/31)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
+* webhook CRUD in a webhooks group; `seller.getWebhooks` is deprecated in favour of `webhooks.list` and will be removed in 0.5.0 ([#22](https://github.com/ArtisanXL/trendyol-api/issues/22)) ([#34](https://github.com/ArtisanXL/trendyol-api/issues/34)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
 * claim writes and customer questions ([#21](https://github.com/ArtisanXL/trendyol-api/issues/21)) ([#33](https://github.com/ArtisanXL/trendyol-api/issues/33)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
 * package split and alternative delivery writes ([#23](https://github.com/ArtisanXL/trendyol-api/issues/23)) ([#35](https://github.com/ArtisanXL/trendyol-api/issues/35)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
 * product housekeeping writes ([#20](https://github.com/ArtisanXL/trendyol-api/issues/20)) ([#36](https://github.com/ArtisanXL/trendyol-api/issues/36)) ([71fad84](https://github.com/ArtisanXL/trendyol-api/commit/71fad84eece009bc4dd497a71edf9e489e72a3b6))
