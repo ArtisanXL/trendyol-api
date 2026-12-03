@@ -19,6 +19,7 @@ import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
 import { assertSafePath } from "./path.ts";
 import { ProductsApi } from "./products.ts";
+import { QuestionsApi } from "./questions.ts";
 import {
   DEFAULT_RATE_LIMIT,
   isPacingTier,
@@ -136,6 +137,7 @@ export class TrendyolClient {
   readonly orders: OrdersApi = new OrdersApi(this);
   readonly invoices: InvoicesApi = new InvoicesApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
+  readonly questions: QuestionsApi = new QuestionsApi(this);
   readonly finance: FinanceApi = new FinanceApi(this);
   readonly seller: SellerApi = new SellerApi(this);
   readonly location: LocationApi = new LocationApi(this);
