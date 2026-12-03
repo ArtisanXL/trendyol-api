@@ -77,7 +77,8 @@ addresses, identity and tax numbers) because those fields are not part of the re
 Statuses are plain strings: Trendyol sends statuses its documentation does not list.
 
 ```ts
-// Order packages by last modification. Window of at most 14 days, no older than 85 days.
+// Order packages by last modification. Window of at most 14 days, no older than 85 days by default
+// (see `maxLookbackDays` below).
 // Calls are spaced 5 seconds apart. The paged v2 order endpoint (10,000 record cap) is not offered.
 for await (const { page, nextCursor } of client.orders.iteratePackagesStream({
   lastModifiedStartDate: from,
@@ -125,12 +126,22 @@ client.finance.iterateCargoInvoiceItems(invoiceId);
 | `finance.getCargoInvoiceItems` / `iterate...` | `finance/che/.../cargo-invoice/{id}/items` | none    | 1 to 1000 |
 
 Settlements and other financials need `startDate` + `endDate`, or `paymentDate`, or `paymentOrderId`; a
-window sent alongside must still obey the 15-day and 85-day limits, and the filters combine as AND.
+window sent alongside must still obey the 15-day limit and the lookback limit, and the filters combine as AND.
 `transactionSubType: "PlatformServiceFee"` is only accepted with `DeductionInvoices` (Trendyol currently
 returns all deduction rows regardless).
 
-Windows are rejected before any request when they reach back more than 85 days, the furthest
-Trendyol serves. A stored stream `nextCursor` only resumes with the same query.
+Windows are rejected before any request when `startDate` reaches back further than `maxLookbackDays`
+(default 85) or when they break the window-length rules. Live checks show Trendyol itself still answers
+older windows, so the limit is a conservative client default, not a server rule. Raise it for a
+one-off historical backfill:
+
+```ts
+const client = new TrendyolClient({ sellerId, apiKey, apiSecret, maxLookbackDays: 400 });
+```
+
+It applies to the order stream, claims and the date-windowed finance reads, is set per client (create a
+second client for a backfill), and must be a positive number. A stored stream `nextCursor` only resumes
+with the same query.
 
 Trendyol quirks worth knowing: `orderDate` is Istanbul wall-clock time encoded as UTC, three hours
 ahead of the real instant (`orderDateToUtc` corrects it), while `packageHistories[].createdDate` is

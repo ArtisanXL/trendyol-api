@@ -196,7 +196,11 @@ export class FinanceApi {
       }
       assertWindow(
         { startDate, endDate },
-        { maxDays: FINANCE_MAX_WINDOW_DAYS, now: this.#client.now() },
+        {
+          maxDays: FINANCE_MAX_WINDOW_DAYS,
+          maxLookbackDays: this.#client.maxLookbackDays,
+          now: this.#client.now(),
+        },
       );
     }
     if (transactionSubType !== undefined) {
