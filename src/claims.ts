@@ -139,7 +139,10 @@ export class ClaimsApi {
       throw new TrendyolRequestError("`startDate` and `endDate` must be given together");
     }
     if (startDate !== undefined && endDate !== undefined) {
-      assertWindow({ startDate, endDate }, { now: this.#client.now() });
+      assertWindow(
+        { startDate, endDate },
+        { maxLookbackDays: this.#client.maxLookbackDays, now: this.#client.now() },
+      );
     }
     if (claimItemStatus === "")
       throw new TrendyolRequestError("`claimItemStatus` must not be empty");

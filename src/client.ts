@@ -1,5 +1,6 @@
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
+import { MAX_LOOKBACK_DAYS } from "./dates.ts";
 import {
   TrendyolApiError,
   TrendyolConfigError,
@@ -63,6 +64,11 @@ export interface TrendyolClientOptions {
   random?: () => number;
   /** Returns epoch milliseconds. Injectable for tests. */
   now?: () => number;
+  /**
+   * How many days back a `startDate` may reach in the order stream, claims and finance windows.
+   * Default 85. Raise it for a one-off historical backfill; the other window rules still apply.
+   */
+  maxLookbackDays?: number;
 }
 
 export interface RequestOptions {
@@ -76,6 +82,7 @@ export interface RequestOptions {
 
 export class TrendyolClient {
   readonly sellerId: string;
+  readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
@@ -115,12 +122,17 @@ export class TrendyolClient {
     if (!Number.isFinite(maxResponseBytes) || maxResponseBytes <= 0) {
       throw new TrendyolConfigError("`maxResponseBytes` must be a positive number");
     }
+    const maxLookbackDays = options.maxLookbackDays ?? MAX_LOOKBACK_DAYS;
+    if (!Number.isFinite(maxLookbackDays) || maxLookbackDays <= 0) {
+      throw new TrendyolConfigError("`maxLookbackDays` must be a positive number");
+    }
     const rateLimit = options.rateLimit ?? DEFAULT_RATE_LIMIT;
     if (rateLimit && (!(rateLimit.limit >= 1) || !(rateLimit.windowMs > 0))) {
       throw new TrendyolConfigError("`rateLimit` needs a limit >= 1 and a positive windowMs");
     }
 
     this.sellerId = sellerId;
+    this.maxLookbackDays = maxLookbackDays;
     this.#authorization = `Basic ${Buffer.from(`${options.apiKey}:${options.apiSecret}`).toString("base64")}`;
     this.#userAgent = `${sellerId} - ${options.integratorName ?? DEFAULT_INTEGRATOR_NAME}`;
     this.#baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);

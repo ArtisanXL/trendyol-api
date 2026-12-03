@@ -1,7 +1,7 @@
 import { TrendyolRequestError } from "./errors.ts";
 
 export const DAY_MS = 86_400_000;
-/** Trendyol serves nothing older than this, so a window reaching further back is refused. */
+/** Default for how far back a window may start; the client's `maxLookbackDays` option overrides it. */
 export const MAX_LOOKBACK_DAYS = 85;
 
 const ISTANBUL_OFFSET_MS = 3 * 3_600_000;
@@ -14,7 +14,7 @@ export interface DateWindow {
 
 export function assertWindow(
   { startDate, endDate }: DateWindow,
-  limits: { maxDays?: number; now: number },
+  limits: { maxDays?: number; maxLookbackDays?: number; now: number },
 ): void {
   if (!Number.isSafeInteger(startDate) || !Number.isSafeInteger(endDate)) {
     throw new TrendyolRequestError("`startDate` and `endDate` must be epoch milliseconds");
@@ -25,9 +25,10 @@ export function assertWindow(
   if (limits.maxDays !== undefined && endDate - startDate > limits.maxDays * DAY_MS) {
     throw new TrendyolRequestError(`the date window must not exceed ${limits.maxDays} days`);
   }
-  if (startDate < limits.now - MAX_LOOKBACK_DAYS * DAY_MS) {
+  const lookbackDays = limits.maxLookbackDays ?? MAX_LOOKBACK_DAYS;
+  if (startDate < limits.now - lookbackDays * DAY_MS) {
     throw new TrendyolRequestError(
-      `\`startDate\` must not be more than ${MAX_LOOKBACK_DAYS} days in the past`,
+      `\`startDate\` must not be more than ${lookbackDays} days in the past`,
     );
   }
 }

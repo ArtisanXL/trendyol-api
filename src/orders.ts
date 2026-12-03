@@ -37,7 +37,11 @@ export class OrdersApi {
       query;
     assertWindow(
       { startDate: lastModifiedStartDate, endDate: lastModifiedEndDate },
-      { maxDays: ORDER_STREAM_MAX_WINDOW_DAYS, now: this.#client.now() },
+      {
+        maxDays: ORDER_STREAM_MAX_WINDOW_DAYS,
+        maxLookbackDays: this.#client.maxLookbackDays,
+        now: this.#client.now(),
+      },
     );
     if (
       size !== undefined &&
