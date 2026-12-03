@@ -6,7 +6,15 @@ import {
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import { batchResultCaptures, buyboxCaptures, createRecordingFetch } from "../src/testing.ts";
+import {
+  batchAccepted,
+  batchResult,
+  batchResultPending,
+  batchResultWithoutStatus,
+  buyboxResponse,
+  limitError,
+} from "./fixtures/product-writes.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -35,7 +43,7 @@ function make(
 
 describe("products.updatePriceAndInventory", () => {
   it("posts the items to the inventory prefix and returns the batch id", async () => {
-    const { client, requests } = make(() => json({ batchRequestId: "batch-1" }));
+    const { client, requests } = make(() => json(batchAccepted));
     const items = [{ barcode: "A-1", quantity: 5, salePrice: 90, listPrice: 100 }];
     await expect(client.products.updatePriceAndInventory(items)).resolves.toEqual({
       batchRequestId: "batch-1",
@@ -105,7 +113,7 @@ describe("products.updatePriceAndInventory", () => {
     await expect(
       empty.client.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
     ).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
-    const down = make(() => json({}, 500));
+    const down = make(() => json(limitError, 500));
     await expect(
       down.client.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
     ).rejects.toBeInstanceOf(TrendyolApiError);
@@ -113,29 +121,9 @@ describe("products.updatePriceAndInventory", () => {
   });
 });
 
-const batch = (over: Record<string, unknown> = {}) => ({
-  batchRequestId: "batch-1",
-  status: "COMPLETED",
-  creationDate: 1_700_000_000_000,
-  lastModification: 1_700_000_001_000,
-  sourceType: "API",
-  itemCount: 2,
-  failedItemCount: 1,
-  batchRequestType: "ProductInventoryUpdate",
-  items: [
-    { requestItem: { barcode: "A", quantity: 1 }, status: "SUCCESS", failureReasons: [] },
-    {
-      requestItem: { barcode: "B", quantity: 1 },
-      status: "FAILED",
-      failureReasons: ["Barcode not found"],
-    },
-  ],
-  ...over,
-});
-
 describe("products.getBatchRequestResult", () => {
   it("reads one batch and returns failed items as data", async () => {
-    const { client, requests } = make(() => json(batch()));
+    const { client, requests } = make(() => json(batchResult()));
     const result = await client.products.getBatchRequestResult("batch-1");
     expect(requests[0]?.method).toBe("GET");
     expect(requests[0]?.url).toBe(
@@ -174,7 +162,7 @@ describe("products.getBatchRequestResult", () => {
 describe("products.waitForBatch", () => {
   it("polls until the top-level status is COMPLETED", async () => {
     const { client, requests, sleeps } = make((_r, i) =>
-      json(batch({ status: i < 2 ? "IN_PROGRESS" : "COMPLETED" })),
+      json(batchResult({ status: i < 2 ? "IN_PROGRESS" : "COMPLETED" })),
     );
     const result = await client.products.waitForBatch("batch-1", { intervalMs: 500 });
     expect(result.status).toBe("COMPLETED");
@@ -183,32 +171,32 @@ describe("products.waitForBatch", () => {
   });
 
   it("treats a batch with no top-level status as done once every item has a final status (seen on stage)", async () => {
-    const { status: _status, ...noStatus } = batch();
-    const { client, requests } = make(() => json(noStatus));
+    const { client, requests } = make(() => json(batchResultWithoutStatus()));
     const result = await client.products.waitForBatch("batch-1");
     expect(result.status).toBeUndefined();
     expect(requests).toHaveLength(1);
   });
 
   it("keeps polling a status-less batch whose items are missing or still running", async () => {
-    const { status: _status, ...base } = batch();
+    const base = batchResultWithoutStatus();
     const pending = [
+      batchResultPending,
       { ...base, items: [] },
       { ...base, items: [{ status: "IN_PROGRESS", failureReasons: [] }, base.items[0]] },
     ];
     const { client, requests } = make((_r, i) => json(pending[i] ?? base));
     await client.products.waitForBatch("batch-1", { intervalMs: 10 });
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
   });
 
   it("resolves a completed batch with failed items without throwing", async () => {
-    const { client } = make(() => json(batch()));
+    const { client } = make(() => json(batchResult()));
     const result = await client.products.waitForBatch("batch-1");
     expect(result.failedItemCount).toBe(1);
   });
 
   it("throws a timeout error once timeoutMs has passed", async () => {
-    const { client, requests } = make(() => json(batch({ status: "IN_PROGRESS" })));
+    const { client, requests } = make(() => json(batchResult({ status: "IN_PROGRESS" })));
     await expect(
       client.products.waitForBatch("b", { intervalMs: 400, timeoutMs: 1000 }),
     ).rejects.toBeInstanceOf(TrendyolTimeoutError);
@@ -219,7 +207,7 @@ describe("products.waitForBatch", () => {
     const controller = new AbortController();
     const { client, requests } = make(() => {
       controller.abort();
-      return json(batch({ status: "IN_PROGRESS" }));
+      return json(batchResult({ status: "IN_PROGRESS" }));
     });
     await expect(
       client.products.waitForBatch("b", { signal: controller.signal }),
@@ -235,14 +223,7 @@ describe("products.waitForBatch", () => {
 
 describe("products.getBuyboxInformation", () => {
   it("posts the barcodes and returns the buybox entries", async () => {
-    const { client, requests } = make(() =>
-      json({
-        buyboxInfo: [
-          { barcode: "A", buyboxOrder: 1, buyboxPrice: 99.9, hasMultipleSeller: true },
-          { barcode: "B", buyboxOrder: null, buyboxPrice: null },
-        ],
-      }),
-    );
+    const { client, requests } = make(() => json(buyboxResponse));
     const result = await client.products.getBuyboxInformation(["A", "B"]);
     expect(requests[0]).toMatchObject({
       method: "POST",
@@ -281,5 +262,73 @@ describe("products.getBuyboxInformation", () => {
     await expect(b.client.products.getBuyboxInformation(["A"])).rejects.toBeInstanceOf(
       TrendyolMalformedResponseError,
     );
+  });
+});
+
+describe("against sanitized stage captures", () => {
+  // Replays every poll of a captured batch, so the in-between states (empty or partial `items`) are real.
+  function must<T>(value: T | undefined): T {
+    if (value === undefined) throw new Error("capture not found");
+    return value;
+  }
+
+  function replay(polls: readonly unknown[]) {
+    return make((_request, index) => json(polls[Math.min(index, polls.length - 1)]));
+  }
+
+  it("parses every captured poll leniently", async () => {
+    for (const { parentId, pages } of batchResultCaptures) {
+      const { client } = replay(pages);
+      for (const _page of pages) {
+        const result = await client.products.getBatchRequestResult(String(parentId));
+        expect(result.batchRequestId).toBe(parentId);
+        expect(Array.isArray(result.items)).toBe(true);
+      }
+    }
+  });
+
+  it("waits through the partial states of a captured batch and ends on the full result", async () => {
+    const batch = must(
+      batchResultCaptures.find((c) => c.pages.some((p) => (p.itemCount ?? 0) === 3)),
+    );
+    const { client, requests } = replay(batch.pages);
+    const result = await client.products.waitForBatch(String(batch.parentId), { intervalMs: 1 });
+    expect(requests).toHaveLength(batch.pages.length);
+    expect(result.status).toBeUndefined();
+    expect(result.itemCount).toBe(3);
+    expect(result.failedItemCount).toBe(1);
+    expect(result.items).toHaveLength(3);
+    expect(result.items.filter((i) => i.status === "FAILED")).toHaveLength(1);
+    // Result items are matched by barcode: the failed one is not last.
+    const failed = result.items.find((i) => i.status === "FAILED");
+    expect(failed?.requestItem?.barcode).toBe("BC-0003");
+  });
+
+  it("finishes the captured single-item batch and never earlier than its last poll", async () => {
+    const batch = must(
+      batchResultCaptures.find(
+        (c) => c.pages.every((p) => (p.itemCount ?? 1) <= 1) && c.pages.length > 1,
+      ),
+    );
+    const { client, requests } = replay(batch.pages);
+    const result = await client.products.waitForBatch(String(batch.parentId), { intervalMs: 1 });
+    expect(result.items).toHaveLength(1);
+    expect(requests).toHaveLength(batch.pages.length);
+  });
+
+  it("returns an unknown batch id as an empty result, as stage does", async () => {
+    const unknown = must(batchResultCaptures.find((c) => c.pages.length === 1));
+    const { client } = replay(unknown.pages);
+    const result = await client.products.getBatchRequestResult(String(unknown.parentId));
+    expect(result.items).toEqual([]);
+    expect(result.status).toBeUndefined();
+  });
+
+  it("reads the captured buybox answer", async () => {
+    const capture = buyboxCaptures[0];
+    const { client } = make(() => json(capture?.pages[0]));
+    const result = await client.products.getBuyboxInformation(["BC-0001", "BC-0002"]);
+    expect(result.map((r) => r.barcode)).toEqual(["BC-0001", "BC-0002"]);
+    expect(result.every((r) => typeof r.buyboxPrice === "number")).toBe(true);
   });
 });

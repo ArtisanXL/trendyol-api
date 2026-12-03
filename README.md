@@ -352,8 +352,10 @@ const client = new TrendyolClient({
 ```
 
 Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
-`cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`. Ids are pseudonymized per capture
-file and are not guaranteed to join across files.
+`cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`, `batchResultCaptures`,
+`buyboxCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join across files.
+The batch and buybox captures come from stage and were taken by hand (they follow real writes), not by the
+read-only script below.
 
 Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
 (read-only `GET`s, run by hand, never in CI):

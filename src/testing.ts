@@ -7,6 +7,10 @@
 // `fetch`) to get the parsed `Trendyol*` types. Shapes and values may change whenever the captures are refreshed.
 
 import type * as z from "zod/mini";
+import {
+  batchResultCaptures as batchResultsRaw,
+  buyboxCapture as buyboxRaw,
+} from "../test/fixtures/live/batch-results.ts";
 import { cargoInvoiceItemPages as cargoInvoicesRaw } from "../test/fixtures/live/cargo-invoices.ts";
 import { claimItemAuditCaptures as claimItemAuditsRaw } from "../test/fixtures/live/claim-item-audits.ts";
 import { claimWindows as claimsRaw } from "../test/fixtures/live/claims.ts";
@@ -21,6 +25,7 @@ import type {
   TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
 import type { TrendyolClaimPage, TrendyolOrderStreamPage } from "./order-schemas.ts";
+import type { TrendyolBatchResult, TrendyolBuyboxResponse } from "./product-write-schemas.ts";
 
 /** One captured request: its query parameters and the raw response pages it returned, in order. */
 export interface CapturedPages<Page> {
@@ -39,6 +44,8 @@ type PaymentOrderPageWire = z.input<typeof TrendyolPaymentOrderPage>;
 type CargoInvoicePageWire = z.input<typeof TrendyolCargoInvoicePage>;
 type OrderStreamPageWire = z.input<typeof TrendyolOrderStreamPage>;
 type ClaimPageWire = z.input<typeof TrendyolClaimPage>;
+type BatchResultWire = z.input<typeof TrendyolBatchResult>;
+type BuyboxWire = z.input<typeof TrendyolBuyboxResponse>;
 type TrendyolClaimItemAuditWire = z.input<typeof ClaimItemAuditSchema>;
 
 /** `settlements` (Sale, Return) and `otherfinancials` (Stoppage, DeductionInvoices, ...) windows, keyed by transaction type. */
@@ -64,6 +71,18 @@ export const paymentOrderCaptures: CapturedPages<PaymentOrderPageWire>[] = payme
 /** Claim item audit trails, one capture per claim item (`parentId`); pages are bare arrays. */
 export const claimItemAuditCaptures: CapturedPagesFor<TrendyolClaimItemAuditWire[]>[] =
   claimItemAuditsRaw;
+
+/**
+ * Stage `getBatchRequestResult` polls, one capture per batch (`parentId` is the batch id). `pages` are the
+ * successive polls of that batch in order, from "just accepted" (empty `items`) to the final state. Stage
+ * sends no top-level `status`, and the result items are not in request order.
+ */
+export const batchResultCaptures: CapturedPagesFor<BatchResultWire>[] = batchResultsRaw;
+
+/** Stage `getBuyboxInformation` answer. `params.barcodes` is the comma-joined request. */
+export const buyboxCaptures: CapturedPages<BuyboxWire>[] = [
+  { params: { barcodes: "BC-0001,BC-0002" }, pages: [buyboxRaw] },
+];
 
 /** One request seen by {@link createRecordingFetch}. Header names are lower-cased. */
 export interface RecordedRequest {
