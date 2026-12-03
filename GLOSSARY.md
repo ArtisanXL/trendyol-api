@@ -1,0 +1,99 @@
+# Trendyol Seller API
+
+A client for the Trendyol marketplace, through which a seller lists products, fulfils orders and handles returns.
+
+## Language
+
+### Marketplace
+
+**Seller**:
+A merchant selling on Trendyol, identified by a numeric seller id.
+_Avoid_: Merchant, vendor, supplier, store
+
+**Listing tier**:
+The seller's agreed product-listing capacity (for example 50k), which sets the request rates Trendyol allows.
+_Avoid_: Plan, quota level
+
+**Service group**:
+A set of endpoints that share one rate limit in Trendyol's published limits.
+_Avoid_: Rate bucket, endpoint group
+
+**Stage**:
+Trendyol's test environment, where test orders can be created without touching real customers.
+_Avoid_: Sandbox, staging, test environment
+
+### Catalogue
+
+**Product**:
+A listing offered by a seller, made of content shared across variants plus its variants.
+_Avoid_: Listing, article
+
+**Variant**:
+One sellable version of a product, identified by its barcode, with its own price and stock.
+_Avoid_: Option, size/colour row
+
+**Barcode**:
+The seller-assigned identifier of a variant.
+_Avoid_: SKU, stock code
+
+**Approved / unapproved product**:
+A product that has or has not passed Trendyol's content review; the two are updated through different endpoints.
+_Avoid_: Live / draft
+
+**Batch request**:
+An asynchronous write of many products or prices, acknowledged with a batch request id and processed later.
+_Avoid_: Bulk job, task
+
+**Batch request result**:
+The per-item outcome of a batch request, available from Trendyol for a limited time after processing.
+_Avoid_: Batch status
+
+### Fulfilment
+
+**Order**:
+A customer's purchase, split by Trendyol into one or more packages.
+_Avoid_: Purchase
+
+**Package**:
+The shipment unit of an order, holding one or more lines; Trendyol identifies it by package id.
+_Avoid_: Shipment, parcel
+
+**Line**:
+One product entry in a package, with a quantity.
+_Avoid_: Order item, line item
+
+**Split**:
+Dividing a package into several packages so they can ship separately.
+_Avoid_: Partition
+
+**Alternative delivery**:
+Fulfilling a package outside Trendyol's normal cargo flow, for example by seller cargo link, digital delivery or manual hand-over.
+_Avoid_: Manual shipping
+
+**Common label**:
+A shipping barcode Trendyol issues so the seller can print one cargo label for a package.
+_Avoid_: Cargo label
+
+**Test order**:
+An order created on stage to exercise fulfilment and claim flows.
+_Avoid_: Mock order
+
+### Returns
+
+**Claim**:
+A customer's return request on an order, made of claim items.
+_Avoid_: Return, refund request
+
+**Claim item**:
+One returned unit within a claim, with its own status.
+_Avoid_: Return line
+
+**Claim issue**:
+The seller's rejection of a claim item, with a reason.
+_Avoid_: Dispute, objection
+
+### Notifications
+
+**Webhook**:
+A seller-registered URL to which Trendyol pushes event notifications, active or inactive.
+_Avoid_: Callback, subscription
