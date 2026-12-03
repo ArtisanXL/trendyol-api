@@ -105,7 +105,19 @@ export type {
   StreamResult,
 } from "./pagination.ts";
 export { DEFAULT_MAX_PAGES, MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
-export { ProductsApi } from "./products.ts";
+export type {
+  TrendyolBatchAccepted,
+  TrendyolBatchItem,
+  TrendyolBatchResult,
+  TrendyolBuyboxInfo,
+} from "./product-write-schemas.ts";
+export type { PriceAndInventoryItem, WaitForBatchOptions } from "./products.ts";
+export {
+  BUYBOX_MAX_BARCODES,
+  PRICE_INVENTORY_MAX_ITEMS,
+  PRICE_INVENTORY_MAX_QUANTITY,
+  ProductsApi,
+} from "./products.ts";
 export type { PacingOptions, PacingSpec, PacingTier, RateLimit } from "./rate-limit.ts";
 export { DEFAULT_RATE_LIMIT, PACING_GROUPS } from "./rate-limit.ts";
 export type {

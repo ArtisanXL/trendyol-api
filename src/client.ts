@@ -317,6 +317,13 @@ export class TrendyolClient {
     }
   }
 
+  /** Waits `ms` on the client's (injectable) timer. For polling helpers; rejects early when `signal` aborts. */
+  async wait(ms: number, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    await this.#sleep(ms);
+    signal?.throwIfAborted();
+  }
+
   get<T = unknown>(path: string, options?: Omit<RequestOptions, "body">): Promise<T> {
     return this.request<T>("GET", path, options);
   }
