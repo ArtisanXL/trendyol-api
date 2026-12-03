@@ -83,7 +83,8 @@ const { batchRequestId } = await client.products.updatePriceAndInventory([
   { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
 ]);
 
-// Polls until the batch status is COMPLETED. Failed items are data, never thrown.
+// Polls until the batch is COMPLETED and lists every item (a few unchanged polls end the wait if items stay
+// missing). Failed items are data, never thrown.
 const result = await client.products.waitForBatch(batchRequestId, {
   intervalMs: 2000,
   timeoutMs: 60_000,
@@ -104,10 +105,12 @@ product back before sending again. Trendyol rejects an identical stock/price req
 ### Product create and update (`@experimental`)
 
 Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
-`title` <= 100, at most 8 `images`, and the other documented length caps). Each item has a typed core plus an
-`extra` object merged into the item for fields this client does not model (typed fields win on a clash).
-Input objects are not strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx
-or a network error (see `outcomeUnknown`).
+`title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
+a value). Each item has a typed core plus an `extra` object merged into the item for fields this client does
+not model (typed fields win on a clash, and the limits are checked on the merged item). Input objects are not
+strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx or a network error (see
+`outcomeUnknown`); every write accepts `{ retry: false }` to turn off even the 429 retry. `getUpdateAudits`
+takes `contentId` as a number and returns it as a string; stage counts its pages from 1.
 
 ```ts
 const { batchRequestId } = await client.products.createProducts([

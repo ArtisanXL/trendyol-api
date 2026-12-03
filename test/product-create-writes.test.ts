@@ -7,7 +7,10 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
+  TrendyolNetworkError,
+  TrendyolRateLimitError,
   TrendyolRequestError,
+  TrendyolTimeoutError,
 } from "../src/index.ts";
 import { createRecordingFetch } from "../src/testing.ts";
 import {
@@ -31,21 +34,27 @@ import { batchAccepted } from "./fixtures/product-writes.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function make(respond?: Parameters<typeof createRecordingFetch>[0]) {
+function make(
+  respond?: Parameters<typeof createRecordingFetch>[0],
+  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
+) {
   const recorder = createRecordingFetch(respond);
   let clock = 0;
+  const sleeps: number[] = [];
   const client = new TrendyolClient({
     sellerId: 12345,
     apiKey: "key",
     apiSecret: "secret",
     fetch: recorder.fetch,
     sleep: async (ms) => {
+      sleeps.push(ms);
       clock += ms;
     },
     now: () => clock,
     random: () => 0,
+    ...options,
   });
-  return { client, ...recorder };
+  return { client, sleeps, ...recorder };
 }
 
 const base = "https://apigw.trendyol.com/integration/product/sellers/12345";
@@ -63,8 +72,12 @@ const writes = [
 ] as const;
 
 describe.each(writes)("products.%s", (method, path, item) => {
-  const call = (client: TrendyolClient, items: unknown) =>
-    (client.products[method] as (items: unknown) => Promise<unknown>).call(client.products, items);
+  const call = (client: TrendyolClient, items: unknown, options?: object) =>
+    (client.products[method] as (items: unknown, options?: object) => Promise<unknown>).call(
+      client.products,
+      items,
+      options,
+    );
 
   it("posts the items and returns the batch id", async () => {
     const { client, requests } = make(() => json(batchAccepted));
@@ -76,15 +89,61 @@ describe.each(writes)("products.%s", (method, path, item) => {
     });
   });
 
-  it("merges `extra` into the item, typed fields win, and keeps unknown keys out otherwise", async () => {
+  it("merges `extra` into the item, typed fields win a clash, unknown keys outside `extra` are dropped", async () => {
     const { client, requests } = make(() => json(batchAccepted));
+    const clash = Object.fromEntries(Object.keys(item).map((key) => [key, "from-extra"]));
     await call(client, [
-      { ...item, extra: { origin: "TR", ...item } },
+      { ...item, extra: { origin: "TR", ...clash } },
       { ...item, stray: 1 },
     ]);
-    const sent = JSON.parse(String(requests[0]?.body ?? "{}")).items;
+    const sent = JSON.parse(String(requests[0]?.body)).items;
     expect(sent[0]).toEqual({ origin: "TR", ...item });
     expect(sent[1]).toEqual(item);
+  });
+
+  it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
+    for (const status of [500, 502, 504]) {
+      const { client, requests } = make(() => json({}, status));
+      await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolApiError);
+      expect(requests).toHaveLength(1);
+    }
+    const network = make(() => {
+      throw new TypeError("socket hang up");
+    });
+    const error = await call(network.client, [item]).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolNetworkError);
+    expect(error).toMatchObject({ outcomeUnknown: true });
+    expect(network.requests).toHaveLength(1);
+
+    const timeout = make(() => {
+      throw new DOMException("timed out", "TimeoutError");
+    });
+    const timeoutError = await call(timeout.client, [item]).catch((e: unknown) => e);
+    expect(timeoutError).toMatchObject({ outcomeUnknown: true });
+    expect(timeout.requests).toHaveLength(1);
+  });
+
+  it("retries 429 with an identical body, and not with retry: false", async () => {
+    const limited = () => new Response("{}", { status: 429 });
+    const retried = make((_r, i) => (i === 0 ? limited() : json(batchAccepted)));
+    await call(retried.client, [item]);
+    expect(retried.requests).toHaveLength(2);
+    expect(retried.requests[1]?.body).toBe(retried.requests[0]?.body);
+
+    const off = make(limited);
+    await expect(call(off.client, [item], { retry: false })).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+    expect(off.requests).toHaveLength(1);
+  });
+
+  it("is paced by the product-write group", async () => {
+    const { client, sleeps } = make(() => json(batchAccepted), {
+      pacing: { groups: { "product-write": { limit: 1 } } },
+    });
+    await call(client, [item]);
+    await call(client, [item]);
+    expect(sleeps).toEqual([60_000]);
   });
 
   it("accepts exactly 1000 items and refuses 1001 before sending", async () => {
@@ -256,7 +315,7 @@ describe("products.getUpdateAudits", () => {
   it("reads one page with the documented query and headers", async () => {
     const { client, requests } = make(() => json(auditPage));
     const page = await client.products.getUpdateAudits(5001, {
-      page: 0,
+      page: 1,
       size: 10,
       status: "FAIL",
       storefrontCode: "TR",
@@ -264,7 +323,7 @@ describe("products.getUpdateAudits", () => {
     });
     expect(requests[0]).toMatchObject({
       method: "GET",
-      url: `${base}/products/5001/update-audits?page=0&size=10&status=FAIL`,
+      url: `${base}/products/5001/update-audits?page=1&size=10&status=FAIL`,
     });
     expect(requests[0]?.headers).toMatchObject({ storefrontcode: "TR", "accept-language": "tr" });
     expect(page.content[0]?.updates).toHaveLength(2);
@@ -316,5 +375,156 @@ describe("products.getUpdateAudits", () => {
     await expect(client.products.getUpdateAudits(1)).rejects.toBeInstanceOf(
       TrendyolMalformedResponseError,
     );
+  });
+});
+
+describe("retry option and pacing of the stock/price and buybox writes", () => {
+  const limited = () => new Response("{}", { status: 429 });
+  const calls = [
+    [
+      "updatePriceAndInventory",
+      (c: TrendyolClient, o: object) =>
+        c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }], o),
+    ],
+    [
+      "getBuyboxInformation",
+      (c: TrendyolClient, o: object) => c.products.getBuyboxInformation(["A"], o),
+    ],
+  ] as const;
+
+  it.each(calls)("%s accepts retry: false", async (_name, run) => {
+    const { client, requests } = make(limited);
+    await expect(run(client, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(requests).toHaveLength(1);
+  });
+});
+
+describe("limits of the other text fields and of merged `extra`", () => {
+  const limits = [
+    ["productMainId", 40],
+    ["stockCode", 100],
+    ["description", 30_000],
+    ["lotNumber", 100],
+  ] as const;
+
+  it.each(limits)("%s is capped on create and unapproved update", async (key, max) => {
+    const { client, requests } = make(() => json(batchAccepted));
+    for (const method of ["createProducts", "updateUnapprovedProducts"] as const) {
+      await expect(
+        client.products[method]([{ ...createItem, [key]: "x".repeat(max + 1) }]),
+      ).rejects.toBeInstanceOf(TrendyolRequestError);
+      await expect(
+        client.products[method]([{ ...createItem, [key]: "x".repeat(max) }]),
+      ).resolves.toBeDefined();
+    }
+    expect(requests).toHaveLength(2);
+  });
+
+  it("caps stockCode and lotNumber on variant update and description on content update", async () => {
+    const { client } = make(() => json(batchAccepted));
+    await expect(
+      client.products.updateVariantBulk([{ barcode: "A", stockCode: "x".repeat(101) }]),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+    await expect(
+      client.products.updateVariantBulk([{ barcode: "A", lotNumber: "x".repeat(101) }]),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+    await expect(
+      client.products.updateContentBulk([{ contentId: 1, description: "x".repeat(30_001) }]),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+  });
+
+  it("cannot be bypassed through `extra`", async () => {
+    const { client, requests } = make(() => json(batchAccepted));
+    const rejected: [() => Promise<unknown>][] = [
+      [
+        () =>
+          client.products.createProducts([
+            { ...createItem, title: undefined, extra: { title: "x".repeat(101) } } as never,
+          ]),
+      ],
+      [
+        () =>
+          client.products.updateUnapprovedProducts([
+            { barcode: "A", extra: { images: new Array(9).fill({ url: "u" }) } },
+          ]),
+      ],
+      [() => client.products.updateVariantBulk([{ extra: { barcode: "B".repeat(41) } } as never])],
+      [() => client.products.updateContentBulk([{ extra: { contentId: 0 } } as never])],
+      [() => client.products.updateDeliveryInfoBulk([{ extra: { barcode: "" } } as never])],
+    ];
+    for (const [run] of rejected) await expect(run()).rejects.toBeInstanceOf(TrendyolRequestError);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("rejects a null or missing barcode and non-array images, attributes and extra", async () => {
+    const { client, requests } = make(() => json(batchAccepted));
+    const bad: unknown[] = [
+      { ...createItem, barcode: null },
+      { ...createItem, barcode: undefined },
+      { ...createItem, images: "x" },
+      { ...createItem, images: {} },
+      { ...createItem, attributes: "x" },
+      { ...createItem, extra: [] },
+      { ...createItem, extra: null },
+    ];
+    for (const item of bad) {
+      await expect(client.products.createProducts([item as never])).rejects.toBeInstanceOf(
+        TrendyolRequestError,
+      );
+    }
+    await expect(
+      client.products.updateContentBulk([{ contentId: 1, images: "x" } as never]),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("names the failing item index and never a value", async () => {
+    const { client } = make(() => json(batchAccepted));
+    const secret = "S".repeat(101);
+    const error = await client.products
+      .createProducts([createItem, { ...createItem, title: secret }])
+      .catch((e: unknown) => e as Error);
+    expect(error).toBeInstanceOf(TrendyolRequestError);
+    expect((error as Error).message).toContain("items[1]");
+    expect((error as Error).message).not.toContain(secret);
+  });
+});
+
+describe("waitForBatch with a COMPLETED batch that lists too few items", () => {
+  const completed = (items: unknown[], itemCount: number | undefined) =>
+    json({ batchRequestId: "b", status: "COMPLETED", itemCount, items });
+  const item = { requestItem: {}, status: "SUCCESS", failureReasons: [] };
+
+  it("returns the last result after 5 polls with an unchanged item count", async () => {
+    const { client, requests } = make(() => completed([item], 3));
+    const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
+    expect(requests).toHaveLength(6);
+    expect(result.items).toHaveLength(1);
+    expect(result.itemCount).toBe(3);
+  });
+
+  it("restarts the count while items keep arriving", async () => {
+    const lengths = [0, 1, 1, 1, 1, 1, 2, 3];
+    const { client, requests } = make((_r, i) =>
+      completed(new Array(lengths[i] ?? 3).fill(item), 3),
+    );
+    const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
+    expect(result.items).toHaveLength(3);
+    expect(requests).toHaveLength(8);
+  });
+
+  it("is done at once with itemCount 0 or without itemCount", async () => {
+    for (const itemCount of [0, undefined]) {
+      const { client, requests } = make(() => completed([], itemCount));
+      await client.products.waitForBatch("b", { intervalMs: 10 });
+      expect(requests).toHaveLength(1);
+    }
+  });
+
+  it("still times out while the batch is IN_PROGRESS", async () => {
+    const { client } = make(() => json({ batchRequestId: "b", status: "IN_PROGRESS", items: [] }));
+    await expect(
+      client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 50 }),
+    ).rejects.toBeInstanceOf(TrendyolTimeoutError);
   });
 });

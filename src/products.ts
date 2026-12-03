@@ -42,6 +42,8 @@ import {
 export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
 const DEFAULT_WAIT_INTERVAL_MS = 2000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
+/** Unchanged polls of a COMPLETED batch with missing items after which `waitForBatch` stops waiting. */
+const COMPLETED_STALE_POLLS = 5;
 
 /** One stock/price change. Send only the fields you want to change. */
 export interface PriceAndInventoryItem {
@@ -65,6 +67,13 @@ export interface UpdateAuditsOptions {
   signal?: AbortSignal;
 }
 
+/** Options of every write call. */
+export interface WriteOptions {
+  signal?: AbortSignal;
+  /** `false` disables the automatic 429 retry for this call (ADR-0002). */
+  retry?: boolean;
+}
+
 export interface WaitForBatchOptions {
   /** Gap between two polls. Default 2000. */
   intervalMs?: number;
@@ -77,14 +86,21 @@ function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal }
   return signal ? { signal } : {};
 }
 
+function writeOptions(options: WriteOptions): { signal?: AbortSignal; retry?: boolean } {
+  return {
+    ...signalOption(options.signal),
+    ...(options.retry === undefined ? {} : { retry: options.retry }),
+  };
+}
+
 /**
- * `COMPLETED` is the documented signal. Stage answers without any top-level `status`, so a batch with no
- * status also counts as done once it lists `itemCount` items and none of them is still `IN_PROGRESS`.
+ * `COMPLETED` is the documented signal, but stage can answer it while `items` is still empty, so a COMPLETED
+ * batch that announces `itemCount` items is only done once they are all listed (`waitForBatch` gives up on
+ * that after a few unchanged polls). Stage can also answer without any top-level `status`: such a batch counts
+ * as done once it lists `itemCount` items and none of them is still `IN_PROGRESS`.
  */
 function isBatchDone(result: TrendyolBatchResult): boolean {
   const { itemCount, items } = result;
-  // Stage reports COMPLETED while `items` is still empty for a while (seen on product creation), so a
-  // COMPLETED batch that announces items is only done once they are all listed.
   if (result.status !== undefined) {
     return result.status === "COMPLETED" && (itemCount === undefined || items.length >= itemCount);
   }
@@ -185,32 +201,25 @@ export class ProductsApi {
    */
   async updatePriceAndInventory(
     items: readonly PriceAndInventoryItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
-    const body = priceAndInventoryBody(items);
-    const payload = await this.#client.post(
-      buildPath("inventory/sellers/{sellerId}/products/price-and-inventory", {
-        sellerId: this.#client.sellerId,
-      }),
-      {
-        body,
-        ...signalOption(options.signal),
-        pacing: { group: "inventory-price-write" },
-      },
+    return this.#postProductBatch(
+      "inventory/sellers/{sellerId}/products/price-and-inventory",
+      priceAndInventoryBody(items),
+      "inventory-price-write",
+      options,
     );
-    const parsed = TrendyolBatchAccepted.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
   }
 
   async #postProductBatch(
     template: string,
     body: unknown,
-    signal: AbortSignal | undefined,
+    group: string,
+    options: WriteOptions,
   ): Promise<TrendyolBatchAccepted> {
     const payload = await this.#client.post(
       buildPath(template, { sellerId: this.#client.sellerId }),
-      { body, ...signalOption(signal), pacing: { group: "product-write" } },
+      { body, ...writeOptions(options), pacing: { group } },
     );
     const parsed = TrendyolBatchAccepted.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -226,28 +235,32 @@ export class ProductsApi {
    */
   async createProducts(
     items: readonly CreateProductItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/v2/products",
       createProductsBody(items),
-      options.signal,
+      "product-write",
+      options,
     );
   }
 
   /**
-   * Updates products that are not approved yet. `null` on a field deletes the stored value, an omitted field
-   * is left alone. Same limits and batch semantics as {@link createProducts}.
+   * Updates products that are not approved yet. `null` on a field deletes the stored value. Stage treats this
+   * call as a full replace: send the whole product (at least `title`, `productMainId`, `categoryId`, `vatRate`
+   * and `attributes`), because an omitted field is not reliably kept. Same limits and batch semantics as
+   * {@link createProducts}.
    * @experimental Written from the docs (ADR-0008).
    */
   async updateUnapprovedProducts(
     items: readonly UpdateUnapprovedProductItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/unapproved-bulk-update",
       updateUnapprovedBody(items),
-      options.signal,
+      "product-write",
+      options,
     );
   }
 
@@ -258,12 +271,13 @@ export class ProductsApi {
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/content-bulk-update",
       updateContentBody(items),
-      options.signal,
+      "product-write",
+      options,
     );
   }
 
@@ -273,12 +287,13 @@ export class ProductsApi {
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/variant-bulk-update",
       updateVariantBody(items),
-      options.signal,
+      "product-write",
+      options,
     );
   }
 
@@ -288,17 +303,20 @@ export class ProductsApi {
    */
   async updateDeliveryInfoBulk(
     items: readonly UpdateDeliveryInfoItem[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/delivery-info-bulk-update",
       updateDeliveryInfoBody(items),
-      options.signal,
+      "product-write",
+      options,
     );
   }
 
   /**
    * Reads the outcome of the content updates (title, description, media, attributes) sent for one content.
+   * `contentId` goes in as a number and comes back as a string (like every id in this client); stage counts
+   * `page` from 1 and sends ISO-8601 date strings, which are returned as received.
    * @experimental Written from the docs (ADR-0008).
    */
   async getUpdateAudits(
@@ -360,8 +378,12 @@ export class ProductsApi {
   }
 
   /**
-   * Polls {@link getBatchRequestResult} until the batch status is `COMPLETED` (or, when the response has no status, every item has a final status). Never throws on failed items.
-   * Throws `TrendyolTimeoutError` when `timeoutMs` passes first; the batch may still finish later.
+   * Polls {@link getBatchRequestResult} until the batch status is `COMPLETED` and every announced item is
+   * listed (or, when the response has no status, every item has a final status). Never throws on failed items.
+   * A COMPLETED batch that keeps listing fewer items than `itemCount` (for example after Trendyol expired the
+   * result) is returned as is after 5 polls in a row with an unchanged item count, so compare `items.length`
+   * with `itemCount` if you need every item. Throws `TrendyolTimeoutError` when `timeoutMs` passes first; the
+   * batch may still finish later.
    * @experimental Not verified against stage yet (ADR-0008).
    */
   async waitForBatch(
@@ -377,9 +399,16 @@ export class ProductsApi {
       throw new TrendyolRequestError("`timeoutMs` must be a number >= 1");
     }
     const deadline = this.#client.now() + timeoutMs;
+    let stalePolls = 0;
+    let listed = -1;
     for (;;) {
       const result = await this.getBatchRequestResult(batchRequestId, signalOption(options.signal));
       if (isBatchDone(result)) return result;
+      if (result.status === "COMPLETED") {
+        stalePolls = result.items.length === listed ? stalePolls + 1 : 0;
+        listed = result.items.length;
+        if (stalePolls >= COMPLETED_STALE_POLLS) return result;
+      }
       if (this.#client.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
       await this.#client.wait(intervalMs, options.signal);
     }
@@ -391,7 +420,7 @@ export class ProductsApi {
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
-    options: { signal?: AbortSignal } = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
     if (!Array.isArray(barcodes)) throw new TrendyolRequestError("`barcodes` must be an array");
     for (const barcode of barcodes) assertBarcode(barcode);
@@ -401,7 +430,7 @@ export class ProductsApi {
       }),
       {
         body: { barcodes },
-        ...signalOption(options.signal),
+        ...writeOptions(options),
         pacing: { group: "product-write" },
       },
     );

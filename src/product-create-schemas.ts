@@ -48,7 +48,7 @@ export interface CreateProductItem extends WithExtra {
   brandId: number;
   categoryId: number;
   quantity: number;
-  /** At most 100 characters. */
+  /** At most 100 characters. The reference marks it required, the guide optional; stage accepted a create without it. */
   stockCode?: string;
   dimensionalWeight?: number;
   /** HTML, at most 30,000 characters. */
@@ -66,7 +66,11 @@ export interface CreateProductItem extends WithExtra {
   returningAddressId?: number;
 }
 
-/** `null` deletes the stored value of a field; an omitted field is left alone. */
+/**
+ * `null` deletes the stored value of a field. Stage treats this call as a full replace, so send the whole
+ * product: an omitted field is not reliably kept (it may come back null or fail the item), and `title`,
+ * `productMainId`, `categoryId`, `vatRate` and `attributes` (even `[]`) are needed in practice.
+ */
 export interface UpdateUnapprovedProductItem extends WithExtra {
   barcode: string;
   title?: string | null;
@@ -175,23 +179,24 @@ type Loose = Record<string, unknown>;
 function stringField(item: Loose, key: string, max: number, required = false): void {
   const value = item[key];
   if (value === undefined || value === null) {
-    if (required && value === undefined) throw new TrendyolRequestError(`\`${key}\` is required`);
+    if (required) throw new TrendyolRequestError(`\`${key}\` is required`);
     return;
   }
   if (typeof value !== "string") throw new TrendyolRequestError(`\`${key}\` must be a string`);
-  if (required && value.trim() === "")
+  if (required && value.trim() === "") {
     throw new TrendyolRequestError(`\`${key}\` must not be empty`);
+  }
   if (value.length > max) {
     throw new TrendyolRequestError(`\`${key}\` must be at most ${max} characters`);
   }
 }
 
-function imagesField(item: Loose): void {
-  const value = item.images;
+function arrayField(item: Loose, key: string, max = Number.POSITIVE_INFINITY): void {
+  const value = item[key];
   if (value === undefined || value === null) return;
-  if (!Array.isArray(value)) throw new TrendyolRequestError("`images` must be an array");
-  if (value.length > PRODUCT_IMAGES_MAX) {
-    throw new TrendyolRequestError(`\`images\` must hold at most ${PRODUCT_IMAGES_MAX} entries`);
+  if (!Array.isArray(value)) throw new TrendyolRequestError(`\`${key}\` must be an array`);
+  if (value.length > max) {
+    throw new TrendyolRequestError(`\`${key}\` must hold at most ${max} entries`);
   }
 }
 
@@ -202,6 +207,7 @@ function contentIdField(item: Loose): void {
   }
 }
 
+/** Checks run on the merged object (typed fields over `extra`), so `extra` cannot bypass a limit. */
 function buildItems(
   items: unknown,
   fields: readonly string[],
@@ -213,22 +219,29 @@ function buildItems(
       `\`items\` must hold at most ${PRODUCT_WRITE_MAX_ITEMS} entries`,
     );
   }
-  return items.map((raw: unknown) => {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      throw new TrendyolRequestError("Each item must be an object");
+  return items.map((raw: unknown, index) => {
+    try {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        throw new TrendyolRequestError("Each item must be an object");
+      }
+      const item = raw as Loose;
+      const { extra } = item;
+      if (
+        extra !== undefined &&
+        (typeof extra !== "object" || extra === null || Array.isArray(extra))
+      ) {
+        throw new TrendyolRequestError("`extra` must be an object");
+      }
+      const out: Loose = { ...(extra as Loose | undefined) };
+      for (const key of fields) if (item[key] !== undefined) out[key] = item[key];
+      check(out);
+      return out;
+    } catch (error) {
+      if (error instanceof TrendyolRequestError) {
+        throw new TrendyolRequestError(`items[${index}]: ${error.message}`);
+      }
+      throw error;
     }
-    const item = raw as Loose;
-    check(item);
-    const { extra } = item;
-    if (
-      extra !== undefined &&
-      (typeof extra !== "object" || extra === null || Array.isArray(extra))
-    ) {
-      throw new TrendyolRequestError("`extra` must be an object");
-    }
-    const out: Loose = { ...(extra as Loose | undefined) };
-    for (const key of fields) if (item[key] !== undefined) out[key] = item[key];
-    return out;
   });
 }
 
@@ -239,7 +252,8 @@ function checkCreate(item: Loose): void {
   stringField(item, "stockCode", STOCK_CODE_MAX_LENGTH);
   stringField(item, "description", DESCRIPTION_MAX_LENGTH);
   stringField(item, "lotNumber", LOT_NUMBER_MAX_LENGTH);
-  imagesField(item);
+  arrayField(item, "images", PRODUCT_IMAGES_MAX);
+  arrayField(item, "attributes");
 }
 
 function checkVariant(item: Loose): void {
@@ -261,7 +275,8 @@ export const updateContentBody = (items: unknown) => ({
     contentIdField(item);
     stringField(item, "title", PRODUCT_TITLE_MAX_LENGTH);
     stringField(item, "description", DESCRIPTION_MAX_LENGTH);
-    imagesField(item);
+    arrayField(item, "images", PRODUCT_IMAGES_MAX);
+    arrayField(item, "attributes");
   }),
 });
 

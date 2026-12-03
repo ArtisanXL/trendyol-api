@@ -135,6 +135,7 @@ export type {
   PriceAndInventoryItem,
   UpdateAuditsOptions,
   WaitForBatchOptions,
+  WriteOptions,
 } from "./products.ts";
 export {
   PRICE_INVENTORY_MAX_QUANTITY,

@@ -27,7 +27,7 @@ export const createItem = {
 
 /** The documented shape: numeric dates, update `type` and `status` from the documented sets. */
 export const auditPage = {
-  page: 0,
+  page: 1,
   size: 10,
   totalPage: 1,
   content: [

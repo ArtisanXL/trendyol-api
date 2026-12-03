@@ -12,7 +12,7 @@ const productEcho = (over: Record<string, unknown>) => ({
   title: "Test Aksesuar 1",
   productMainId: "PM-W-0001",
   brandId: 1001,
-  categoryId: 3074,
+  categoryId: 2002,
   stockCode: "BC-W-0001",
   origin: null,
   dimensionalWeight: 1,
@@ -161,7 +161,7 @@ export const stageContentUpdateDone = batch({
       requestItem: {
         updateRequest: {
           contentId: 5001,
-          categoryId: 3074,
+          categoryId: 2002,
           brandId: 1001,
           title: "Test Aksesuar api",
           description: "Test Aksesuar",
