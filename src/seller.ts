@@ -1,10 +1,6 @@
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
-import {
-  TrendyolSellerAddresses,
-  type TrendyolWebhook,
-  TrendyolWebhookList,
-} from "./seller-schemas.ts";
+import { TrendyolSellerAddresses, type TrendyolWebhook } from "./seller-schemas.ts";
 
 const STOREFRONT_CODE_PATTERN = /^[A-Z]{2}$/;
 
@@ -35,11 +31,11 @@ export class SellerApi {
     return parsed.data;
   }
 
-  /** The webhooks registered earlier, without callback URL or credentials. */
-  async getWebhooks(): Promise<TrendyolWebhook[]> {
-    const payload = await this.#client.get(`webhook/sellers/${this.#client.sellerId}/webhooks`);
-    const parsed = TrendyolWebhookList.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+  /**
+   * The webhooks registered earlier, without callback URL or credentials.
+   * @deprecated Use `client.webhooks.list()`. Kept as an alias until 0.5.0, when it is removed.
+   */
+  getWebhooks(): Promise<TrendyolWebhook[]> {
+    return this.#client.webhooks.list();
   }
 }

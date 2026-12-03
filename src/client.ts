@@ -14,6 +14,7 @@ import {
   TrendyolUnauthorizedError,
 } from "./errors.ts";
 import { FinanceApi } from "./finance.ts";
+import { InvoicesApi } from "./invoices.ts";
 import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
 import { assertSafePath } from "./path.ts";
@@ -29,6 +30,7 @@ import {
   resolvePacingLimit,
 } from "./rate-limit.ts";
 import { SellerApi } from "./seller.ts";
+import { WebhooksApi } from "./webhooks.ts";
 
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
 /** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
@@ -134,11 +136,13 @@ export class TrendyolClient {
   readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
+  readonly invoices: InvoicesApi = new InvoicesApi(this);
   readonly claims: ClaimsApi = new ClaimsApi(this);
   readonly finance: FinanceApi = new FinanceApi(this);
   readonly seller: SellerApi = new SellerApi(this);
   readonly location: LocationApi = new LocationApi(this);
   readonly catalog: CatalogApi = new CatalogApi(this);
+  readonly webhooks: WebhooksApi = new WebhooksApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;
