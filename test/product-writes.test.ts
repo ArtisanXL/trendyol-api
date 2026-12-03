@@ -58,7 +58,6 @@ describe("products.updatePriceAndInventory", () => {
   it("rejects invalid input before sending anything", async () => {
     const { client, requests } = make();
     const bad: unknown[] = [
-      [],
       "A",
       Array.from({ length: 1001 }, (_, i) => ({ barcode: `B${i}`, quantity: 1 })),
       [{ barcode: "", quantity: 1 }],
@@ -74,6 +73,12 @@ describe("products.updatePriceAndInventory", () => {
       );
     }
     expect(requests).toHaveLength(0);
+  });
+
+  it("sends an empty list as is, like Trendyol accepts it", async () => {
+    const { client, requests } = make(() => json({ batchRequestId: "b" }));
+    await client.products.updatePriceAndInventory([]);
+    expect(requests[0]?.body).toBe('{"items":[]}');
   });
 
   it("accepts the boundaries: 1000 items, equal prices, stock 0 and 20000", async () => {
@@ -256,16 +261,17 @@ describe("products.getBuyboxInformation", () => {
     ]);
   });
 
-  it("allows 10 barcodes and rejects 0, 11 or blank ones before sending", async () => {
+  it("allows 0 or 10 barcodes and rejects 11 or blank ones before sending", async () => {
     const { client, requests } = make(() => json({ buyboxInfo: [] }));
     const ten = Array.from({ length: 10 }, (_, i) => `B${i}`);
     await expect(client.products.getBuyboxInformation(ten)).resolves.toEqual([]);
-    for (const barcodes of [[], [...ten, "X"], [""], "A"]) {
+    await expect(client.products.getBuyboxInformation([])).resolves.toEqual([]);
+    for (const barcodes of [[...ten, "X"], [""], "A"]) {
       await expect(client.products.getBuyboxInformation(barcodes as never)).rejects.toBeInstanceOf(
         TrendyolRequestError,
       );
     }
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
   });
 
   it("treats a missing buyboxInfo as empty and a non-object body as malformed", async () => {

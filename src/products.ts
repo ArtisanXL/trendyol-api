@@ -82,8 +82,10 @@ function assertPrice(value: unknown, name: string): asserts value is number | un
 }
 
 function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
-  if (!Array.isArray(items) || items.length === 0 || items.length > PRICE_INVENTORY_MAX_ITEMS) {
-    throw new TrendyolRequestError(`\`items\` must hold 1 to ${PRICE_INVENTORY_MAX_ITEMS} entries`);
+  if (!Array.isArray(items) || items.length > PRICE_INVENTORY_MAX_ITEMS) {
+    throw new TrendyolRequestError(
+      `\`items\` must hold at most ${PRICE_INVENTORY_MAX_ITEMS} entries`,
+    );
   }
   return {
     items: items.map((item) => {
@@ -233,12 +235,10 @@ export class ProductsApi {
     barcodes: readonly string[],
     options: { signal?: AbortSignal } = {},
   ): Promise<TrendyolBuyboxInfo[]> {
-    if (
-      !Array.isArray(barcodes) ||
-      barcodes.length === 0 ||
-      barcodes.length > BUYBOX_MAX_BARCODES
-    ) {
-      throw new TrendyolRequestError(`\`barcodes\` must hold 1 to ${BUYBOX_MAX_BARCODES} entries`);
+    if (!Array.isArray(barcodes) || barcodes.length > BUYBOX_MAX_BARCODES) {
+      throw new TrendyolRequestError(
+        `\`barcodes\` must hold at most ${BUYBOX_MAX_BARCODES} entries`,
+      );
     }
     for (const barcode of barcodes) assertBarcode(barcode);
     const payload = await this.#client.post(
