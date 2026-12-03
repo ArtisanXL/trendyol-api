@@ -8,12 +8,13 @@ Typed TypeScript client for the [Trendyol marketplace seller API](https://develo
 Built on the platform `fetch` with [`zod`](https://zod.dev) (`zod/mini`) as its only runtime
 dependency, ESM only.
 
-> **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and
-> validated read-only access to products, order packages, claims and finance records are in place.
-> The client also has the write-request plumbing (`patch`, multipart `form`, default `headers`,
-> per-group pacing, safe path building); write methods built on it are marked `@experimental` until
-> they have been run against stage. Anything else can be called with `client.request()`. Minor versions may contain breaking changes
-> before 1.0.
+> **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and validated
+> reads of products, order packages, claims, finance records, customer questions, catalog and seller
+> reference data are in place. Write methods for products, orders, invoices, claims, questions and
+> webhooks exist and are all marked `@experimental` (ADR-0008): they were written from Trendyol's docs and
+> run against stage on 2026-12-03, but some success paths stage could not show are still open (issues
+> #37, #38, #39). Stage-only test-order endpoints live in a separate `/stage` entry. Anything else can be
+> called with `client.request()`. Minor versions may contain breaking changes before 1.0.
 
 ## Install
 
@@ -22,6 +23,10 @@ pnpm add @artisanxl/trendyol-api
 ```
 
 Requires Node.js 22 or newer.
+
+Three entry points: `@artisanxl/trendyol-api` (the client), `@artisanxl/trendyol-api/stage` (test-order
+endpoints, see "Stage test orders") and `@artisanxl/trendyol-api/testing` (sanitized captures and a recording
+`fetch` for your own tests, see "Test captures").
 
 ## Usage
 
@@ -40,10 +45,76 @@ const products = await client.get(`/product/sellers/${client.sellerId}/products`
 });
 ```
 
+### Options
+
+| Option                   | Default                                  | Description                                                                |
+| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------- |
+| `sellerId`               | required                                 | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits.                |
+| `apiKey`                 | required                                 | API key from the Trendyol seller panel.                                    |
+| `apiSecret`              | required                                 | API secret from the Trendyol seller panel.                                 |
+| `integratorName`         | `SelfIntegration`                        | Integrator name used in the `User-Agent`.                                  |
+| `baseUrl`                | `https://apigw.trendyol.com/integration` | Override for proxies or test environments (`STAGE_BASE_URL` is exported).  |
+| `timeoutMs`              | `30000`                                  | Per-attempt timeout, including reading the body.                           |
+| `maxRetries`             | `4`                                      | How often a `429` is retried.                                              |
+| `maxResponseBytes`       | `20000000`                               | Larger responses are refused.                                              |
+| `rateLimit`              | `{ limit: 50, windowMs: 10000 }`         | Per-endpoint pacing; `false` disables all pacing, group pacing included.   |
+| `pacing`                 | `{ tier: "50k" }`                        | Service-group pacing: `tier`, `groups` (see "Rate limits and retries").    |
+| `maxLookbackDays`        | `85`                                     | How far back `startDate` may reach in stream, claim and finance windows.   |
+| `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
+| `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
+| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                                        |
+
+Redirects are never followed, so credentials cannot be sent to another host.
+
+### Rate limits and retries
+
+Pacing. A call with no service group is paced to 50 requests per 10 seconds per endpoint (the order stream
+additionally waits 5 seconds between calls). A call that belongs to one of Trendyol's service groups (the
+product, order, claim and Q&A writes with a documented limit, plus batch results, update audits and the Q&A
+reads) is paced per group instead, in requests per minute, using the 50k listing tier unless you pass
+`pacing: { tier }` or `pacing: { groups: { "product-write": { limit: 100 } } }` (`windowMs` of an override
+defaults to one minute; `false` turns one group off). The six webhook methods share a group of our own,
+`webhooks`, at 50 per 10 seconds. The group table is in `docs/endpoints.md` (ADR-0007). `rateLimit: false`
+disables all pacing.
+
+Retries. A `429` is retried up to `maxRetries` times, waiting for `Retry-After` when present and using
+exponential backoff with jitter otherwise (capped at 30 seconds). When retries run out,
+`TrendyolRateLimitError` is thrown. Nothing else is retried.
+
+Writes (anything but `GET`, the buybox `POST` included) follow ADR-0002: `{ retry: false }` on a call turns
+off even the `429` retry. A timeout or network failure on a write sets `outcomeUnknown: true` on the error,
+because the server may already have applied it. A 5xx does not set the flag, but it proves nothing either
+(stage answers 500 to some validation failures, and a split can succeed behind a 5xx). After either, read the
+resource back before sending again; creates and splits are not safe to repeat blindly.
+
+### Errors
+
+Every error extends `TrendyolError` and carries a stable `code`.
+
+| Class                            | `code`               | When                                                                                            |
+| -------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                        |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                   |
+| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked).   |
+| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                              |
+| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                            |
+| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                     |
+| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                       |
+| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write. |
+| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                 |
+| `TrendyolResponseTooLargeError`  | `response_too_large` | The body passed `maxResponseBytes`.                                                             |
+| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                                              |
+
+The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`
+rejects with the signal's reason unchanged.
+
+## Reading data
+
+Every read is validated; unknown fields are dropped and a body of the wrong shape throws `TrendyolMalformedResponseError`.
+
 ### Product reads
 
-`client.products` reads the V2 product listings. Responses are validated, unknown fields are
-dropped, and a body that does not match the expected shape throws `TrendyolMalformedResponseError`.
+`client.products` reads the V2 product listings.
 
 ```ts
 const page = await client.products.getApproved({ page: 0, size: 100 });
@@ -71,250 +142,6 @@ client.products.iterateApproved({ start: savedCursor });
 The maximum page size is 100. Iterators fail rather than silently lose data when Trendyol returns
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
 repeated page token, or more than `maxPages` (default 5000) pages.
-
-### Stock and price updates, batch results, buybox (`@experimental`)
-
-These methods are written from Trendyol's docs and not yet verified against stage (ADR-0008).
-Input is validated before anything is sent (documented hard limits only).
-
-```ts
-// Trendyol takes up to 1000 items per batch; send only the fields you change. listPrice must be >= salePrice.
-const { batchRequestId } = await client.products.updatePriceAndInventory([
-  { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
-]);
-
-// Polls until the batch is COMPLETED and lists every item (a few unchanged polls end the wait if items stay
-// missing). Failed items are data, never thrown.
-const result = await client.products.waitForBatch(batchRequestId, {
-  intervalMs: 2000,
-  timeoutMs: 60_000,
-});
-const failed = result.items.filter((item) => item.status === "FAILED");
-
-// One-off read, e.g. from your own poller. Trendyol keeps results for 4 hours.
-await client.products.getBatchRequestResult(batchRequestId);
-
-// Up to 10 barcodes.
-const buybox = await client.products.getBuyboxInformation(["ABC-1"]);
-```
-
-A write is never retried after a 5xx or a network error. If the error has `outcomeUnknown`, read the
-product back before sending again. Trendyol rejects an identical stock/price request repeated within
-15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
-
-### Product create and update (`@experimental`)
-
-Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
-`title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
-a value). Each item has a typed core plus an `extra` object merged into the item for fields this client does
-not model (typed fields win on a clash, and the limits are checked on the merged item). Input objects are not
-strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx or a network error (see
-`outcomeUnknown`); every write accepts `{ retry: false }` to turn off even the 429 retry. `getUpdateAudits`
-takes `contentId` as a number and returns it as a string; stage counts its pages from 1.
-
-```ts
-const { batchRequestId } = await client.products.createProducts([
-  {
-    barcode: "ABC-1",
-    title: "Shirt",
-    productMainId: "SHIRT",
-    brandId: 1,
-    categoryId: 2,
-    quantity: 5,
-    description: "<p>Cotton</p>",
-    listPrice: 120,
-    salePrice: 99.9,
-    vatRate: 20,
-    images: [{ url: "https://example.com/1.jpg" }],
-    attributes: [{ attributeId: 47, attributeValueIds: [5] }],
-    extra: { origin: "TR" },
-  },
-]);
-const result = await client.products.waitForBatch(batchRequestId);
-
-await client.products.updateUnapprovedProducts([
-  { barcode: "ABC-1", /* send the full product */ lotNumber: null },
-]); // null deletes
-await client.products.updateContentBulk([
-  { contentId: 1, title: "Shirt", images: [{ url: "..." }] },
-]);
-await client.products.updateVariantBulk([{ barcode: "ABC-1", stockCode: "SC-1", vatRate: 20 }]);
-await client.products.updateDeliveryInfoBulk([
-  { barcode: "ABC-1", deliveryOptions: { deliveryDuration: 2 } },
-]);
-await client.products.getUpdateAudits(1, {
-  page: 1,
-  size: 10,
-  status: "FAIL",
-  acceptLanguage: "tr",
-});
-```
-
-Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `title`, `productMainId`,
-`categoryId`, `vatRate` and `attributes` (an empty array is fine) or Trendyol answers 400, or 500 for a missing
-`attributes`. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
-`docs/endpoints.md` for everything stage did and did not confirm.
-
-### Product housekeeping writes (`@experimental`)
-
-`deleteProducts`, `archiveProducts` and `unlockProducts` take `items` of barcodes (`archiveProducts` also
-needs a boolean `archived` per item) and answer a batch id like the other product writes; `createBrand` is
-multipart and answers synchronously. Input is validated before sending and errors name the item or image
-index, never a value. The caps are 100 items for delete and 1000 for unlock (the docs state none, both are our
-own choice) and 1000 for archive (documented). Same retry rules as the other product writes: no retry after a
-5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry. Unlike #19's writes, items
-keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers a
-second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`, so
-do not chain deletes quickly. `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
-not by a declared type), refuses empty files, and checks no size limit (the docs state none; unverified).
-
-```ts
-await client.products.archiveProducts([{ barcode: "ABC-1", archived: true }]);
-await client.products.deleteProducts([{ barcode: "ABC-1" }]); // destructive
-await client.products.unlockProducts([{ barcode: "ABC-1" }]);
-const { brandId } = await client.products.createBrand(
-  { name: "My brand", images: [pngBytes] }, // 1 to 3 Blob or Uint8Array
-  { storefrontCode: "TR" },
-);
-```
-
-What stage showed (2026-12-03, details in `docs/endpoints.md`): archive and delete worked and were read back;
-delete refused an approved product even when it was archived and not on sale, and succeeded on a product
-deleted before approval; `unlockProducts` was only seen failing items (no locked product was available);
-`createBrand` needs an image part with an image content type and a file extension, which the client sets from
-the bytes. Read-backs of archive state lag by seconds.
-
-### Order fulfilment writes, invoices and common label (`@experimental`)
-
-Stage-checked on 2026-12-03 (see `docs/endpoints.md`) except `updateLaborCosts`: only refusals were seen there,
-so its success path is unverified. All of it is still `@experimental` (ADR-0008). Input is
-validated before anything is sent. Every call resolves with nothing on success and is never retried
-after a 5xx or a network error (`outcomeUnknown`), only after a 429.
-
-```ts
-const lines = [{ lineId: 123, quantity: 1 }];
-// Stage refuses a status change without `lines`.
-await client.orders.updatePackageStatus(packageId, { status: "Picking", lines });
-await client.orders.updatePackageStatus(packageId, {
-  status: "Invoiced",
-  lines,
-  invoiceNumber: "INV-1",
-});
-await client.orders.cancelOrderPackageItem(packageId, { lines, reasonId: 500 }); // unable to supply
-await client.orders.updateBoxInfo(packageId, { deci: 30, boxQuantity: 1 });
-await client.orders.changeCargoProvider(packageId, "ARASMP"); // one change per package per 5 minutes on stage
-await client.orders.updateWarehouse(packageId, warehouseId);
-await client.orders.updateLaborCosts(packageId, [{ orderLineId: 123, laborCostPerItem: 1.5 }]);
-
-// Invoices: links must be https; files are a Blob or Uint8Array (PDF, JPEG or PNG, at most 10 MB,
-// detected by magic bytes). No local path is ever read.
-await client.invoices.sendInvoiceLink({
-  shipmentPackageId: packageId,
-  invoiceLink: "https://example.com/inv/1.pdf",
-});
-await client.invoices.uploadInvoiceFile({
-  shipmentPackageId: packageId,
-  file: new Uint8Array(pdfBytes),
-});
-await client.invoices.deleteInvoiceLink({ shipmentPackageId: packageId, customerId });
-
-// Common label. There is no documented "not ready" answer: getCommonLabel is a plain read that
-// resolves with [] when `data` is empty and throws TrendyolApiError on 400/404, so poll it yourself.
-await client.orders.createCommonLabel(cargoTrackingNumber); // format defaults to "ZPL"
-const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ label, format }]
-```
-
-`invoiceNumber` and `invoiceDateTime` are only documented for micro export, but stage demanded them for
-a non-Turkish order. On the invoice endpoints `invoiceNumber` must match
-`^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`; `updatePackageStatus` takes any non-empty string. The https check on
-`invoiceLink` is syntactic: `https://localhost` and `https://127.0.0.1` pass it (whether Trendyol can
-fetch a link is Trendyol's concern). `changeCargoProvider` and `cancelOrderPackageItem` accept codes beyond
-the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are suggestions only).
-
-### Webhooks (`@experimental`)
-
-`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
-against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https`: a syntactic
-convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
-and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
-the client never puts them in its own error messages, and `list()` drops the callback URL and every
-credential. `error.body` is Trendyol's parsed response and is passed through unredacted: for webhook calls
-stage answered only with error keys and messages (no echoed values), so redacting would hide the `key`
-callers match on. Do not log `error.body` blindly if you need a stricter guarantee.
-
-```ts
-// Read secrets from your own config; fail loudly instead of sending `undefined`.
-const password = process.env.HOOK_PASSWORD;
-if (!password) throw new Error("HOOK_PASSWORD is not set");
-
-const { id } = await client.webhooks.create({
-  url: "https://example.com/trendyol-hook",
-  authenticationType: "BASIC_AUTHENTICATION", // needs username + password; "API_KEY" needs apiKey
-  username: "hook-user",
-  password,
-  subscribedStatuses: ["CREATED", "SHIPPED"], // omit or [] for every status, including future ones
-});
-
-await client.webhooks.deactivate(id);
-await client.webhooks.activate(id);
-// A full replacement. subscribedStatuses is required: Trendyol resets an omitted one to ALL statuses,
-// which would widen the subscription, so pass [] only when you mean "all".
-await client.webhooks.update(id, {
-  url: "https://example.com/v2",
-  authenticationType: "BASIC_AUTHENTICATION",
-  username: "hook-user",
-  password,
-  subscribedStatuses: ["CREATED"],
-});
-await client.webhooks.delete(id);
-const webhooks = await client.webhooks.list();
-```
-
-On update, credentials may be left out: stage kept the stored `username`; whether a stored password or
-`apiKey` is kept is unverified (they cannot be read back), so resend them when in doubt. Statuses outside
-the documented list type-check but stage rejects them with a 400. Stage allows 15 webhooks per seller (400
-`max.webhook.count.exceed` beyond that) and answers 404 for an unknown id. All six methods share one pacing
-group, `webhooks` (default 50 per 10 seconds, override with `pacing: { groups: { webhooks: ... } }`). The
-write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A create is not retried after
-a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
-`seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
-
-### Package splits and alternative delivery (`@experimental`)
-
-Stage-checked on 2026-12-03 (see `docs/endpoints.md`), except the digital-goods success path, which needs a
-package of the "Digital Goods" business unit that stage did not have. All of it is `@experimental`
-(ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
-
-```ts
-// Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried. After ANY
-// 5xx (502 and 504 too; stage even answered 500 to validation failures) or an `outcomeUnknown` error,
-// read the order stream (`originPackageIds`) before resending.
-await client.orders.splitPackageByLines(packageId, [[lineId1]]); // /split
-await client.orders.splitPackageByLines(packageId, [[lineId1], [lineId2, lineId3]]); // /multi-split
-await client.orders.splitPackageByQuantity(packageId, {
-  packages: [{ lines: [{ lineId, quantity: 1 }] }], // /split-packages
-});
-await client.orders.splitPackageByQuantity(packageId, {
-  lineQuantities: [{ lineId, quantities: [1, 1] }], // /quantity-split
-});
-// Stage answers 200 with an empty body, so `newPackageIds` is [] there.
-
-await client.orders.deliveredByService(packageId);
-await client.orders.processAlternativeDelivery(packageId, {
-  isPhoneNumber: true,
-  trackingInfo: "5550000000", // or a link with isPhoneNumber: false
-  digitalCode: "ABC123", // digital goods only
-});
-await client.orders.manualDeliverByPackageId(packageId);
-await client.orders.manualDeliverByTrackingNumber(cargoTrackingNumber);
-await client.orders.manualReturnByPackageId(packageId);
-await client.orders.manualReturnByTrackingNumber(cargoTrackingNumber);
-```
-
-The four split endpoints are two methods (lines, quantities); the two `processAlternativeDelivery`
-variants are one method. The reference paths `alternative-delivery-digital` and `manual-invoice-delivery*`
-answered 401 on stage, so the guide's paths are used; they are proven on stage only, production behaviour
-of either path family is unchecked. Pass cargo tracking numbers as strings (digits only).
 
 ### Orders, claims and finance
 
@@ -423,6 +250,271 @@ The compensation endpoint answers `{ data, totalCount }`, exposed here as `conte
 test account has no tickets, so these limits could not be verified live and the client only rejects
 reversed or non-integer dates.
 
+### Seller account and address reference
+
+```ts
+const { supplierAddresses, defaultShipmentAddress } = await client.seller.getAddresses();
+const webhooks = await client.webhooks.list();
+
+const cities = await client.location.getTurkeyCities();
+const districts = await client.location.getTurkeyDistricts(cities[0].id);
+const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id, districts[0].id);
+```
+
+| Method                                                                             | Endpoint                                                          |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `seller.getAddresses({ storefrontCode? })`                                         | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
+| `webhooks.list()` (`seller.getWebhooks()` is a deprecated alias, removed in 0.5.0) | `webhook/sellers/{id}/webhooks`                                   |
+| `location.getCountries()`                                                          | `member/countries`                                                |
+| `location.getTurkeyCities()`                                                       | `member/countries/domestic/TR/cities`                             |
+| `location.getTurkeyDistricts(cityCode)`                                            | `.../TR/cities/{cityCode}/districts`                              |
+| `location.getTurkeyNeighborhoods(cityCode, districtCode)`                          | `.../TR/cities/{cityCode}/districts/{districtCode}/neighborhoods` |
+| `location.getCitiesByCountry(countryCode)`                                         | `member/countries/{CC}/cities` (GULF and CEE)                     |
+| `location.getDistrictsByCity(countryCode, cityId)`                                 | `member/countries/{CC}/cities/{cityId}/districts`                 |
+| `location.getAzerbaijanCities()` / `getAzerbaijanDistricts(cityCode)`              | `member/countries/domestic/AZ/cities[/{cityCode}/districts]`      |
+
+`getAddresses` returns only address ids and type flags; address lines, city, district, postal code,
+contact and tax details are dropped. `webhooks.list` returns id, dates, status, authentication type and
+subscribed statuses; the callback URL and every credential are dropped. The `cityCode` and
+`districtCode` arguments are the `id` values from the previous level, not the `code` field. Codes are
+validated before any request. The country-level city lists can be large (several MB for some
+countries), so the default 20 MB response limit applies.
+
+### Catalog reference data
+
+`client.catalog` reads the reference data needed to create products: brands, categories, category
+attributes and cargo providers. All are `GET`s and public data.
+
+| Method                                            | Endpoint                                         | Notes                                        |
+| ------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
+| `getBrands` / `iterateBrands`                     | `product/brands`                                 | `size` 1 to 2000, no total, short page = end |
+| `getBrandsByName(name)`                           | `product/brands/by-name`                         | at most 20 matches                           |
+| `getCategoryTree({ name })`                       | `product/product-categories`                     | recursive `subCategories`, about 275 KB      |
+| `getCategoryAttributes(categoryId, { required })` | `product/categories/{id}/attributes`             |                                              |
+| `getCategoryAttributeValues` / `iterate...`       | `product/categories/{id}/attributes/{id}/values` | `size` 1 to 1000, `totalPages` given         |
+| `getCargoProviders()`                             | `product/lookup/cargo-providers`                 |                                              |
+
+The `storefrontCode` and `acceptLanguage` options (headers `storefrontcode` and `Accept-Language`)
+select another storefront and language; the Turkish storefront always answers in Turkish.
+
+```ts
+const providers = await client.catalog.getCargoProviders();
+const tree = await client.catalog.getCategoryTree({ name: "Saat" });
+for await (const { page } of client.catalog.iterateCategoryAttributeValues(387, 15)) {
+  console.log(page.content);
+}
+```
+
+The brand list is alphabetical and holds well over a million brands, so `iterateBrands` is bounded by
+`maxPages` (default 5000); raise it, or search with `getBrandsByName`, for a deliberate full walk.
+Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
+
+## Writing data (`@experimental`)
+
+Every write method is `@experimental` (ADR-0008). Each was written from Trendyol's docs and run against stage
+on 2026-12-03 (`docs/endpoints.md`); the success paths stage could not show are tracked in #37 (products), #38
+(orders) and #39 (claims). Input is validated before anything is sent, errors name the field or index and never
+a value, and every write takes `{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and
+retries".
+
+### Stock and price updates, batch results, buybox (`@experimental`)
+
+These methods ran against stage on 2026-12-03 (`docs/endpoints.md`) and are still experimental (ADR-0008).
+Input is validated before anything is sent: the documented limits, plus one local rule of ours, `listPrice` must
+not be below `salePrice`.
+
+```ts
+// Trendyol takes up to 1000 items per batch; send only the fields you change. listPrice must be >= salePrice.
+const { batchRequestId } = await client.products.updatePriceAndInventory([
+  { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
+]);
+
+// Polls until the batch is COMPLETED and lists every item (a few unchanged polls end the wait if items stay
+// missing). Stage stock/price batches carry no `status`: those count as done once every item is listed and
+// none is IN_PROGRESS. Failed items are data, never thrown.
+const result = await client.products.waitForBatch(batchRequestId, {
+  intervalMs: 2000,
+  timeoutMs: 60_000,
+});
+const failed = result.items.filter((item) => item.status === "FAILED");
+
+// One-off read, e.g. from your own poller. Trendyol keeps results for 4 hours.
+await client.products.getBatchRequestResult(batchRequestId);
+
+// Up to 10 barcodes.
+const buybox = await client.products.getBuyboxInformation(["ABC-1"]);
+```
+
+A write is never retried after a 5xx or a network error (see "Rate limits and retries"): read the product
+back before sending again. Trendyol rejects an identical stock/price request repeated within
+15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
+
+### Product create and update (`@experimental`)
+
+Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
+`title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
+a value). Each item has a typed core plus an `extra` object merged into the item for fields this client does
+not model (typed fields win on a clash, and the limits are checked on the merged item). Input objects are not
+strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx or a network error (see
+`outcomeUnknown`); every write accepts `{ retry: false }` to turn off even the 429 retry. `getUpdateAudits`
+takes `contentId` as a number and returns it as a string; stage counts its pages from 1.
+
+```ts
+const { batchRequestId } = await client.products.createProducts([
+  {
+    barcode: "ABC-1",
+    title: "Shirt",
+    productMainId: "SHIRT",
+    brandId: 1,
+    categoryId: 2,
+    quantity: 5,
+    description: "<p>Cotton</p>",
+    listPrice: 120,
+    salePrice: 99.9,
+    vatRate: 20,
+    images: [{ url: "https://example.com/1.jpg" }],
+    attributes: [{ attributeId: 47, attributeValueIds: [5] }],
+    extra: { origin: "TR" },
+  },
+]);
+const result = await client.products.waitForBatch(batchRequestId);
+
+await client.products.updateUnapprovedProducts([
+  { barcode: "ABC-1", /* send the full product */ lotNumber: null },
+]); // null deletes
+await client.products.updateContentBulk([
+  { contentId: 1, title: "Shirt", images: [{ url: "..." }] },
+]);
+await client.products.updateVariantBulk([{ barcode: "ABC-1", stockCode: "SC-1", vatRate: 20 }]);
+await client.products.updateDeliveryInfoBulk([
+  { barcode: "ABC-1", deliveryOptions: { deliveryDuration: 2 } },
+]);
+await client.products.getUpdateAudits(1, {
+  page: 1,
+  size: 10,
+  status: "FAIL",
+  acceptLanguage: "tr",
+});
+```
+
+Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `title`, `productMainId`,
+`categoryId`, `vatRate`, `description` and `attributes` (an empty array is fine) or Trendyol answers 400, or 500 for a
+missing `attributes`; an item without `description` fails in the batch result. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
+`docs/endpoints.md` for everything stage did and did not confirm.
+
+### Product housekeeping writes (`@experimental`)
+
+`deleteProducts`, `archiveProducts` and `unlockProducts` take `items` of barcodes (`archiveProducts` also
+needs a boolean `archived` per item) and answer a batch id like the other product writes; `createBrand` is
+multipart and answers synchronously. Input is validated before sending and errors name the item or image
+index, never a value. The caps are 100 items for delete and 1000 for unlock (the docs state none, both are our
+own choice) and 1000 for archive (documented). Same retry rules as the other product writes: no retry after a
+5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry. Unlike the create and update writes, items
+keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers a
+second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`, so
+do not chain deletes quickly. `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
+not by a declared type), refuses empty files, and checks no size limit (the docs state none; unverified).
+
+```ts
+await client.products.archiveProducts([{ barcode: "ABC-1", archived: true }]);
+await client.products.deleteProducts([{ barcode: "ABC-1" }]); // destructive
+await client.products.unlockProducts([{ barcode: "ABC-1" }]);
+const { brandId } = await client.products.createBrand(
+  { name: "My brand", images: [pngBytes] }, // 1 to 3 Blob or Uint8Array
+  { storefrontCode: "TR" },
+);
+```
+
+What stage showed (2026-12-03, details in `docs/endpoints.md`): archive and delete worked and were read back;
+delete refused an approved product even when it was archived and not on sale, and succeeded on a product
+deleted before approval; `unlockProducts` was only seen failing items (no locked product was available);
+`createBrand` needs an image part with an image content type and a file extension, which the client sets from
+the bytes. Read-backs of archive state lag by seconds.
+
+### Order fulfilment writes, invoices and common label (`@experimental`)
+
+Stage-checked on 2026-12-03 (see `docs/endpoints.md`) except `updateLaborCosts`: only refusals were seen there,
+so its success path is unverified (#38). All of it is still `@experimental` (ADR-0008). Input is
+validated before anything is sent. Every write resolves with nothing on success and is never retried
+after a 5xx or a network error (see "Rate limits and retries"), only after a 429.
+
+```ts
+const lines = [{ lineId: 123, quantity: 1 }];
+// Stage refuses a status change without `lines`.
+await client.orders.updatePackageStatus(packageId, { status: "Picking", lines });
+await client.orders.updatePackageStatus(packageId, {
+  status: "Invoiced",
+  lines,
+  invoiceNumber: "INV-1",
+});
+await client.orders.cancelOrderPackageItem(packageId, { lines, reasonId: 500 }); // unable to supply
+await client.orders.updateBoxInfo(packageId, { deci: 30, boxQuantity: 1 });
+await client.orders.changeCargoProvider(packageId, "ARASMP"); // one change per package per 5 minutes on stage
+await client.orders.updateWarehouse(packageId, warehouseId);
+await client.orders.updateLaborCosts(packageId, [{ orderLineId: 123, laborCostPerItem: 1.5 }]);
+
+// Invoices: links must be https; files are a Blob or Uint8Array (PDF, JPEG or PNG, at most 10 MB,
+// detected by magic bytes). No local path is ever read.
+await client.invoices.sendInvoiceLink({
+  shipmentPackageId: packageId,
+  invoiceLink: "https://example.com/inv/1.pdf",
+});
+await client.invoices.uploadInvoiceFile({
+  shipmentPackageId: packageId,
+  file: new Uint8Array(pdfBytes),
+});
+await client.invoices.deleteInvoiceLink({ shipmentPackageId: packageId, customerId });
+
+// Common label. There is no documented "not ready" answer: getCommonLabel is a plain read that
+// resolves with [] when `data` is empty and throws TrendyolApiError on 400/404, so poll it yourself.
+await client.orders.createCommonLabel(cargoTrackingNumber); // format defaults to "ZPL"
+const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ label, format }]; stage sends a PDF link as `label`, not ZPL
+```
+
+`invoiceNumber` and `invoiceDateTime` are only documented for micro export, but stage demanded them for
+a non-Turkish order. On the invoice endpoints `invoiceNumber` must match
+`^[A-Za-z0-9]{3}(20[2-9][0-9])\d{9}$`; `updatePackageStatus` takes any non-empty string. The https check on
+`invoiceLink` is syntactic: `https://localhost` and `https://127.0.0.1` pass it (whether Trendyol can
+fetch a link is Trendyol's concern). `changeCargoProvider` and `cancelOrderPackageItem` accept codes beyond
+the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are suggestions only).
+
+### Package splits and alternative delivery (`@experimental`)
+
+Stage-checked on 2026-12-03 (see `docs/endpoints.md`), except the digital-goods success path, which needs a
+package of the "Digital Goods" business unit that stage did not have. All of it is `@experimental`
+(ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
+
+```ts
+// Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried. After ANY
+// 5xx (502 and 504 too; stage even answered 500 to validation failures) or an `outcomeUnknown` error,
+// read the order stream (`originPackageIds`) before resending.
+await client.orders.splitPackageByLines(packageId, [[lineId1]]); // /split
+await client.orders.splitPackageByLines(packageId, [[lineId1], [lineId2, lineId3]]); // /multi-split
+await client.orders.splitPackageByQuantity(packageId, {
+  packages: [{ lines: [{ lineId, quantity: 1 }] }], // /split-packages
+});
+await client.orders.splitPackageByQuantity(packageId, {
+  lineQuantities: [{ lineId, quantities: [1, 1] }], // /quantity-split
+});
+// Stage answers 200 with an empty body, so `newPackageIds` is [] there.
+
+await client.orders.deliveredByService(packageId);
+await client.orders.processAlternativeDelivery(packageId, {
+  isPhoneNumber: true,
+  trackingInfo: "5550000000", // or a link with isPhoneNumber: false
+  digitalCode: "ABC123", // digital goods only
+});
+await client.orders.manualDeliverByPackageId(packageId);
+await client.orders.manualDeliverByTrackingNumber(cargoTrackingNumber);
+await client.orders.manualReturnByPackageId(packageId);
+await client.orders.manualReturnByTrackingNumber(cargoTrackingNumber);
+```
+
+The four split endpoints are two methods (lines, quantities); the two `processAlternativeDelivery`
+variants are one method. The reference paths `alternative-delivery-digital` and `manual-invoice-delivery*`
+answered 401 on stage, so the guide's paths are used; they are proven on stage only, production behaviour
+of either path family is unchecked. Pass cargo tracking numbers as strings (digits only).
+
 ### Claim writes and customer questions (`@experimental`)
 
 Written from Trendyol's docs and checked against stage on 2026-12-03 (details in `docs/endpoints.md`);
@@ -477,120 +569,55 @@ answers 400 afterwards); the answer is reviewed before it is published.
 | `questions.getQuestionById`                   | `GET qna/.../questions/{id}`                   | none      | 1000 / min |
 | `questions.answerQuestion`                    | `POST qna/.../questions/{id}/answers`          | none      | 500 / min  |
 
-### Seller account and address reference
+### Webhooks (`@experimental`)
+
+`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
+against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https`: a syntactic
+convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
+and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
+the client never puts them in its own error messages, and `list()` drops the callback URL and every
+credential. `error.body` is Trendyol's parsed response and is passed through unredacted: for webhook calls
+stage answered only with error keys and messages (no echoed values), so redacting would hide the `key`
+callers match on. Do not log `error.body` blindly if you need a stricter guarantee.
 
 ```ts
-const { supplierAddresses, defaultShipmentAddress } = await client.seller.getAddresses();
+// Read secrets from your own config; fail loudly instead of sending `undefined`.
+const password = process.env.HOOK_PASSWORD;
+if (!password) throw new Error("HOOK_PASSWORD is not set");
+
+const { id } = await client.webhooks.create({
+  url: "https://example.com/trendyol-hook",
+  authenticationType: "BASIC_AUTHENTICATION", // needs username + password; "API_KEY" needs apiKey
+  username: "hook-user",
+  password,
+  subscribedStatuses: ["CREATED", "SHIPPED"], // omit or [] for every status, including future ones
+});
+
+await client.webhooks.deactivate(id);
+await client.webhooks.activate(id);
+// A full replacement. subscribedStatuses is required: Trendyol resets an omitted one to ALL statuses,
+// which would widen the subscription, so pass [] only when you mean "all".
+await client.webhooks.update(id, {
+  url: "https://example.com/v2",
+  authenticationType: "BASIC_AUTHENTICATION",
+  username: "hook-user",
+  password,
+  subscribedStatuses: ["CREATED"],
+});
+await client.webhooks.delete(id);
 const webhooks = await client.webhooks.list();
-
-const cities = await client.location.getTurkeyCities();
-const districts = await client.location.getTurkeyDistricts(cities[0].id);
-const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id, districts[0].id);
 ```
 
-| Method                                                                | Endpoint                                                          |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `seller.getAddresses({ storefrontCode? })`                            | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
-| `webhooks.list()` (`seller.getWebhooks()`, deprecated until 0.5.0)    | `webhook/sellers/{id}/webhooks`                                   |
-| `location.getCountries()`                                             | `member/countries`                                                |
-| `location.getTurkeyCities()`                                          | `member/countries/domestic/TR/cities`                             |
-| `location.getTurkeyDistricts(cityCode)`                               | `.../TR/cities/{cityCode}/districts`                              |
-| `location.getTurkeyNeighborhoods(cityCode, districtCode)`             | `.../TR/cities/{cityCode}/districts/{districtCode}/neighborhoods` |
-| `location.getCitiesByCountry(countryCode)`                            | `member/countries/{CC}/cities` (GULF and CEE)                     |
-| `location.getDistrictsByCity(countryCode, cityId)`                    | `member/countries/{CC}/cities/{cityId}/districts`                 |
-| `location.getAzerbaijanCities()` / `getAzerbaijanDistricts(cityCode)` | `member/countries/domestic/AZ/cities[/{cityCode}/districts]`      |
+On update, credentials may be left out: stage kept the stored `username`; whether a stored password or
+`apiKey` is kept is unverified (they cannot be read back), so resend them when in doubt. Statuses outside
+the documented list type-check but stage rejects them with a 400. Stage allows 15 webhooks per seller (400
+`max.webhook.count.exceed` beyond that) and answers 404 for an unknown id. All six methods share one pacing
+group, `webhooks` (default 50 per 10 seconds, override with `pacing: { groups: { webhooks: ... } }`). The
+write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A create is not retried after
+a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
+`seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
 
-`getAddresses` returns only address ids and type flags; address lines, city, district, postal code,
-contact and tax details are dropped. `webhooks.list` returns id, dates, status, authentication type and
-subscribed statuses; the callback URL and every credential are dropped. The `cityCode` and
-`districtCode` arguments are the `id` values from the previous level, not the `code` field. Codes are
-validated before any request. The country-level city lists can be large (several MB for some
-countries), so the default 20 MB response limit applies.
-
-### Catalog reference data
-
-`client.catalog` reads the reference data needed to create products: brands, categories, category
-attributes and cargo providers. All are `GET`s and public data.
-
-| Method                                            | Endpoint                                         | Notes                                        |
-| ------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `getBrands` / `iterateBrands`                     | `product/brands`                                 | `size` 1 to 2000, no total, short page = end |
-| `getBrandsByName(name)`                           | `product/brands/by-name`                         | at most 20 matches                           |
-| `getCategoryTree({ name })`                       | `product/product-categories`                     | recursive `subCategories`, about 275 KB      |
-| `getCategoryAttributes(categoryId, { required })` | `product/categories/{id}/attributes`             |                                              |
-| `getCategoryAttributeValues` / `iterate...`       | `product/categories/{id}/attributes/{id}/values` | `size` 1 to 1000, `totalPages` given         |
-| `getCargoProviders()`                             | `product/lookup/cargo-providers`                 |                                              |
-
-The `storefrontCode` and `acceptLanguage` options (headers `storefrontcode` and `Accept-Language`)
-select another storefront and language; the Turkish storefront always answers in Turkish.
-
-```ts
-const providers = await client.catalog.getCargoProviders();
-const tree = await client.catalog.getCategoryTree({ name: "Saat" });
-for await (const { page } of client.catalog.iterateCategoryAttributeValues(387, 15)) {
-  console.log(page.content);
-}
-```
-
-The brand list is alphabetical and holds well over a million brands, so `iterateBrands` is bounded by
-`maxPages` (default 5000); raise it, or search with `getBrandsByName`, for a deliberate full walk.
-Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
-
-### Rate limits
-
-Every endpoint is paced to Trendyol's 50 requests per 10 seconds (the order stream additionally waits 5 seconds between calls). A `429` is retried up to
-`maxRetries` times, waiting for `Retry-After` when present and using exponential backoff with
-jitter otherwise (capped at 30 seconds). When retries run out, `TrendyolRateLimitError` is thrown.
-
-Write requests (anything but `GET`) follow a stricter policy (ADR-0002): only a `429` is retried,
-and `retry: false` on a call disables even that. A timeout or network failure on a write sets
-`outcomeUnknown: true` on the error, because the server may already have applied it; read the
-resource back before trying again. Write endpoints are paced per service group, using the 50k
-listing tier by default (`pacing: { tier }` or `pacing: { groups }` to change it). A call with group pacing uses it
-instead of the default per-endpoint window.
-
-### Options
-
-| Option                   | Default                                  | Description                                                                |
-| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------- |
-| `sellerId`               | required                                 | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits.                |
-| `apiKey`                 | required                                 | API key from the Trendyol seller panel.                                    |
-| `apiSecret`              | required                                 | API secret from the Trendyol seller panel.                                 |
-| `integratorName`         | `SelfIntegration`                        | Integrator name used in the `User-Agent`.                                  |
-| `baseUrl`                | `https://apigw.trendyol.com/integration` | Override for proxies or test environments (`STAGE_BASE_URL` is exported).  |
-| `timeoutMs`              | `30000`                                  | Per-attempt timeout, including reading the body.                           |
-| `maxRetries`             | `4`                                      | How often a `429` is retried.                                              |
-| `maxResponseBytes`       | `20000000`                               | Larger responses are refused.                                              |
-| `rateLimit`              | `{ limit: 50, windowMs: 10000 }`         | Per-endpoint pacing; `false` disables all pacing.                          |
-| `pacing`                 | `{ tier: "50k" }`                        | Service-group pacing for write endpoints: `tier`, `groups`.                |
-| `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
-| `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
-| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                                        |
-
-Redirects are never followed, so credentials cannot be sent to another host.
-
-### Errors
-
-Every error extends `TrendyolError` and carries a stable `code`.
-
-| Class                            | `code`               | When                                                                                          |
-| -------------------------------- | -------------------- | --------------------------------------------------------------------------------------------- |
-| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                      |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                 |
-| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked). |
-| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                            |
-| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                          |
-| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                   |
-| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`.                                                             |
-| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`.                                       |
-| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                               |
-| `TrendyolResponseTooLargeError`  | `response_too_large` | The body passed `maxResponseBytes`.                                                           |
-| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                                            |
-
-The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`
-rejects with the signal's reason unchanged.
-
-### Stage test orders (`/stage`, `@experimental`)
+## Stage test orders (`/stage`, `@experimental`)
 
 `@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
 are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
@@ -630,14 +657,7 @@ seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` 
 `createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
 `scripts/stage-write-smoke.mjs` runs the whole flow by hand against stage; it is never run by tests or CI.
 
-## Development
-
-```bash
-pnpm install
-pnpm verify   # typecheck, lint, test, build
-```
-
-### Sanitized live captures for your own tests (`/testing`)
+## Test captures (`/testing`)
 
 `@artisanxl/trendyol-api/testing` exports the sanitized captures of real responses (order stream, claims,
 finance by transaction type, finance by payment order, cargo invoices, payment orders, claim item audits),
@@ -662,13 +682,22 @@ const client = new TrendyolClient({
 
 Exports: `financeCaptures`, `financeByPaymentOrderCaptures`, `orderStreamCaptures`, `claimCaptures`,
 `cargoInvoiceCaptures`, `paymentOrderCaptures`, `claimItemAuditCaptures`, `batchResultCaptures`,
-`buyboxCaptures`, `commonLabelCaptures`. Ids are pseudonymized per capture file and are not guaranteed to join
-across files.
-The batch, buybox and common label captures come from stage and were taken by hand (they follow real writes), not by the
-read-only script below.
+`buyboxCaptures`, `commonLabelCaptures`, `stageTestOrderCaptures`. Ids are pseudonymized per capture file and
+are not guaranteed to join across files. The batch, buybox, common label and test-order captures come from
+stage and were taken by hand (they follow real writes), not by the read-only script in "Development".
 
-Test fixtures under `test/fixtures/live` are sanitized captures of real responses. To refresh them
-(read-only `GET`s, run by hand, never in CI):
+`createRecordingFetch(respond?)` returns `{ fetch, requests }`: a fake `fetch` for write tests that records
+every request (method, URL, lower-cased headers, body) and answers 200 `{}` unless `respond` says otherwise.
+
+## Development
+
+```bash
+pnpm install
+pnpm verify   # typecheck, lint, test, build
+```
+
+Sanitized captures under `test/fixtures/live` are of real responses. To refresh the read-only ones
+(`GET`s, run by hand, never in CI):
 
 ```bash
 node scripts/capture-fixtures.mjs --out test/fixtures/live --keys-file /path/to/keys

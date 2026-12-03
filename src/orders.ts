@@ -334,7 +334,7 @@ export class OrdersApi {
    * Sets the labor cost per item for lines of a package. Trendyol documents no rate limit group for it, so
    * the default per-endpoint pacing applies. Stage only ever refused it (category not eligible), so the
    * success path is unverified.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md), but only refusals were seen; still experimental (ADR-0008).
    */
   async updateLaborCosts(
     packageId: number | string,
