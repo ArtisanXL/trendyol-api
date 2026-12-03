@@ -125,12 +125,37 @@ export type {
 } from "./pagination.ts";
 export { DEFAULT_MAX_PAGES, MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
 export type {
+  CreateProductItem,
+  ProductAttribute,
+  ProductDeliveryOption,
+  ProductImage,
+  TrendyolUpdateAudit,
+  TrendyolUpdateAuditPage,
+  TrendyolUpdateAuditRejectReason,
+  TrendyolUpdateAuditUpdate,
+  UpdateContentItem,
+  UpdateDeliveryInfoItem,
+  UpdateUnapprovedProductItem,
+  UpdateVariantItem,
+} from "./product-create-schemas.ts";
+export {
+  PRODUCT_BARCODE_MAX_LENGTH,
+  PRODUCT_IMAGES_MAX,
+  PRODUCT_TITLE_MAX_LENGTH,
+  PRODUCT_WRITE_MAX_ITEMS,
+} from "./product-create-schemas.ts";
+export type {
   TrendyolBatchAccepted,
   TrendyolBatchItem,
   TrendyolBatchResult,
   TrendyolBuyboxInfo,
 } from "./product-write-schemas.ts";
-export type { PriceAndInventoryItem, WaitForBatchOptions } from "./products.ts";
+export type {
+  PriceAndInventoryItem,
+  ProductWriteOptions,
+  UpdateAuditsOptions,
+  WaitForBatchOptions,
+} from "./products.ts";
 export {
   PRICE_INVENTORY_MAX_QUANTITY,
   ProductsApi,

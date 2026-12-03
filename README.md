@@ -83,7 +83,8 @@ const { batchRequestId } = await client.products.updatePriceAndInventory([
   { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
 ]);
 
-// Polls until the batch status is COMPLETED. Failed items are data, never thrown.
+// Polls until the batch is COMPLETED and lists every item (a few unchanged polls end the wait if items stay
+// missing). Failed items are data, never thrown.
 const result = await client.products.waitForBatch(batchRequestId, {
   intervalMs: 2000,
   timeoutMs: 60_000,
@@ -100,6 +101,59 @@ const buybox = await client.products.getBuyboxInformation(["ABC-1"]);
 A write is never retried after a 5xx or a network error. If the error has `outcomeUnknown`, read the
 product back before sending again. Trendyol rejects an identical stock/price request repeated within
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
+
+### Product create and update (`@experimental`)
+
+Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
+`title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
+a value). Each item has a typed core plus an `extra` object merged into the item for fields this client does
+not model (typed fields win on a clash, and the limits are checked on the merged item). Input objects are not
+strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx or a network error (see
+`outcomeUnknown`); every write accepts `{ retry: false }` to turn off even the 429 retry. `getUpdateAudits`
+takes `contentId` as a number and returns it as a string; stage counts its pages from 1.
+
+```ts
+const { batchRequestId } = await client.products.createProducts([
+  {
+    barcode: "ABC-1",
+    title: "Shirt",
+    productMainId: "SHIRT",
+    brandId: 1,
+    categoryId: 2,
+    quantity: 5,
+    description: "<p>Cotton</p>",
+    listPrice: 120,
+    salePrice: 99.9,
+    vatRate: 20,
+    images: [{ url: "https://example.com/1.jpg" }],
+    attributes: [{ attributeId: 47, attributeValueIds: [5] }],
+    extra: { origin: "TR" },
+  },
+]);
+const result = await client.products.waitForBatch(batchRequestId);
+
+await client.products.updateUnapprovedProducts([
+  { barcode: "ABC-1", /* send the full product */ lotNumber: null },
+]); // null deletes
+await client.products.updateContentBulk([
+  { contentId: 1, title: "Shirt", images: [{ url: "..." }] },
+]);
+await client.products.updateVariantBulk([{ barcode: "ABC-1", stockCode: "SC-1", vatRate: 20 }]);
+await client.products.updateDeliveryInfoBulk([
+  { barcode: "ABC-1", deliveryOptions: { deliveryDuration: 2 } },
+]);
+await client.products.getUpdateAudits(1, {
+  page: 1,
+  size: 10,
+  status: "FAIL",
+  acceptLanguage: "tr",
+});
+```
+
+Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `title`, `productMainId`,
+`categoryId`, `vatRate` and `attributes` (an empty array is fine) or Trendyol answers 400, or 500 for a missing
+`attributes`. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
+`docs/endpoints.md` for everything stage did and did not confirm.
 
 ### Order fulfilment writes, invoices and common label (`@experimental`)
 
