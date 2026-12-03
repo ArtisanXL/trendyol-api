@@ -178,6 +178,25 @@ describe("products.waitForBatch", () => {
     expect(sleeps).toEqual([500, 500]);
   });
 
+  it("treats a batch with no top-level status as done once every item has a final status (seen on stage)", async () => {
+    const { status: _status, ...noStatus } = batch();
+    const { client, requests } = make(() => json(noStatus));
+    const result = await client.products.waitForBatch("batch-1");
+    expect(result.status).toBeUndefined();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("keeps polling a status-less batch whose items are missing or still running", async () => {
+    const { status: _status, ...base } = batch();
+    const pending = [
+      { ...base, items: [] },
+      { ...base, items: [{ status: "IN_PROGRESS", failureReasons: [] }, base.items[0]] },
+    ];
+    const { client, requests } = make((_r, i) => json(pending[i] ?? base));
+    await client.products.waitForBatch("batch-1", { intervalMs: 10 });
+    expect(requests).toHaveLength(3);
+  });
+
   it("resolves a completed batch with failed items without throwing", async () => {
     const { client } = make(() => json(batch()));
     const result = await client.products.waitForBatch("batch-1");

@@ -54,6 +54,21 @@ function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal }
   return signal ? { signal } : {};
 }
 
+/**
+ * `COMPLETED` is the documented signal. Stage answers without any top-level `status`, so a batch with no
+ * status also counts as done once it lists `itemCount` items and none of them is still `IN_PROGRESS`.
+ */
+function isBatchDone(result: TrendyolBatchResult): boolean {
+  if (result.status !== undefined) return result.status === "COMPLETED";
+  const { itemCount, items } = result;
+  return (
+    itemCount !== undefined &&
+    itemCount > 0 &&
+    items.length >= itemCount &&
+    items.every((item) => item.status !== undefined && item.status !== "IN_PROGRESS")
+  );
+}
+
 function assertBarcode(value: unknown): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new TrendyolRequestError("`barcode` must be a non-empty string");
@@ -185,7 +200,7 @@ export class ProductsApi {
   }
 
   /**
-   * Polls {@link getBatchRequestResult} until the batch status is `COMPLETED`. Never throws on failed items.
+   * Polls {@link getBatchRequestResult} until the batch status is `COMPLETED` (or, when the response has no status, every item has a final status). Never throws on failed items.
    * Throws `TrendyolTimeoutError` when `timeoutMs` passes first; the batch may still finish later.
    * @experimental Not verified against stage yet (ADR-0008).
    */
@@ -204,7 +219,7 @@ export class ProductsApi {
     const deadline = this.#client.now() + timeoutMs;
     for (;;) {
       const result = await this.getBatchRequestResult(batchRequestId, signalOption(options.signal));
-      if (result.status === "COMPLETED") return result;
+      if (isBatchDone(result)) return result;
       if (this.#client.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
       await this.#client.wait(intervalMs, options.signal);
     }
