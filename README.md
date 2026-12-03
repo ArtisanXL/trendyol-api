@@ -151,31 +151,50 @@ the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are sugges
 ### Webhooks (`@experimental`)
 
 `client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
-against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https` (a convenience
-check, not a security boundary). Credentials are secrets: they are never put in errors, and `list()`
-drops the callback URL and every credential.
+against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https`: a syntactic
+convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
+and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
+the client never puts them in its own error messages, and `list()` drops the callback URL and every
+credential. `error.body` is Trendyol's parsed response and is passed through unredacted: for webhook calls
+stage answered only with error keys and messages (no echoed values), so redacting would hide the `key`
+callers match on. Do not log `error.body` blindly if you need a stricter guarantee.
 
 ```ts
+// Read secrets from your own config; fail loudly instead of sending `undefined`.
+const password = process.env.HOOK_PASSWORD;
+if (!password) throw new Error("HOOK_PASSWORD is not set");
+
 const { id } = await client.webhooks.create({
   url: "https://example.com/trendyol-hook",
   authenticationType: "BASIC_AUTHENTICATION", // needs username + password; "API_KEY" needs apiKey
   username: "hook-user",
-  password: process.env.HOOK_PASSWORD,
+  password,
   subscribedStatuses: ["CREATED", "SHIPPED"], // omit or [] for every status, including future ones
 });
 
 await client.webhooks.deactivate(id);
 await client.webhooks.activate(id);
-// A full replacement: url and authenticationType are required. Credentials may be left out to keep them.
-await client.webhooks.update(id, { url: "https://example.com/v2", authenticationType: "API_KEY" });
+// A full replacement. subscribedStatuses is required: Trendyol resets an omitted one to ALL statuses,
+// which would widen the subscription, so pass [] only when you mean "all".
+await client.webhooks.update(id, {
+  url: "https://example.com/v2",
+  authenticationType: "BASIC_AUTHENTICATION",
+  username: "hook-user",
+  password,
+  subscribedStatuses: ["CREATED"],
+});
 await client.webhooks.delete(id);
 const webhooks = await client.webhooks.list();
 ```
 
-Stage allows 15 webhooks per seller (400 `max.webhook.count.exceed` beyond that) and answers 404 for an
-unknown id. A create is not retried after a 5xx or network error: if the error has `outcomeUnknown`,
-`list()` before creating again. `seller.getWebhooks()` is deprecated; it is an alias of
-`webhooks.list()` and is removed in the next minor version.
+On update, credentials may be left out: stage kept the stored `username`; whether a stored password or
+`apiKey` is kept is unverified (they cannot be read back), so resend them when in doubt. Statuses outside
+the documented list type-check but stage rejects them with a 400. Stage allows 15 webhooks per seller (400
+`max.webhook.count.exceed` beyond that) and answers 404 for an unknown id. All six methods share one pacing
+group, `webhooks` (default 50 per 10 seconds, override with `pacing: { groups: { webhooks: ... } }`). The
+write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A create is not retried after
+a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
+`seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
 
 ### Orders, claims and finance
 
@@ -288,7 +307,7 @@ reversed or non-integer dates.
 
 ```ts
 const { supplierAddresses, defaultShipmentAddress } = await client.seller.getAddresses();
-const webhooks = await client.seller.getWebhooks();
+const webhooks = await client.webhooks.list();
 
 const cities = await client.location.getTurkeyCities();
 const districts = await client.location.getTurkeyDistricts(cities[0].id);
@@ -298,7 +317,7 @@ const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id,
 | Method                                                                | Endpoint                                                          |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `seller.getAddresses({ storefrontCode? })`                            | `sellers/{id}/addresses` (`storeFrontCode` header, default `TR`)  |
-| `seller.getWebhooks()` (deprecated, use `webhooks.list()`)            | `webhook/sellers/{id}/webhooks`                                   |
+| `webhooks.list()` (`seller.getWebhooks()`, deprecated until 0.5.0)    | `webhook/sellers/{id}/webhooks`                                   |
 | `location.getCountries()`                                             | `member/countries`                                                |
 | `location.getTurkeyCities()`                                          | `member/countries/domestic/TR/cities`                             |
 | `location.getTurkeyDistricts(cityCode)`                               | `.../TR/cities/{cityCode}/districts`                              |
@@ -308,7 +327,7 @@ const neighborhoods = await client.location.getTurkeyNeighborhoods(cities[0].id,
 | `location.getAzerbaijanCities()` / `getAzerbaijanDistricts(cityCode)` | `member/countries/domestic/AZ/cities[/{cityCode}/districts]`      |
 
 `getAddresses` returns only address ids and type flags; address lines, city, district, postal code,
-contact and tax details are dropped. `getWebhooks` returns id, dates, status, authentication type and
+contact and tax details are dropped. `webhooks.list` returns id, dates, status, authentication type and
 subscribed statuses; the callback URL and every credential are dropped. The `cityCode` and
 `districtCode` arguments are the `id` values from the previous level, not the `code` field. Codes are
 validated before any request. The country-level city lists can be large (several MB for some

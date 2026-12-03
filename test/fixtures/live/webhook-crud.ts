@@ -1,7 +1,7 @@
 // Sanitized capture of live Trendyol STAGE responses (captured 2026-12-03 by one-off manual scripts, not kept
 // in the repo; every webhook created by them was deleted again). Kept exactly: field names, the status codes,
 // the empty write bodies, the error `key`s and messages, the `null`s. Changed: webhook ids are pseudonymized,
-// callback URLs and usernames are placeholders, timestamps are shifted back by exactly 104 weeks.
+// callback URLs and usernames are placeholders, all timestamps, error `timestamp` values (microseconds) included, are shifted back by exactly 104 weeks.
 export const webhookListCapture = [
   {
     id: "00000000-0000-4000-8000-000000000001",
@@ -45,7 +45,7 @@ export const webhookErrorCaptures = {
   basicWithoutCredentials: {
     status: 400,
     body: {
-      timestamp: 1796321391925451,
+      timestamp: 1733422191925451,
       errors: [
         { key: "user.name.cannot.be.empty", message: "User name can not be empty" },
         { key: "password.cannot.be.empty", message: "Password can not be empty" },
@@ -55,21 +55,21 @@ export const webhookErrorCaptures = {
   apiKeyWithoutKey: {
     status: 400,
     body: {
-      timestamp: 1796321398531603,
+      timestamp: 1733422198531603,
       errors: [{ key: "api.key.cannot.be.empty", message: "Api key can not be empty" }],
     },
   },
   limitReached: {
     status: 400,
     body: {
-      timestamp: 1796321398531603,
+      timestamp: 1733422198531603,
       errors: [{ key: "max.webhook.count.exceed", message: "Max webhook count exceed" }],
     },
   },
   unknownStatus: {
     status: 400,
     body: {
-      timestamp: 1796321410099327,
+      timestamp: 1733422210099327,
       errors: [
         {
           key: "SubscribedStatuses[0]",
@@ -82,7 +82,7 @@ export const webhookErrorCaptures = {
   updateWithoutAuthenticationType: {
     status: 400,
     body: {
-      timestamp: 1796321432330524,
+      timestamp: 1733422232330524,
       errors: [
         {
           key: "AuthenticationType",
@@ -94,7 +94,7 @@ export const webhookErrorCaptures = {
   notFound: {
     status: 404,
     body: {
-      timestamp: 1796321434851195,
+      timestamp: 1733422234851195,
       errors: [{ key: "webhook.not.found", message: "Webhook not found" }],
     },
   },

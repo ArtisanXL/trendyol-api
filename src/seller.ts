@@ -33,7 +33,7 @@ export class SellerApi {
 
   /**
    * The webhooks registered earlier, without callback URL or credentials.
-   * @deprecated Use `client.webhooks.list()`. Kept as an alias for one minor version.
+   * @deprecated Use `client.webhooks.list()`. Kept as an alias until 0.5.0, when it is removed.
    */
   getWebhooks(): Promise<TrendyolWebhook[]> {
     return this.#client.webhooks.list();

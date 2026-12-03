@@ -5,7 +5,7 @@ import { TrendyolOrderStreamPage } from "./order-schemas.ts";
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { buildPath } from "./path.ts";
-import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
+import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -208,7 +208,7 @@ export class OrdersApi {
         lines: lineBody(lines, "lines"),
         params: invoiceNumber === undefined ? {} : { invoiceNumber },
       },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-package-status" },
     });
   }
@@ -228,7 +228,7 @@ export class OrdersApi {
     assertPositiveId(reasonId, "reasonId");
     await this.#client.put(this.#packagePath(packageId, "/items/unsupplied"), {
       body: { lines: lineBody(lines, "lines"), reasonId },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -256,7 +256,7 @@ export class OrdersApi {
     if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
     await this.#client.put(this.#packagePath(packageId, "/box-info"), {
       body: { deci, boxQuantity },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -276,7 +276,7 @@ export class OrdersApi {
     }
     await this.#client.put(this.#packagePath(packageId, "/cargo-providers"), {
       body: { cargoProvider },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -293,7 +293,7 @@ export class OrdersApi {
     assertPositiveId(warehouseId, "warehouseId");
     await this.#client.put(this.#packagePath(packageId, "/warehouse"), {
       body: { warehouseId },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-package-status" },
     });
   }
@@ -320,7 +320,7 @@ export class OrdersApi {
     });
     await this.#client.put(this.#packagePath(packageId, "/labor-costs"), {
       body,
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacingKey: `PUT ${PACKAGE_PATH}/labor-costs`,
     });
   }
@@ -343,7 +343,7 @@ export class OrdersApi {
       assertNonNegativeNumber(volumetricHeight, "volumetricHeight");
     await this.#client.post(this.#labelPath(cargoTrackingNumber), {
       body: { format, boxQuantity, volumetricHeight },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "common-label" },
     });
   }
@@ -360,7 +360,7 @@ export class OrdersApi {
     options: WriteOptions = {},
   ): Promise<TrendyolCommonLabel[]> {
     const payload = await this.#client.get(this.#labelPath(cargoTrackingNumber), {
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "common-label" },
     });
     const parsed = TrendyolCommonLabelResponse.safeParse(payload);
