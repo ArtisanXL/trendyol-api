@@ -152,12 +152,25 @@ export {
   PRODUCT_WRITE_MAX_ITEMS,
 } from "./product-create-schemas.ts";
 export type {
+  ArchiveItem,
+  BarcodeItem,
+  TrendyolCreatedBrand,
+} from "./product-housekeeping-schemas.ts";
+export {
+  ARCHIVE_PRODUCTS_MAX_ITEMS,
+  BRAND_IMAGES_MAX,
+  DELETE_PRODUCTS_MAX_ITEMS,
+  UNLOCK_PRODUCTS_MAX_ITEMS,
+} from "./product-housekeeping-schemas.ts";
+export type {
   TrendyolBatchAccepted,
   TrendyolBatchItem,
   TrendyolBatchResult,
   TrendyolBuyboxInfo,
 } from "./product-write-schemas.ts";
 export type {
+  CreateBrandInput,
+  CreateBrandOptions,
   PriceAndInventoryItem,
   ProductWriteOptions,
   UpdateAuditsOptions,
