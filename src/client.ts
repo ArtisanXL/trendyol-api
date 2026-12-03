@@ -30,6 +30,7 @@ import {
   resolvePacingLimit,
 } from "./rate-limit.ts";
 import { SellerApi } from "./seller.ts";
+import { WebhooksApi } from "./webhooks.ts";
 
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
 /** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
@@ -139,6 +140,7 @@ export class TrendyolClient {
   readonly seller: SellerApi = new SellerApi(this);
   readonly location: LocationApi = new LocationApi(this);
   readonly catalog: CatalogApi = new CatalogApi(this);
+  readonly webhooks: WebhooksApi = new WebhooksApi(this);
   readonly #authorization: string;
   readonly #userAgent: string;
   readonly #baseUrl: string;

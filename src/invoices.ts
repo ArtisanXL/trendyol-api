@@ -1,7 +1,7 @@
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import { buildPath } from "./path.ts";
-import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
+import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
 export const INVOICE_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -119,7 +119,7 @@ export class InvoicesApi {
     assertInvoiceFields(invoiceDateTime, invoiceNumber, this.#client.now(), false);
     await this.#client.post(this.#path("seller-invoice-links"), {
       body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
     });
   }
 
@@ -143,7 +143,7 @@ export class InvoicesApi {
         channelId: INVOICE_CHANNEL_ID,
         customerId: input.customerId,
       },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
     });
   }
 
@@ -190,7 +190,7 @@ export class InvoicesApi {
     );
     await this.#client.post(this.#path("seller-invoice-file"), {
       form,
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
     });
   }
 
