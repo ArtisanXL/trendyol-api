@@ -19,6 +19,7 @@ import { financeWindows as financeRaw } from "../test/fixtures/live/finance.ts";
 import { financeByPaymentOrderPages as financeByPaymentOrderRaw } from "../test/fixtures/live/finance-by-payment-order.ts";
 import { orderStreamWindows as orderStreamRaw } from "../test/fixtures/live/orders-stream.ts";
 import { paymentOrderPages as paymentOrdersRaw } from "../test/fixtures/live/payment-orders.ts";
+import { stageTestOrderCaptures as stageTestOrdersRaw } from "../test/fixtures/live/stage-test-orders.ts";
 import type { TrendyolClaimItemAudit as ClaimItemAuditSchema } from "./claim-extras-schemas.ts";
 import type {
   TrendyolCargoInvoicePage,
@@ -28,6 +29,7 @@ import type {
 import type { TrendyolClaimPage, TrendyolOrderStreamPage } from "./order-schemas.ts";
 import type { TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import type { TrendyolBatchResult, TrendyolBuyboxResponse } from "./product-write-schemas.ts";
+import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
 /** One captured request: its query parameters and the raw response pages it returned, in order. */
 export interface CapturedPages<Page> {
@@ -48,6 +50,29 @@ type OrderStreamPageWire = z.input<typeof TrendyolOrderStreamPage>;
 type ClaimPageWire = z.input<typeof TrendyolClaimPage>;
 type BatchResultWire = z.input<typeof TrendyolBatchResult>;
 type BuyboxWire = z.input<typeof TrendyolBuyboxResponse>;
+type TestOrderCreatedWire = z.input<typeof TrendyolTestOrderCreated>;
+
+/** A captured stage answer: the status code and the parsed JSON body (`null` for an empty body). */
+export interface StageCapture<Body> {
+  status: number;
+  body: Body;
+}
+interface StageErrorBody {
+  timestamp: number;
+  exception: string;
+  message: string;
+  errors: unknown[];
+}
+export interface StageTestOrderCaptures {
+  createTestOrder: StageCapture<TestOrderCreatedWire>;
+  updateTestOrderStatus: StageCapture<null>;
+  moveTestClaimToWaitingInAction: StageCapture<null>;
+  errors: {
+    missingSellerHeader: StageCapture<StageErrorBody>;
+    unknownPackage: StageCapture<StageErrorBody>;
+    unknownBarcode: StageCapture<StageErrorBody>;
+  };
+}
 type CommonLabelWire = z.input<typeof TrendyolCommonLabelResponse>;
 type TrendyolClaimItemAuditWire = z.input<typeof ClaimItemAuditSchema>;
 
@@ -86,6 +111,12 @@ export const batchResultCaptures: CapturedPagesFor<BatchResultWire>[] = batchRes
 export const buyboxCaptures: CapturedPages<BuyboxWire>[] = [
   { params: { barcodes: "BC-0001,BC-0002" }, pages: [buyboxRaw] },
 ];
+
+/**
+ * Stage answers of the test-order endpoints (`/stage` entry): status codes and bodies of the happy paths
+ * (`createTestOrder`, the two empty-bodied PUTs) and of the errors stage was seen to send.
+ */
+export const stageTestOrderCaptures: StageTestOrderCaptures = stageTestOrdersRaw;
 
 /** Stage `getCommonLabel` answer, one capture per cargo tracking number (`parentId`). `label` is a PDF link on stage. */
 export const commonLabelCaptures: CapturedPagesFor<CommonLabelWire>[] = commonLabelRaw;

@@ -2,10 +2,11 @@ import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 import { TrendyolOrderStreamPage } from "./order-schemas.ts";
+import { parseSplitResult, type TrendyolSplitResult } from "./order-split-schemas.ts";
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { buildPath } from "./path.ts";
-import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
+import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -86,6 +87,37 @@ export interface CreateCommonLabelInput {
   boxQuantity?: number;
   /** Unit not stated in the docs. */
   volumetricHeight?: number;
+}
+
+/** Documented bounds of `digitalCode`. */
+export const DIGITAL_CODE_MIN_LENGTH = 6;
+export const DIGITAL_CODE_MAX_LENGTH = 120;
+
+export interface SplitByQuantityPackages {
+  /** One entry per package to create; the lines left out end up together in a package of their own. */
+  packages: readonly { lines: readonly PackageLineQuantity[] }[];
+  lineQuantities?: never;
+}
+
+export interface SplitByQuantityLines {
+  /** Per line, one quantity per package to cut off it (each at least 1). */
+  lineQuantities: readonly { lineId: number; quantities: readonly number[] }[];
+  packages?: never;
+}
+
+export type SplitByQuantityInput = SplitByQuantityPackages | SplitByQuantityLines;
+
+export interface AlternativeDeliveryInput {
+  /** `true` when `trackingInfo` is the customer's phone number, `false` for a link or other tracking text. */
+  isPhoneNumber: boolean;
+  trackingInfo: string;
+  boxQuantity?: number;
+  deci?: number;
+  /**
+   * Digital goods only: 6 to 120 characters, needs `isPhoneNumber: true` and a "Digital Goods" package.
+   * Length is counted in UTF-16 code units; whether Trendyol counts characters or bytes is unconfirmed.
+   */
+  digitalCode?: string;
 }
 
 function assertNonNegativeNumber(value: unknown, name: string): asserts value is number {
@@ -208,7 +240,7 @@ export class OrdersApi {
         lines: lineBody(lines, "lines"),
         params: invoiceNumber === undefined ? {} : { invoiceNumber },
       },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-package-status" },
     });
   }
@@ -228,7 +260,7 @@ export class OrdersApi {
     assertPositiveId(reasonId, "reasonId");
     await this.#client.put(this.#packagePath(packageId, "/items/unsupplied"), {
       body: { lines: lineBody(lines, "lines"), reasonId },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -256,7 +288,7 @@ export class OrdersApi {
     if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
     await this.#client.put(this.#packagePath(packageId, "/box-info"), {
       body: { deci, boxQuantity },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -276,7 +308,7 @@ export class OrdersApi {
     }
     await this.#client.put(this.#packagePath(packageId, "/cargo-providers"), {
       body: { cargoProvider },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -293,7 +325,7 @@ export class OrdersApi {
     assertPositiveId(warehouseId, "warehouseId");
     await this.#client.put(this.#packagePath(packageId, "/warehouse"), {
       body: { warehouseId },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "order-package-status" },
     });
   }
@@ -320,7 +352,7 @@ export class OrdersApi {
     });
     await this.#client.put(this.#packagePath(packageId, "/labor-costs"), {
       body,
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacingKey: `PUT ${PACKAGE_PATH}/labor-costs`,
     });
   }
@@ -343,7 +375,7 @@ export class OrdersApi {
       assertNonNegativeNumber(volumetricHeight, "volumetricHeight");
     await this.#client.post(this.#labelPath(cargoTrackingNumber), {
       body: { format, boxQuantity, volumetricHeight },
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "common-label" },
     });
   }
@@ -360,12 +392,261 @@ export class OrdersApi {
     options: WriteOptions = {},
   ): Promise<TrendyolCommonLabel[]> {
     const payload = await this.#client.get(this.#labelPath(cargoTrackingNumber), {
-      ...signalOption(options.signal),
+      ...writeRequestOptions(options),
       pacing: { group: "common-label" },
     });
     const parsed = TrendyolCommonLabelResponse.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
     return parsed.data.data;
+  }
+
+  /**
+   * Splits lines off a package. One group sends `/split`, several groups send `/multi-split` (one new
+   * package per group); both leave the original `UnPacked`, and lines left out of every group move
+   * together into a package of their own. Only Created, Picking and Invoiced packages can be split.
+   *
+   * Every call creates new packages, so it is NOT safe to repeat: it is retried only after a 429 (pass
+   * `retry: false` to turn that off). After ANY 5xx (502 and 504 included; stage even answered 500 to
+   * validation failures, so a 5xx does not prove nothing happened), a timeout or network error
+   * (`outcomeUnknown`), read the order stream (`originPackageIds`) before sending again.
+   * `TrendyolResponseTooLargeError` on a 200 does not set `outcomeUnknown` although the split happened.
+   * Stage answers 200 with an empty body, so `newPackageIds` is empty there.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async splitPackageByLines(
+    packageId: number | string,
+    groups: readonly (readonly number[])[],
+    options: WriteOptions = {},
+  ): Promise<TrendyolSplitResult> {
+    if (!Array.isArray(groups) || groups.length === 0) {
+      throw new TrendyolRequestError("`groups` must be a non-empty array");
+    }
+    const lineIdGroups = groups.map((group: unknown) => {
+      if (!Array.isArray(group) || group.length === 0) {
+        throw new TrendyolRequestError("`groups[]` must be a non-empty array of line ids");
+      }
+      return group.map((lineId: unknown) => {
+        assertPositiveId(lineId, "lineId");
+        return lineId;
+      });
+    });
+    const [only, ...rest] = lineIdGroups;
+    const payload =
+      rest.length === 0
+        ? await this.#client.post(this.#packagePath(packageId, "/split"), {
+            body: { orderLineIds: only },
+            ...writeRequestOptions(options),
+            pacing: { group: "order-split" },
+          })
+        : await this.#client.post(this.#packagePath(packageId, "/multi-split"), {
+            body: { splitGroups: lineIdGroups.map((orderLineIds) => ({ orderLineIds })) },
+            ...writeRequestOptions(options),
+            pacing: { group: "order-split" },
+          });
+    return parseSplitResult(payload);
+  }
+
+  /**
+   * Splits a package by quantity. Pass `packages` to describe each new package by its lines and
+   * quantities (`/split-packages`), or `lineQuantities` to cut quantities off single lines
+   * (`/quantity-split`). Same safety rules as {@link splitPackageByLines}: not safe to repeat, only a 429
+   * is retried, and after ANY 5xx or `outcomeUnknown` read the order stream (`originPackageIds`) before
+   * resending. Stage returns no new package ids.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async splitPackageByQuantity(
+    packageId: number | string,
+    input: SplitByQuantityInput,
+    options: WriteOptions = {},
+  ): Promise<TrendyolSplitResult> {
+    assertObject(input, "input");
+    const { packages, lineQuantities } = input;
+    if ((packages === undefined) === (lineQuantities === undefined)) {
+      throw new TrendyolRequestError("Pass exactly one of `packages` and `lineQuantities`");
+    }
+    if (packages !== undefined) {
+      if (!Array.isArray(packages) || packages.length === 0) {
+        throw new TrendyolRequestError("`packages` must be a non-empty array");
+      }
+      const splitPackages = packages.map((pkg: unknown) => {
+        assertObject(pkg, "packages[]");
+        return {
+          packageDetails: lineBody(pkg.lines, "packages[].lines").map(({ lineId, quantity }) => ({
+            orderLineId: lineId,
+            quantities: quantity,
+          })),
+        };
+      });
+      const payload = await this.#client.post(this.#packagePath(packageId, "/split-packages"), {
+        body: { splitPackages },
+        ...writeRequestOptions(options),
+        pacing: { group: "order-split" },
+      });
+      return parseSplitResult(payload);
+    }
+    if (!Array.isArray(lineQuantities) || lineQuantities.length === 0) {
+      throw new TrendyolRequestError("`lineQuantities` must be a non-empty array");
+    }
+    const quantitySplit = lineQuantities.map((entry: unknown) => {
+      assertObject(entry, "lineQuantities[]");
+      assertPositiveId(entry.lineId, "lineId");
+      if (!Array.isArray(entry.quantities) || entry.quantities.length === 0) {
+        throw new TrendyolRequestError("`quantities` must be a non-empty array");
+      }
+      const quantities = entry.quantities.map((quantity: unknown) => {
+        assertPositiveId(quantity, "quantity");
+        return quantity;
+      });
+      return { orderLineId: entry.lineId, quantities };
+    });
+    const payload = await this.#client.post(this.#packagePath(packageId, "/quantity-split"), {
+      body: { quantitySplit },
+      ...writeRequestOptions(options),
+      pacing: { group: "order-split" },
+    });
+    return parseSplitResult(payload);
+  }
+
+  /**
+   * Marks a package as shipped by the authorized service ("Tedarikçi Öder" carriers, such as Horoz
+   * Lojistik); callable until the package ships (documented, not stage-checked). Stage answered 200 for
+   * a Horoz package in Picking and 400 `shipment.package.is.not.eligible.to.delivered.by.service` for a
+   * Kolay Gelsin package; other carriers were not tried.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async deliveredByService(packageId: number | string, options: WriteOptions = {}): Promise<void> {
+    await this.#client.put(this.#packagePath(packageId, "/delivered-by-service"), {
+      ...writeRequestOptions(options),
+      pacing: { group: "order-split" },
+    });
+  }
+
+  /**
+   * Ships a package outside the cargo flow (alternative delivery): the package moves to Shipped. Digital
+   * goods use the same call with `digitalCode`. The reference lists a separate `alternative-delivery-digital`
+   * path; stage answers 401 for it, so the guide's single path is used. Stage accepted `isPhoneNumber: false`
+   * with a link (the guide says `true` always), and a call without `params`; `params` is sent empty anyway.
+   * Resolves on 200 (no body documented). Not retried after a 5xx or network error (`outcomeUnknown`).
+   * @experimental Stage-checked on 2026-12-03, except the digital success path, which needs a package of
+   * the "Digital Goods" business unit (ADR-0008).
+   */
+  async processAlternativeDelivery(
+    packageId: number | string,
+    input: AlternativeDeliveryInput,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertObject(input, "input");
+    const { isPhoneNumber, trackingInfo, boxQuantity, deci, digitalCode } = input;
+    if (typeof isPhoneNumber !== "boolean") {
+      throw new TrendyolRequestError("`isPhoneNumber` must be a boolean");
+    }
+    if (typeof trackingInfo !== "string" || trackingInfo.trim() === "") {
+      throw new TrendyolRequestError("`trackingInfo` must be a non-empty string");
+    }
+    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
+    if (deci !== undefined) assertNonNegativeNumber(deci, "deci");
+    if (digitalCode !== undefined) {
+      if (
+        typeof digitalCode !== "string" ||
+        digitalCode.length < DIGITAL_CODE_MIN_LENGTH ||
+        digitalCode.length > DIGITAL_CODE_MAX_LENGTH
+      ) {
+        throw new TrendyolRequestError(
+          `\`digitalCode\` must be ${DIGITAL_CODE_MIN_LENGTH} to ${DIGITAL_CODE_MAX_LENGTH} characters`,
+        );
+      }
+      if (!isPhoneNumber) {
+        throw new TrendyolRequestError("`digitalCode` needs `isPhoneNumber: true`");
+      }
+    }
+    await this.#client.put(this.#packagePath(packageId, "/alternative-delivery"), {
+      body: {
+        isPhoneNumber,
+        trackingInfo,
+        params: digitalCode === undefined ? {} : { digitalCode },
+        boxQuantity,
+        deci,
+      },
+      ...writeRequestOptions(options),
+      pacing: { group: "order-package-status" },
+    });
+  }
+
+  /**
+   * Marks an alternative-delivery package as delivered (Trendyol also does it after 3 business days).
+   * Stage refuses packages that are not alternative delivery (400) and, right after shipping, ones that
+   * shipped less than six hours ago (400). The reference path `manual-invoice-delivery` answers 401 on
+   * stage; the guide path `manual-deliver` is used.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async manualDeliverByPackageId(
+    packageId: number | string,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    await this.#client.put(this.#packagePath(packageId, "/manual-deliver"), {
+      ...writeRequestOptions(options),
+      pacing: { group: "order-alt-delivery-final" },
+    });
+  }
+
+  /**
+   * Same as {@link manualDeliverByPackageId}, addressed by cargo tracking number (guide path
+   * `/order/sellers/{sellerId}/manual-deliver/{n}`; the reference path answers 401 on stage). Pass the
+   * tracking number as a string: a number above 2^53 loses digits and is refused. It must be digits-only
+   * (every stage tracking number is, ADR-0004).
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async manualDeliverByTrackingNumber(
+    cargoTrackingNumber: number | string,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    await this.#client.put(this.#trackingPath("manual-deliver", cargoTrackingNumber), {
+      ...writeRequestOptions(options),
+      pacing: { group: "order-alt-delivery-final" },
+    });
+  }
+
+  /**
+   * Marks a Shipped alternative-delivery package as returned undelivered. Stage refuses other carriers (400).
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async manualReturnByPackageId(
+    packageId: number | string,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    await this.#client.put(this.#packagePath(packageId, "/manual-return"), {
+      ...writeRequestOptions(options),
+      pacing: { group: "order-alt-delivery-final" },
+    });
+  }
+
+  /**
+   * Same as {@link manualReturnByPackageId}, addressed by cargo tracking number (guide path
+   * `/order/sellers/{sellerId}/manual-return/{n}`; the reference path answers 401 on stage). Pass the
+   * tracking number as a string, digits-only, as for {@link manualDeliverByTrackingNumber}.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async manualReturnByTrackingNumber(
+    cargoTrackingNumber: number | string,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    await this.#client.put(this.#trackingPath("manual-return", cargoTrackingNumber), {
+      ...writeRequestOptions(options),
+      pacing: { group: "order-alt-delivery-final" },
+    });
+  }
+
+  #trackingPath(action: string, cargoTrackingNumber: number | string): string {
+    if (typeof cargoTrackingNumber === "number" && !Number.isSafeInteger(cargoTrackingNumber)) {
+      throw new TrendyolRequestError(
+        "`cargoTrackingNumber` must be a safe integer; pass it as a string",
+      );
+    }
+    return buildPath(
+      `order/sellers/{sellerId}/${action}/{cargoTrackingNumber}`,
+      { sellerId: this.#client.sellerId, cargoTrackingNumber },
+      ["cargoTrackingNumber"],
+    );
   }
 
   #packagePath(packageId: number | string, suffix = ""): string {
