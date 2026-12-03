@@ -18,6 +18,7 @@ import {
   pagedListing,
 } from "./pagination.ts";
 import { buildPath } from "./path.ts";
+import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 
@@ -70,15 +71,14 @@ export interface CreateClaimIssueInput {
   files?: readonly Blob[];
 }
 
-export interface WriteCallOptions {
-  signal?: AbortSignal;
+export interface WriteCallOptions extends WriteOptions {
   /** `false` throws on the first 429 instead of waiting and resending (ADR-0002). */
   retry?: boolean;
 }
 
 function callOptions(options: WriteCallOptions): { signal?: AbortSignal; retry?: boolean } {
   return {
-    ...(options.signal && { signal: options.signal }),
+    ...signalOption(options.signal),
     ...(options.retry !== undefined && { retry: options.retry }),
   };
 }
@@ -136,8 +136,7 @@ function claimBody(input: CreateClaimInput) {
         throw new TrendyolRequestError("Each claim item must be an object");
       }
       assertString(item.barcode, "barcode");
-      assertInteger(item.quantity, "quantity");
-      if (item.quantity < 1) throw new TrendyolRequestError("`quantity` must be at least 1");
+      assertPositiveId(item.quantity, "quantity");
       assertInteger(item.reasonId, "reasonId");
       assertOptional(item.customerNote, "customerNote", assertString);
       return {
