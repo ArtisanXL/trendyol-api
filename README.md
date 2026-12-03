@@ -257,8 +257,9 @@ package of the "Digital Goods" business unit that stage did not have. All of it 
 (ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
 
 ```ts
-// Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried; after a
-// timeout or network error (`outcomeUnknown`) read the order stream (`originPackageIds`) first.
+// Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried. After ANY
+// 5xx (502 and 504 too; stage even answered 500 to validation failures) or an `outcomeUnknown` error,
+// read the order stream (`originPackageIds`) before resending.
 await client.orders.splitPackageByLines(packageId, [[lineId1]]); // /split
 await client.orders.splitPackageByLines(packageId, [[lineId1], [lineId2, lineId3]]); // /multi-split
 await client.orders.splitPackageByQuantity(packageId, {
@@ -283,7 +284,8 @@ await client.orders.manualReturnByTrackingNumber(cargoTrackingNumber);
 
 The four split endpoints are two methods (lines, quantities); the two `processAlternativeDelivery`
 variants are one method. The reference paths `alternative-delivery-digital` and `manual-invoice-delivery*`
-answered 401 on stage, so the guide's paths are used.
+answered 401 on stage, so the guide's paths are used; they are proven on stage only, production behaviour
+of either path family is unchecked. Pass cargo tracking numbers as strings (digits only).
 
 ### Orders, claims and finance
 

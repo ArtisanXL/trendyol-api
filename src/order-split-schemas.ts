@@ -1,14 +1,15 @@
 import * as z from "zod/mini";
-import { anyId, lenient, listOf } from "./schemas.ts";
+import { anyId } from "./schemas.ts";
 
 /**
  * Package ids a split answer may carry. The docs show `{ newPackageId }`, `{ results: [{ newPackageId }] }`
  * and `{ newPackageIds }` depending on the variant; stage answers 200 with an empty body for all four.
+ * The fields are read one by one so a malformed entry cannot hide the valid ids next to it.
  */
-export const TrendyolSplitResponse = z.object({
-  newPackageId: lenient(anyId),
-  newPackageIds: listOf(anyId),
-  results: listOf(z.object({ newPackageId: lenient(anyId) })),
+const SplitBody = z.object({
+  newPackageId: z.optional(z.unknown()),
+  newPackageIds: z.optional(z.unknown()),
+  results: z.optional(z.unknown()),
 });
 
 export interface TrendyolSplitResult {
@@ -16,17 +17,28 @@ export interface TrendyolSplitResult {
   newPackageIds: string[];
 }
 
+function idOf(value: unknown): string[] {
+  const parsed = anyId.safeParse(value);
+  return parsed.success ? [parsed.data] : [];
+}
+
+function idsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.flatMap(idOf) : [];
+}
+
 /** Never throws: a split already happened by the time the body is read, so an odd body must not look like a failure. */
 export function parseSplitResult(payload: unknown): TrendyolSplitResult {
-  const parsed = TrendyolSplitResponse.safeParse(payload);
+  const parsed = SplitBody.safeParse(payload);
   if (!parsed.success) return { newPackageIds: [] };
   const { newPackageId, newPackageIds, results } = parsed.data;
-  const ids = [
-    ...(newPackageId === undefined ? [] : [newPackageId]),
-    ...newPackageIds,
-    ...results.flatMap((result) =>
-      result.newPackageId === undefined ? [] : [result.newPackageId],
-    ),
-  ];
-  return { newPackageIds: [...new Set(ids)] };
+  const resultIds = Array.isArray(results)
+    ? results.flatMap((result: unknown) =>
+        typeof result === "object" && result !== null
+          ? idOf((result as { newPackageId?: unknown }).newPackageId)
+          : [],
+      )
+    : [];
+  return {
+    newPackageIds: [...new Set([...idOf(newPackageId), ...idsOf(newPackageIds), ...resultIds])],
+  };
 }

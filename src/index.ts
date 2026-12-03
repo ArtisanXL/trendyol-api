@@ -102,11 +102,12 @@ export type {
   CancelPackageItemInput,
   CargoProviderCode,
   CreateCommonLabelInput,
-  DeliveryWriteOptions,
   LaborCost,
   OrderStreamQuery,
   PackageLineQuantity,
   SplitByQuantityInput,
+  SplitByQuantityLines,
+  SplitByQuantityPackages,
   UnsuppliedReasonId,
   UpdatePackageStatusInput,
 } from "./orders.ts";

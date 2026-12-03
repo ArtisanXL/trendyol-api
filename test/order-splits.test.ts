@@ -79,6 +79,22 @@ describe("orders.splitPackageByLines", () => {
     }
   });
 
+  it("keeps the valid ids when other entries are malformed, and never throws", async () => {
+    const cases: [unknown, string[]][] = [
+      [{ newPackageIds: [9001, null, {}] }, ["9001"]],
+      [{ results: [{ newPackageId: "" }, { newPackageId: 9002 }, null, "x", {}] }, ["9002"]],
+      [{ newPackageId: {}, newPackageIds: [9003] }, ["9003"]],
+      [{ newPackageId: 9001, newPackageIds: [9001, 9002] }, ["9001", "9002"]],
+      [{ newPackageIds: "9001", results: {} }, []],
+    ];
+    for (const [payload, ids] of cases) {
+      const { client } = make(() => json(payload));
+      await expect(client.orders.splitPackageByLines(777, [[11]])).resolves.toEqual({
+        newPackageIds: ids,
+      });
+    }
+  });
+
   it("rejects invalid input before sending anything", async () => {
     const bad: [unknown, unknown][] = [
       [777, []],
@@ -270,6 +286,14 @@ describe("manual delivery and return", () => {
     expect(requests.every((r) => r.body === undefined)).toBe(true);
   });
 
+  it("refuses a tracking number given as an unsafe number and accepts the string form", async () => {
+    await rejectsLocally((c) => c.orders.manualDeliverByTrackingNumber(2 ** 53));
+    await rejectsLocally((c) => c.orders.manualReturnByTrackingNumber(2 ** 60));
+    const { client, requests } = make(() => empty());
+    await client.orders.manualDeliverByTrackingNumber("7320000000000001999");
+    expect(requests[0]?.url).toBe(`${SELLER}/manual-deliver/7320000000000001999`);
+  });
+
   it("rejects ids that are not path-safe numeric ids for tracking numbers", async () => {
     for (const value of ["", "../1", "12/3", "12 3", "abc", "1".repeat(20)]) {
       await rejectsLocally((c) => c.orders.manualDeliverByTrackingNumber(value));
@@ -433,28 +457,53 @@ describe("write behaviour of every method", () => {
     }
   });
 
-  it("routes every captured stage outcome: 2xx resolves, other statuses throw TrendyolApiError", async () => {
+  it("routes every captured stage outcome through the method it was captured from", async () => {
+    const forCall: Record<string, (c: TrendyolClient) => Promise<unknown>> = {
+      splitPackageByLines: (c) => c.orders.splitPackageByLines(777, [[1]]),
+      splitPackageByQuantity: (c) =>
+        c.orders.splitPackageByQuantity(777, { lineQuantities: [{ lineId: 1, quantities: [1] }] }),
+      deliveredByService: (c) => c.orders.deliveredByService(777),
+      processAlternativeDelivery: (c) =>
+        c.orders.processAlternativeDelivery(777, { isPhoneNumber: true, trackingInfo: "555" }),
+      manualDeliverByPackageId: (c) => c.orders.manualDeliverByPackageId(777),
+      manualDeliverByTrackingNumber: (c) => c.orders.manualDeliverByTrackingNumber(1),
+      manualReturnByPackageId: (c) => c.orders.manualReturnByPackageId(777),
+      manualReturnByTrackingNumber: (c) => c.orders.manualReturnByTrackingNumber(1),
+    };
+    let routed = 0;
     for (const outcome of splitDeliveryOutcomes) {
+      const call = forCall[outcome.call.split(" ")[0] as string];
+      if (!call) continue;
+      routed++;
       const { client } = make(() =>
         outcome.body === undefined ? empty(outcome.status) : json(outcome.body, outcome.status),
       );
-      const call = client.orders.deliveredByService(777);
       if (outcome.status < 300) {
-        await expect(call, outcome.call).resolves.toBeUndefined();
+        await expect(call(client), outcome.call).resolves.not.toThrow();
       } else {
-        await expect(call, outcome.call).rejects.toMatchObject({
+        await expect(call(client), outcome.call).rejects.toMatchObject({
+          name: "TrendyolApiError",
           status: outcome.status,
           body: outcome.body,
         });
       }
     }
-    const split = splitDeliveryOutcomes.filter(
-      (o) => o.call.startsWith("splitPackageByLines") && o.status < 300,
-    );
-    expect(split.length).toBeGreaterThan(0);
-    const { client } = make(() => empty());
-    await expect(client.orders.splitPackageByLines(777, [[1]])).resolves.toEqual({
-      newPackageIds: [],
+    expect(routed).toBe(splitDeliveryOutcomes.length - 2);
+  });
+
+  it("shares one order-split group between the four split variants and deliveredByService", async () => {
+    const { client, sleeps } = make(() => empty(), {
+      pacing: { groups: { "order-split": { limit: 1, windowMs: 5000 } } },
     });
+    await client.orders.splitPackageByLines(777, [[1]]);
+    await client.orders.splitPackageByLines(777, [[1], [2]]);
+    await client.orders.splitPackageByQuantity(777, {
+      packages: [{ lines: [{ lineId: 1, quantity: 1 }] }],
+    });
+    await client.orders.splitPackageByQuantity(777, {
+      lineQuantities: [{ lineId: 1, quantities: [1] }],
+    });
+    await client.orders.deliveredByService(777);
+    expect(sleeps).toEqual([5000, 5000, 5000, 5000]);
   });
 });

@@ -89,12 +89,6 @@ export interface CreateCommonLabelInput {
   volumetricHeight?: number;
 }
 
-/**
- * Options of the split, alternative delivery and manual delivery writes. `retry: false` turns off the
- * automatic 429 retry (the only retry a write ever gets, ADR-0002).
- */
-export type DeliveryWriteOptions = WriteOptions & { retry?: boolean };
-
 /** Documented bounds of `digitalCode`. */
 export const DIGITAL_CODE_MIN_LENGTH = 6;
 export const DIGITAL_CODE_MAX_LENGTH = 120;
@@ -119,18 +113,11 @@ export interface AlternativeDeliveryInput {
   trackingInfo: string;
   boxQuantity?: number;
   deci?: number;
-  /** Digital goods only: 6 to 120 characters, needs `isPhoneNumber: true` and a "Digital Goods" package. */
+  /**
+   * Digital goods only: 6 to 120 characters, needs `isPhoneNumber: true` and a "Digital Goods" package.
+   * Length is counted in UTF-16 code units; whether Trendyol counts characters or bytes is unconfirmed.
+   */
   digitalCode?: string;
-}
-
-function deliveryWriteOptions(options: DeliveryWriteOptions): {
-  signal?: AbortSignal;
-  retry?: boolean;
-} {
-  return {
-    ...signalOption(options.signal),
-    ...(options.retry === undefined ? {} : { retry: options.retry }),
-  };
 }
 
 function assertNonNegativeNumber(value: unknown, name: string): asserts value is number {
@@ -419,15 +406,17 @@ export class OrdersApi {
    * together into a package of their own. Only Created, Picking and Invoiced packages can be split.
    *
    * Every call creates new packages, so it is NOT safe to repeat: it is retried only after a 429 (pass
-   * `retry: false` to turn that off), and after a timeout or network error (`outcomeUnknown`) you must
-   * read the order stream (`originPackageIds`) before sending again. Stage answers 200 with an empty
-   * body, so `newPackageIds` is empty there.
+   * `retry: false` to turn that off). After ANY 5xx (502 and 504 included; stage even answered 500 to
+   * validation failures, so a 5xx does not prove nothing happened), a timeout or network error
+   * (`outcomeUnknown`), read the order stream (`originPackageIds`) before sending again.
+   * `TrendyolResponseTooLargeError` on a 200 does not set `outcomeUnknown` although the split happened.
+   * Stage answers 200 with an empty body, so `newPackageIds` is empty there.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async splitPackageByLines(
     packageId: number | string,
     groups: readonly (readonly number[])[],
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
     if (!Array.isArray(groups) || groups.length === 0) {
       throw new TrendyolRequestError("`groups` must be a non-empty array");
@@ -446,12 +435,12 @@ export class OrdersApi {
       rest.length === 0
         ? await this.#client.post(this.#packagePath(packageId, "/split"), {
             body: { orderLineIds: only },
-            ...deliveryWriteOptions(options),
+            ...writeRequestOptions(options),
             pacing: { group: "order-split" },
           })
         : await this.#client.post(this.#packagePath(packageId, "/multi-split"), {
             body: { splitGroups: lineIdGroups.map((orderLineIds) => ({ orderLineIds })) },
-            ...deliveryWriteOptions(options),
+            ...writeRequestOptions(options),
             pacing: { group: "order-split" },
           });
     return parseSplitResult(payload);
@@ -461,13 +450,14 @@ export class OrdersApi {
    * Splits a package by quantity. Pass `packages` to describe each new package by its lines and
    * quantities (`/split-packages`), or `lineQuantities` to cut quantities off single lines
    * (`/quantity-split`). Same safety rules as {@link splitPackageByLines}: not safe to repeat, only a 429
-   * is retried, new package ids are not returned by stage.
+   * is retried, and after ANY 5xx or `outcomeUnknown` read the order stream (`originPackageIds`) before
+   * resending. Stage returns no new package ids.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async splitPackageByQuantity(
     packageId: number | string,
     input: SplitByQuantityInput,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
     assertObject(input, "input");
     const { packages, lineQuantities } = input;
@@ -489,7 +479,7 @@ export class OrdersApi {
       });
       const payload = await this.#client.post(this.#packagePath(packageId, "/split-packages"), {
         body: { splitPackages },
-        ...deliveryWriteOptions(options),
+        ...writeRequestOptions(options),
         pacing: { group: "order-split" },
       });
       return parseSplitResult(payload);
@@ -511,7 +501,7 @@ export class OrdersApi {
     });
     const payload = await this.#client.post(this.#packagePath(packageId, "/quantity-split"), {
       body: { quantitySplit },
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
     return parseSplitResult(payload);
@@ -519,16 +509,14 @@ export class OrdersApi {
 
   /**
    * Marks a package as shipped by the authorized service ("Tedarikçi Öder" carriers, such as Horoz
-   * Lojistik); callable until the package ships. Stage answered 200 for a Horoz package in Picking and
-   * 400 `shipment.package.is.not.eligible.to.delivered.by.service` for other carriers.
+   * Lojistik); callable until the package ships (documented, not stage-checked). Stage answered 200 for
+   * a Horoz package in Picking and 400 `shipment.package.is.not.eligible.to.delivered.by.service` for a
+   * Kolay Gelsin package; other carriers were not tried.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
-  async deliveredByService(
-    packageId: number | string,
-    options: DeliveryWriteOptions = {},
-  ): Promise<void> {
+  async deliveredByService(packageId: number | string, options: WriteOptions = {}): Promise<void> {
     await this.#client.put(this.#packagePath(packageId, "/delivered-by-service"), {
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
   }
@@ -545,7 +533,7 @@ export class OrdersApi {
   async processAlternativeDelivery(
     packageId: number | string,
     input: AlternativeDeliveryInput,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     assertObject(input, "input");
     const { isPhoneNumber, trackingInfo, boxQuantity, deci, digitalCode } = input;
@@ -579,7 +567,7 @@ export class OrdersApi {
         boxQuantity,
         deci,
       },
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-package-status" },
     });
   }
@@ -593,25 +581,27 @@ export class OrdersApi {
    */
   async manualDeliverByPackageId(
     packageId: number | string,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     await this.#client.put(this.#packagePath(packageId, "/manual-deliver"), {
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-alt-delivery-final" },
     });
   }
 
   /**
    * Same as {@link manualDeliverByPackageId}, addressed by cargo tracking number (guide path
-   * `/order/sellers/{sellerId}/manual-deliver/{n}`; the reference path answers 401 on stage).
+   * `/order/sellers/{sellerId}/manual-deliver/{n}`; the reference path answers 401 on stage). Pass the
+   * tracking number as a string: a number above 2^53 loses digits and is refused. It must be digits-only
+   * (every stage tracking number is, ADR-0004).
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async manualDeliverByTrackingNumber(
     cargoTrackingNumber: number | string,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     await this.#client.put(this.#trackingPath("manual-deliver", cargoTrackingNumber), {
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-alt-delivery-final" },
     });
   }
@@ -622,30 +612,36 @@ export class OrdersApi {
    */
   async manualReturnByPackageId(
     packageId: number | string,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     await this.#client.put(this.#packagePath(packageId, "/manual-return"), {
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-alt-delivery-final" },
     });
   }
 
   /**
    * Same as {@link manualReturnByPackageId}, addressed by cargo tracking number (guide path
-   * `/order/sellers/{sellerId}/manual-return/{n}`; the reference path answers 401 on stage).
+   * `/order/sellers/{sellerId}/manual-return/{n}`; the reference path answers 401 on stage). Pass the
+   * tracking number as a string, digits-only, as for {@link manualDeliverByTrackingNumber}.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async manualReturnByTrackingNumber(
     cargoTrackingNumber: number | string,
-    options: DeliveryWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     await this.#client.put(this.#trackingPath("manual-return", cargoTrackingNumber), {
-      ...deliveryWriteOptions(options),
+      ...writeRequestOptions(options),
       pacing: { group: "order-alt-delivery-final" },
     });
   }
 
   #trackingPath(action: string, cargoTrackingNumber: number | string): string {
+    if (typeof cargoTrackingNumber === "number" && !Number.isSafeInteger(cargoTrackingNumber)) {
+      throw new TrendyolRequestError(
+        "`cargoTrackingNumber` must be a safe integer; pass it as a string",
+      );
+    }
     return buildPath(
       `order/sellers/{sellerId}/${action}/{cargoTrackingNumber}`,
       { sellerId: this.#client.sellerId, cargoTrackingNumber },

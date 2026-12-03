@@ -1,9 +1,10 @@
 import type { WriteOutcome } from "./order-write-outcomes.ts";
 
-// What live Trendyol STAGE answered to the split, alternative delivery and manual delivery writes (captured
-// 2026-12-03 by hand). Only the status and the error body are kept; package ids, line ids, order ids and
-// the seller id are replaced, timestamps are fixed and the (Turkish) messages are paraphrased in English. Every successful split answered 200 with an EMPTY
-// body, although the docs promise new package ids. Calls to paths that do not exist on stage (the reference
+// What live Trendyol STAGE answered to the split, alternative delivery and manual delivery writes
+// (captured 2026-12-03 by hand). Only the status and the error body are kept; package ids, line ids,
+// order ids and the seller id are replaced, timestamps are fixed and the (Turkish) messages are
+// paraphrased in English. Every successful split answered 200 with an EMPTY body, although the docs
+// promise new package ids. Calls to paths that do not exist on stage (the reference
 // `alternative-delivery-digital`, `manual-invoice-delivery*`) answered an empty 401 from the gateway.
 const business = (exception: string, key: string, message: string, args: unknown = null) => ({
   timestamp: 1_700_000_000_000,
