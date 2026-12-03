@@ -37,6 +37,7 @@ import {
   TrendyolProductBase,
   TrendyolUnapprovedContentPage,
 } from "./schemas.ts";
+import { signalOption, type WriteOptions } from "./write-input.ts";
 
 /** Documented stock cap of one product (see `docs/endpoints.md`). */
 export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
@@ -67,9 +68,8 @@ export interface UpdateAuditsOptions {
   signal?: AbortSignal;
 }
 
-/** Options of every write call. */
-export interface WriteOptions {
-  signal?: AbortSignal;
+/** Options of every product write call. */
+export interface ProductWriteOptions extends WriteOptions {
   /** `false` disables the automatic 429 retry for this call (ADR-0002). */
   retry?: boolean;
 }
@@ -82,11 +82,7 @@ export interface WaitForBatchOptions {
   signal?: AbortSignal;
 }
 
-function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
-  return signal ? { signal } : {};
-}
-
-function writeOptions(options: WriteOptions): { signal?: AbortSignal; retry?: boolean } {
+function writeOptions(options: ProductWriteOptions): { signal?: AbortSignal; retry?: boolean } {
   return {
     ...signalOption(options.signal),
     ...(options.retry === undefined ? {} : { retry: options.retry }),
@@ -201,7 +197,7 @@ export class ProductsApi {
    */
   async updatePriceAndInventory(
     items: readonly PriceAndInventoryItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "inventory/sellers/{sellerId}/products/price-and-inventory",
@@ -215,7 +211,7 @@ export class ProductsApi {
     template: string,
     body: unknown,
     group: string,
-    options: WriteOptions,
+    options: ProductWriteOptions,
   ): Promise<TrendyolBatchAccepted> {
     const payload = await this.#client.post(
       buildPath(template, { sellerId: this.#client.sellerId }),
@@ -235,7 +231,7 @@ export class ProductsApi {
    */
   async createProducts(
     items: readonly CreateProductItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/v2/products",
@@ -254,7 +250,7 @@ export class ProductsApi {
    */
   async updateUnapprovedProducts(
     items: readonly UpdateUnapprovedProductItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/unapproved-bulk-update",
@@ -271,7 +267,7 @@ export class ProductsApi {
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/content-bulk-update",
@@ -287,7 +283,7 @@ export class ProductsApi {
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/variant-bulk-update",
@@ -303,7 +299,7 @@ export class ProductsApi {
    */
   async updateDeliveryInfoBulk(
     items: readonly UpdateDeliveryInfoItem[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return this.#postProductBatch(
       "product/sellers/{sellerId}/products/delivery-info-bulk-update",
@@ -420,7 +416,7 @@ export class ProductsApi {
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
-    options: WriteOptions = {},
+    options: ProductWriteOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
     if (!Array.isArray(barcodes)) throw new TrendyolRequestError("`barcodes` must be an array");
     for (const barcode of barcodes) assertBarcode(barcode);

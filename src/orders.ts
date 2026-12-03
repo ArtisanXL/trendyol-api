@@ -2,7 +2,10 @@ import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 import { TrendyolOrderStreamPage } from "./order-schemas.ts";
+import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
+import { buildPath } from "./path.ts";
+import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -17,6 +20,96 @@ export interface OrderStreamQuery {
   packageItemStatuses?: readonly string[];
   /** 1 to 200. */
   size?: number;
+}
+
+const PACKAGE_PATH = "order/sellers/{sellerId}/shipment-packages/{packageId}";
+
+/** Documented `reasonId` values of `cancelOrderPackageItem`. Suggestions only: any positive whole number is sent. */
+export const UNSUPPLIED_REASON_IDS = [500, 501, 502, 504, 505, 506] as const;
+export type UnsuppliedReasonId = (typeof UNSUPPLIED_REASON_IDS)[number];
+
+type OpenReasonId = UnsuppliedReasonId | (number & {});
+
+/** Documented `cargoProvider` values of `changeCargoProvider`. Suggestions only: stage also accepts UPSMP, MARSMP, OCTOMP and more. */
+export const CARGO_PROVIDER_CODES = [
+  "YKMP",
+  "ARASMP",
+  "SURATMP",
+  "HOROZMP",
+  "DHLECOMMP",
+  "PTTMP",
+  "CEVAMP",
+  "TEXMP",
+  "KOLAYGELSINMP",
+  "CEVATEDARIK",
+] as const;
+export type CargoProviderCode = (typeof CARGO_PROVIDER_CODES)[number];
+
+type OpenCargoProvider = CargoProviderCode | (string & {});
+const CARGO_PROVIDER_PATTERN = /^[A-Z0-9]{2,32}$/;
+
+/** A package line with the quantity that the call applies to. */
+export interface PackageLineQuantity {
+  lineId: number;
+  quantity: number;
+}
+
+export interface UpdatePackageStatusInput {
+  /** `Picking` or `Invoiced`. */
+  status: "Picking" | "Invoiced";
+  /** The docs do not say whether it is required; stage refuses a call without it, so it is required here. */
+  lines: readonly PackageLineQuantity[];
+  /** Only with `Invoiced`; sent as `params.invoiceNumber`. */
+  invoiceNumber?: string;
+}
+
+export interface CancelPackageItemInput {
+  lines: readonly PackageLineQuantity[];
+  reasonId: OpenReasonId;
+}
+
+export interface BoxInfoInput {
+  /** Volumetric weight. */
+  deci?: number;
+  boxQuantity?: number;
+}
+
+export interface LaborCost {
+  orderLineId: number;
+  /** Cost of one single item. */
+  laborCostPerItem: number;
+}
+
+export interface CreateCommonLabelInput {
+  /** Only `ZPL` is documented. Default `ZPL`. */
+  format?: "ZPL";
+  boxQuantity?: number;
+  /** Unit not stated in the docs. */
+  volumetricHeight?: number;
+}
+
+function assertNonNegativeNumber(value: unknown, name: string): asserts value is number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new TrendyolRequestError(`\`${name}\` must be a non-negative finite number`);
+  }
+}
+
+function assertObject(value: unknown, name: string): asserts value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TrendyolRequestError(`\`${name}\` must be an object`);
+  }
+}
+
+function lineBody(lines: unknown, name: string): PackageLineQuantity[] {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw new TrendyolRequestError(`\`${name}\` must be a non-empty array`);
+  }
+  return lines.map((line: unknown) => {
+    assertObject(line, `${name}[]`);
+    assertPositiveId(line.lineId, "lineId");
+    assertPositiveId(line.quantity, "quantity");
+    return { lineId: line.lineId, quantity: line.quantity };
+  });
 }
 
 /**
@@ -82,6 +175,211 @@ export class OrdersApi {
     return iterateStream(
       (nextCursor) => this.getPackagesStream({ ...query, size, ...(nextCursor && { nextCursor }) }),
       options,
+    );
+  }
+
+  /**
+   * Moves a package to `Picking` or `Invoiced`; the new status shows in the order stream a moment later.
+   * Resolves when Trendyol answers 200 (no body). Never retried after a 5xx or network error
+   * (`outcomeUnknown`): read the package back before sending again. `invoiceNumber` is any non-empty string.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async updatePackageStatus(
+    packageId: number | string,
+    input: UpdatePackageStatusInput,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertObject(input, "input");
+    const { status, lines, invoiceNumber } = input;
+    if (status !== "Picking" && status !== "Invoiced") {
+      throw new TrendyolRequestError("`status` must be `Picking` or `Invoiced`");
+    }
+    if (invoiceNumber !== undefined) {
+      if (status !== "Invoiced") {
+        throw new TrendyolRequestError("`invoiceNumber` is only allowed with status `Invoiced`");
+      }
+      if (typeof invoiceNumber !== "string" || invoiceNumber.trim() === "") {
+        throw new TrendyolRequestError("`invoiceNumber` must be a non-empty string");
+      }
+    }
+    await this.#client.put(this.#packagePath(packageId), {
+      body: {
+        status,
+        lines: lineBody(lines, "lines"),
+        params: invoiceNumber === undefined ? {} : { invoiceNumber },
+      },
+      ...signalOption(options.signal),
+      pacing: { group: "order-package-status" },
+    });
+  }
+
+  /**
+   * Reports lines the seller cannot supply ("unable to supply"). The package is cancelled and Trendyol
+   * creates a new one under the same order number, with a new package id. Irreversible.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async cancelOrderPackageItem(
+    packageId: number | string,
+    input: CancelPackageItemInput,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertObject(input, "input");
+    const { lines, reasonId } = input;
+    assertPositiveId(reasonId, "reasonId");
+    await this.#client.put(this.#packagePath(packageId, "/items/unsupplied"), {
+      body: { lines: lineBody(lines, "lines"), reasonId },
+      ...signalOption(options.signal),
+      pacing: { group: "order-split" },
+    });
+  }
+
+  /**
+   * Sets the volumetric weight and box count of a package. Stage accepts it only for CEVAMP, UPSMP, HOROZMP,
+   * CEVATEDARIK, MARSMP, OCTOMP, STARLINKSHB, FLOWPL and BIRGUNDEMP packages, wants both values positive, a
+   * minimum `deci` above 10 (30 passed), and refuses a second assignment. The docs mark neither field required,
+   * but stage's message asks for positive values, so an empty call and a non-positive `deci` are refused locally.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async updateBoxInfo(
+    packageId: number | string,
+    input: BoxInfoInput,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertObject(input, "input");
+    const { deci, boxQuantity } = input;
+    if (deci === undefined && boxQuantity === undefined) {
+      throw new TrendyolRequestError("Pass `deci`, `boxQuantity` or both");
+    }
+    if (deci !== undefined && (typeof deci !== "number" || !Number.isFinite(deci) || deci <= 0)) {
+      throw new TrendyolRequestError("`deci` must be a positive finite number");
+    }
+    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
+    await this.#client.put(this.#packagePath(packageId, "/box-info"), {
+      body: { deci, boxQuantity },
+      ...signalOption(options.signal),
+      pacing: { group: "order-split" },
+    });
+  }
+
+  /**
+   * Changes the cargo provider of a package. The docs do not say which package statuses allow it. Stage
+   * allows one change per package every 5 minutes (409, error code RTE003), even to the same provider.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async changeCargoProvider(
+    packageId: number | string,
+    cargoProvider: OpenCargoProvider,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    if (typeof cargoProvider !== "string" || !CARGO_PROVIDER_PATTERN.test(cargoProvider)) {
+      throw new TrendyolRequestError("`cargoProvider` must be an upper-case provider code");
+    }
+    await this.#client.put(this.#packagePath(packageId, "/cargo-providers"), {
+      body: { cargoProvider },
+      ...signalOption(options.signal),
+      pacing: { group: "order-split" },
+    });
+  }
+
+  /**
+   * Assigns a package to a warehouse. Only for packages in Created, Invoiced or Picking status.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async updateWarehouse(
+    packageId: number | string,
+    warehouseId: number,
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertPositiveId(warehouseId, "warehouseId");
+    await this.#client.put(this.#packagePath(packageId, "/warehouse"), {
+      body: { warehouseId },
+      ...signalOption(options.signal),
+      pacing: { group: "order-package-status" },
+    });
+  }
+
+  /**
+   * Sets the labor cost per item for lines of a package. Trendyol documents no rate limit group for it, so
+   * the default per-endpoint pacing applies. Stage only ever refused it (category not eligible), so the
+   * success path is unverified.
+   * @experimental Not verified against stage yet (ADR-0008).
+   */
+  async updateLaborCosts(
+    packageId: number | string,
+    costs: readonly LaborCost[],
+    options: WriteOptions = {},
+  ): Promise<void> {
+    if (!Array.isArray(costs) || costs.length === 0) {
+      throw new TrendyolRequestError("`costs` must be a non-empty array");
+    }
+    const body = costs.map((cost: unknown) => {
+      assertObject(cost, "costs[]");
+      assertPositiveId(cost.orderLineId, "orderLineId");
+      assertNonNegativeNumber(cost.laborCostPerItem, "laborCostPerItem");
+      return { orderLineId: cost.orderLineId, laborCostPerItem: cost.laborCostPerItem };
+    });
+    await this.#client.put(this.#packagePath(packageId, "/labor-costs"), {
+      body,
+      ...signalOption(options.signal),
+      pacingKey: `PUT ${PACKAGE_PATH}/labor-costs`,
+    });
+  }
+
+  /**
+   * Asks Trendyol to issue the common label of a cargo tracking number (TEX and Trendyol-paid Aras Kargo).
+   * Resolves on 200; read the label with {@link getCommonLabel}.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async createCommonLabel(
+    cargoTrackingNumber: number | string,
+    input: CreateCommonLabelInput = {},
+    options: WriteOptions = {},
+  ): Promise<void> {
+    assertObject(input, "input");
+    const { format = "ZPL", boxQuantity, volumetricHeight } = input;
+    if (format !== "ZPL") throw new TrendyolRequestError("`format` must be `ZPL`");
+    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
+    if (volumetricHeight !== undefined)
+      assertNonNegativeNumber(volumetricHeight, "volumetricHeight");
+    await this.#client.post(this.#labelPath(cargoTrackingNumber), {
+      body: { format, boxQuantity, volumetricHeight },
+      ...signalOption(options.signal),
+      pacing: { group: "common-label" },
+    });
+  }
+
+  /**
+   * Reads the common labels of a cargo tracking number: one per parcel. "Not ready" is not documented, so
+   * the call is a plain read: an empty `data` (or none) resolves with `[]`, and an HTTP error status
+   * (the docs list 400, 401 and, in an example, 404) throws `TrendyolApiError`. Poll it yourself after
+   * {@link createCommonLabel}. `label` is a ZPL string per the docs; stage sends a PDF link.
+   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   */
+  async getCommonLabel(
+    cargoTrackingNumber: number | string,
+    options: WriteOptions = {},
+  ): Promise<TrendyolCommonLabel[]> {
+    const payload = await this.#client.get(this.#labelPath(cargoTrackingNumber), {
+      ...signalOption(options.signal),
+      pacing: { group: "common-label" },
+    });
+    const parsed = TrendyolCommonLabelResponse.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data.data;
+  }
+
+  #packagePath(packageId: number | string, suffix = ""): string {
+    return (
+      buildPath(PACKAGE_PATH, { sellerId: this.#client.sellerId, packageId }, ["packageId"]) +
+      suffix
+    );
+  }
+
+  #labelPath(cargoTrackingNumber: number | string): string {
+    return buildPath(
+      "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
+      { sellerId: this.#client.sellerId, cargoTrackingNumber },
+      ["cargoTrackingNumber"],
     );
   }
 }
