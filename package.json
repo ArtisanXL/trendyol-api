@@ -36,6 +36,10 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
+    "./stage": {
+      "types": "./dist/stage.d.ts",
+      "default": "./dist/stage.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",

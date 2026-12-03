@@ -50,17 +50,23 @@ function scan(value: unknown, path: string, out: Finding[]): void {
 }
 
 describe("@artisanxl/trendyol-api/testing", () => {
-  const exported = Object.entries(testing);
+  const { createRecordingFetch, ...captures } = testing;
+  const exported = Object.entries(captures);
 
   it("exports the documented captures, all non-empty", () => {
-    expect(Object.keys(testing).sort()).toEqual([
+    expect(typeof createRecordingFetch).toBe("function");
+    expect(Object.keys(captures).sort()).toEqual([
+      "batchResultCaptures",
+      "buyboxCaptures",
       "cargoInvoiceCaptures",
       "claimCaptures",
       "claimItemAuditCaptures",
+      "commonLabelCaptures",
       "financeByPaymentOrderCaptures",
       "financeCaptures",
       "orderStreamCaptures",
       "paymentOrderCaptures",
+      "stageTestOrderCaptures",
     ]);
     for (const [name, capture] of exported) {
       expect(Object.keys(capture as object).length, name).toBeGreaterThan(0);
