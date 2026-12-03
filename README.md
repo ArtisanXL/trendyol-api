@@ -155,6 +155,31 @@ Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `
 `attributes`. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
 `docs/endpoints.md` for everything stage did and did not confirm.
 
+### Product housekeeping writes (`@experimental`)
+
+`deleteProducts`, `archiveProducts` and `unlockProducts` take `items` of barcodes (`archiveProducts` also
+needs a boolean `archived` per item) and answer a batch id like the other product writes; `createBrand` is
+multipart and answers synchronously. Input is validated before sending and errors name the item or image
+index, never a value. The caps are 100 items for delete and 1000 for unlock (the docs state none, both are our
+own choice) and 1000 for archive (documented). Same retry rules as the other product writes: no retry after a
+5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry.
+
+```ts
+await client.products.archiveProducts([{ barcode: "ABC-1", archived: true }]);
+await client.products.deleteProducts([{ barcode: "ABC-1" }]); // destructive
+await client.products.unlockProducts([{ barcode: "ABC-1" }]);
+const { brandId } = await client.products.createBrand(
+  { name: "My brand", images: [pngBytes] }, // 1 to 3 Blob or Uint8Array
+  { storefrontCode: "TR" },
+);
+```
+
+What stage showed (2026-12-03, details in `docs/endpoints.md`): archive and delete worked and were read back;
+delete refused an approved product even when it was archived and not on sale, and succeeded on a product
+deleted before approval; `unlockProducts` was only seen failing items (no locked product was available);
+`createBrand` needs an image part with an image content type and a file extension, which the client sets from
+the bytes. Read-backs of archive state lag by seconds.
+
 ### Order fulfilment writes, invoices and common label (`@experimental`)
 
 Stage-checked on 2026-12-03 (see `docs/endpoints.md`) except `updateLaborCosts`: only refusals were seen there,

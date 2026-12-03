@@ -195,6 +195,14 @@ Stage observations for the create and update writes (2026-12-03, one barcode or 
 - `getUpdateAudits`: `page` is 1-based in the answer (a request for page 0 answered `page: 1`), `contentId` is a number, `requestDate` and `completedDate` are ISO-8601 strings, update entries also carry `changedTitle` and `existingTitle` (not modelled). The `status=SUCCESS` filter works (empty `content` when nothing matches). A content update on an approved stage product ended `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") in the audit while the batch itself said `SUCCESS`, so a stage content update cannot be seen to take effect.
 - Not verified on stage: the 1000-item cap, `attributes` with real attribute values (the stage test category has none), `locationBasedDelivery` values, the `channels` and `cargoProviders` guide fields.
 
+Stage observations for the housekeeping writes (2026-12-03, STAGE only, fixtures in `test/fixtures/live/product-housekeeping.ts`):
+
+- `archiveProducts` answered 200 `{ batchRequestId }`; the batch (`batchRequestType: ProductArchiveUpdate`) finished within seconds, `requestItem` echoes `{ archived, supplierId, barcode }`. `getBase` and the approved listing showed `archived` flip, but a read right after the batch could still show the old value (a few seconds of lag). An unknown barcode fails the item with a Turkish "product not found" text. Empty `items` answers 400 `batchRequest.items.empty`; a missing `archived` answers 400 `archived must be a boolean value`.
+- `unlockProducts` answered 200 `{ batchRequestId }` (`ProductUnlockUpdate`, echo `{ barcode }`). Unlocking a product that was not locked failed the item with "Kural bulunamadı." (rule not found). The success path is not verified: no locked product of ours existed. Empty `items` answers 400.
+- `deleteProducts` answered 200 `{ batchRequestId }` (`batchRequestType: ProductDelete`, not `ProductDeletion` as the reference says; echo `{ storeFrontId, storeFrontCode, barcode }`). An approved product was refused with an item failure even when archived and not on sale (checked up to 150 seconds after the archive); a product deleted right after creation, before approval, succeeded and `getBase` then answered 404. A second delete request shortly after another one answered 400 `batchRequest.recurring.product.delete.not.allowed`. Empty `items` answers 400.
+- `createBrand` answered 201 `{ brandId }` (a number on stage; the client returns a string). Stage refuses an image part sent without an image content type (400 `brand.image.mimetype.invalid`) and one without a file extension (400 `storage.validation.fileExtension.missing`), so the client names each part `image-N.<ext>` and sets the type from the Blob or the magic bytes. No image at all answers 400 `brand.images.count.min`; a repeated name answers 400 `brandAlreadyExists`. A brand lookup by name right after creation returned nothing.
+- Not verified on stage: the item caps (100 for delete and 1000 for unlock are our own choice, 1000 for archive is documented), the 3-image maximum, the unlock success path, delete of an approved product, `storeFrontCode` values other than `TR`, image size limits.
+
 ### Orders
 
 - `updatePackageStatus`: unclear whether `lines` is required or must cover every line. Invalid-transition errors are undocumented.
@@ -218,7 +226,7 @@ Stage observations for the create and update writes (2026-12-03, one barcode or 
 
 ### Housekeeping, order extras and questions
 
-- `getBuyboxInformation` is listed at 1000 per minute in the old regime and under Product Integration Write in the new one. `createBrand` is multipart, unlike the other product writes. `unlockProducts` has no item cap and `updateLaborCosts` has no documented limit group.
+- `getBuyboxInformation` is listed at 1000 per minute in the old regime and under Product Integration Write in the new one. `createBrand` is multipart, unlike the other product writes. `unlockProducts` has no item cap (we accept 1000), `deleteProducts` has none either (we accept 100), and `updateLaborCosts` has no documented limit group.
 - `cancelOrderPackageItem`: how a partial cancel differs from a full one is not documented. `changeCargoProvider` does not say which package statuses allow it.
 - Extra supply time has a limit row but no endpoint page.
 - Question endpoints document only 200.
