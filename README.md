@@ -425,7 +425,7 @@ reversed or non-integer dates.
 
 ### Claim writes and customer questions (`@experimental`)
 
-Written from Trendyol's docs and checked against stage where stage allowed it (see the notes below);
+Written from Trendyol's docs and checked against stage on 2026-12-03 (details in `docs/endpoints.md`);
 still `@experimental` (ADR-0008). Question and claim text is customer content: the client never puts
 your request text into an error message or URL, and drops `userName` / `customerId` of a question.
 `error.body` is Trendyol's raw response and may echo your input, so do not log it as is. Every write
@@ -462,7 +462,9 @@ const one = await client.questions.getQuestionById(questionId);
 ```
 
 A write is never retried after a 5xx or a network error; on `outcomeUnknown` read the claim or question
-back first. Lengths (the 500-character description, the 10 to 2000 character answer) are counted in
+back first. A dispute needs the claim in `WaitingInAction` (409 otherwise) and, for reasons such as 401,
+an attachment (400 without). Stage accepted the attachment as the multipart part `files`, not `files[]`.
+Lengths (the 500-character description, the 10 to 2000 character answer) are counted in
 UTF-16 units. A question can only be answered once and only for a limited time after it arrives (stage
 answers 400 afterwards); the answer is reviewed before it is published.
 

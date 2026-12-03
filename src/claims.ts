@@ -244,7 +244,7 @@ export class ClaimsApi {
   /**
    * Creates a return claim for an order package that came without a return code. Not retried on 5xx or
    * network errors: if the error has `outcomeUnknown`, read the claims back before sending again.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async createClaim(
     input: CreateClaimInput,
@@ -261,10 +261,10 @@ export class ClaimsApi {
   }
 
   /**
-   * Approves returned claim items; Trendyol accepts only claims in `WaitingInAction`. Limited to 5 requests
-   * per minute. What happens with a partly invalid or already approved id list is undocumented, so send the
-   * ids you expect to succeed and read the claim back afterwards.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * Approves returned claim items. Limited to 5 requests per minute. Stage (2026-12-03): a list with an
+   * unknown id fails as a whole (400, nothing approved), a repeated or already approved id is accepted (200),
+   * and a claim in `Created` is accepted too, not only `WaitingInAction`.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async approveClaimLineItems(
     claimId: string,
@@ -297,9 +297,11 @@ export class ClaimsApi {
 
   /**
    * Disputes returned claim items (a "reject request"). Sent as `multipart/form-data` as the reference
-   * describes; the guide says query parameters instead (open point). Limited to 5 requests per minute.
-   * Description and ids travel in the body, never in the URL.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * describes; stage also accepts the three fields as query parameters, as the guide shows. Limited to 5
+   * requests per minute. Description and ids travel in the body, never in the URL. Stage answers 400 for a
+   * reason that needs a file (such as 401) when none is attached, and 409 when the claim is not in
+   * `WaitingInAction`.
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async createClaimIssue(
     claimId: string,
@@ -332,8 +334,7 @@ export class ClaimsApi {
       if (file.size > CLAIM_ISSUE_FILE_MAX_BYTES) {
         throw new TrendyolRequestError("Each file must be at most 5 MB");
       }
-      // Open point: the reference names the part `files` (an array of binaries); the part name is unverified
-      // on stage (docs/endpoints.md, Claims).
+      // Stage accepts the part named `files` and answers 400 for `files[]` (docs/endpoints.md, Claims).
       form.append("files", file, file instanceof File ? file.name : "file");
     }
     await this.#client.post(

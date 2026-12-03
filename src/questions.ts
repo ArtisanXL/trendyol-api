@@ -86,7 +86,7 @@ export class QuestionsApi {
    * Answers a question. `text` must be 10 to 2000 characters (UTF-16 units); Trendyol reviews it before publishing. Not
    * retried on 5xx or network errors: if the error has `outcomeUnknown`, read the question back before
    * answering again.
-   * @experimental Not verified against stage yet (ADR-0008).
+   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async answerQuestion(
     questionId: string | number,
