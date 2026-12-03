@@ -25,6 +25,16 @@ import {
   updateUnapprovedBody,
   updateVariantBody,
 } from "./product-create-schemas.ts";
+import {
+  type ArchiveItem,
+  archiveBody,
+  type BarcodeItem,
+  BRAND_IMAGES_MAX,
+  barcodeItemsBody,
+  DELETE_PRODUCTS_MAX_ITEMS,
+  TrendyolCreatedBrand,
+  UNLOCK_PRODUCTS_MAX_ITEMS,
+} from "./product-housekeeping-schemas.ts";
 import type { TrendyolBuyboxInfo } from "./product-write-schemas.ts";
 import {
   TrendyolBatchAccepted,
@@ -37,7 +47,7 @@ import {
   TrendyolProductBase,
   TrendyolUnapprovedContentPage,
 } from "./schemas.ts";
-import { signalOption, type WriteOptions } from "./write-input.ts";
+import { signalOption, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 /** Documented stock cap of one product (see `docs/endpoints.md`). */
 export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
@@ -69,9 +79,17 @@ export interface UpdateAuditsOptions {
 }
 
 /** Options of every product write call. */
-export interface ProductWriteOptions extends WriteOptions {
-  /** `false` disables the automatic 429 retry for this call (ADR-0002). */
-  retry?: boolean;
+export type ProductWriteOptions = WriteOptions;
+
+export interface CreateBrandInput {
+  name: string;
+  /** 1 to 3 logo files. */
+  images: readonly (Blob | Uint8Array)[];
+}
+
+export interface CreateBrandOptions extends ProductWriteOptions {
+  /** Header `storeFrontCode`; default `TR`. */
+  storefrontCode?: string;
 }
 
 export interface WaitForBatchOptions {
@@ -82,11 +100,22 @@ export interface WaitForBatchOptions {
   signal?: AbortSignal;
 }
 
-function writeOptions(options: ProductWriteOptions): { signal?: AbortSignal; retry?: boolean } {
-  return {
-    ...signalOption(options.signal),
-    ...(options.retry === undefined ? {} : { retry: options.retry }),
-  };
+const STOREFRONT_CODE_PATTERN = /^[A-Za-z]{2,8}$/;
+
+const IMAGE_TYPES: readonly { magic: readonly number[]; type: string; ext: string }[] = [
+  { magic: [0x89, 0x50, 0x4e, 0x47], type: "image/png", ext: "png" },
+  { magic: [0xff, 0xd8, 0xff], type: "image/jpeg", ext: "jpg" },
+  { magic: [0x47, 0x49, 0x46, 0x38], type: "image/gif", ext: "gif" },
+];
+
+/** Stage refuses a brand image without an image content type and a file extension; both come from the bytes. */
+function imageKindOf(head: Uint8Array): { type: string; ext: string } | undefined {
+  const kind = IMAGE_TYPES.find(({ magic }) => magic.every((byte, i) => head[i] === byte));
+  if (kind) return kind;
+  const isWebp =
+    String.fromCharCode(...head.subarray(0, 4)) === "RIFF" &&
+    String.fromCharCode(...head.subarray(8, 12)) === "WEBP";
+  return isWebp ? { type: "image/webp", ext: "webp" } : undefined;
 }
 
 /**
@@ -212,10 +241,11 @@ export class ProductsApi {
     body: unknown,
     group: string,
     options: ProductWriteOptions,
+    method: "post" | "put" | "delete" = "post",
   ): Promise<TrendyolBatchAccepted> {
-    const payload = await this.#client.post(
+    const payload = await this.#client[method](
       buildPath(template, { sellerId: this.#client.sellerId }),
-      { body, ...writeOptions(options), pacing: { group } },
+      { body, ...writeRequestOptions(options), pacing: { group } },
     );
     const parsed = TrendyolBatchAccepted.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -239,6 +269,124 @@ export class ProductsApi {
       "product-write",
       options,
     );
+  }
+
+  /**
+   * Deletes products by barcode in one asynchronous batch (`DELETE` with a JSON body). Destructive and not
+   * undoable. The docs state no item cap; at most 100 items are accepted here, our own conservative choice
+   * (the old regime's documented limit). Resolves with the batch id; read the outcome with {@link waitForBatch}.
+   * Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile before sending again. Stage
+   * answers a second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`,
+   * so do not chain deletes quickly. Items keep only `barcode`: unknown keys, including `extra`, are dropped on
+   * purpose (unlike the create and update writes).
+   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   */
+  async deleteProducts(
+    items: readonly BarcodeItem[],
+    options: ProductWriteOptions = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products",
+      barcodeItemsBody(items, DELETE_PRODUCTS_MAX_ITEMS),
+      "product-write",
+      options,
+      "delete",
+    );
+  }
+
+  /**
+   * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items. Items keep only `barcode` and `archived`:
+   * unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
+   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   */
+  async archiveProducts(
+    items: readonly ArchiveItem[],
+    options: ProductWriteOptions = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/archive-state",
+      archiveBody(items),
+      "product-write",
+      options,
+      "put",
+    );
+  }
+
+  /**
+   * Unlocks products Trendyol stopped for a low or high price, a critical price error or a failure to supply.
+   * The docs state no item cap; at most 1000 items are accepted here, our own choice. Items keep only
+   * `barcode`: unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
+   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   */
+  async unlockProducts(
+    items: readonly BarcodeItem[],
+    options: ProductWriteOptions = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/unlock",
+      barcodeItemsBody(items, UNLOCK_PRODUCTS_MAX_ITEMS),
+      "product-write",
+      options,
+      "put",
+    );
+  }
+
+  /**
+   * Creates a brand from a name and 1 to 3 logo files (`Blob` or `Uint8Array`). Only PNG, JPEG, GIF and WebP
+   * are accepted, recognised by their leading bytes (a declared `Blob` type is ignored); stage needs an image
+   * content type and a file extension, which are derived from those bytes. Empty files are refused. The docs
+   * state no size limit and none is checked here (unverified). Sent as multipart form data with the
+   * `storeFrontCode` header (default `TR`, 2 to 8 ASCII letters). Resolves with the new `brandId` (a string).
+   * Not retried on 5xx or network errors (`outcomeUnknown`). A repeated name answers 400 `brandAlreadyExists`,
+   * and the brand list can lag behind a creation, so a lookup right after is not proof of absence.
+   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   */
+  async createBrand(
+    input: CreateBrandInput,
+    options: CreateBrandOptions = {},
+  ): Promise<TrendyolCreatedBrand> {
+    if (typeof input !== "object" || input === null) {
+      throw new TrendyolRequestError("`input` must be an object");
+    }
+    const { name, images } = input;
+    if (typeof name !== "string" || name.trim() === "") {
+      throw new TrendyolRequestError("`name` must be a non-empty string");
+    }
+    if (!Array.isArray(images) || images.length < 1 || images.length > BRAND_IMAGES_MAX) {
+      throw new TrendyolRequestError(`\`images\` must hold 1 to ${BRAND_IMAGES_MAX} files`);
+    }
+    const storefrontCode = options.storefrontCode ?? "TR";
+    if (typeof storefrontCode !== "string" || !STOREFRONT_CODE_PATTERN.test(storefrontCode)) {
+      throw new TrendyolRequestError("`storefrontCode` must be 2 to 8 ASCII letters");
+    }
+    const form = new FormData();
+    form.append("name", name);
+    for (const [index, file] of (images as unknown[]).entries()) {
+      if (!(file instanceof Blob) && !(file instanceof Uint8Array)) {
+        throw new TrendyolRequestError(`images[${index}]: must be a Blob or a Uint8Array`);
+      }
+      if ((file instanceof Blob ? file.size : file.byteLength) === 0) {
+        throw new TrendyolRequestError(`images[${index}]: must not be empty`);
+      }
+      const head =
+        file instanceof Blob ? new Uint8Array(await file.slice(0, 12).arrayBuffer()) : file;
+      const kind = imageKindOf(head);
+      if (!kind) throw new TrendyolRequestError(`images[${index}]: unsupported image type`);
+      const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
+      form.append("images", blob, `image-${index + 1}.${kind.ext}`);
+    }
+    const payload = await this.#client.post(
+      buildPath("product/sellers/{sellerId}/brands", { sellerId: this.#client.sellerId }),
+      {
+        form,
+        headers: { storeFrontCode: storefrontCode },
+        ...writeRequestOptions(options),
+        pacing: { group: "product-write" },
+      },
+    );
+    const parsed = TrendyolCreatedBrand.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
   }
 
   /**
@@ -426,7 +574,7 @@ export class ProductsApi {
       }),
       {
         body: { barcodes },
-        ...writeOptions(options),
+        ...writeRequestOptions(options),
         pacing: { group: "product-write" },
       },
     );
