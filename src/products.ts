@@ -12,6 +12,19 @@ import {
   pagedListing,
 } from "./pagination.ts";
 import { buildPath } from "./path.ts";
+import {
+  type CreateProductItem,
+  createProductsBody,
+  TrendyolUpdateAuditPage,
+  type UpdateContentItem,
+  type UpdateDeliveryInfoItem,
+  type UpdateUnapprovedProductItem,
+  type UpdateVariantItem,
+  updateContentBody,
+  updateDeliveryInfoBody,
+  updateUnapprovedBody,
+  updateVariantBody,
+} from "./product-create-schemas.ts";
 import type { TrendyolBuyboxInfo } from "./product-write-schemas.ts";
 import {
   TrendyolBatchAccepted,
@@ -40,6 +53,18 @@ export interface PriceAndInventoryItem {
   listPrice?: number;
 }
 
+export interface UpdateAuditsOptions {
+  page?: number;
+  size?: number;
+  /** `SUCCESS`, `FAIL` or `RUNNING`. */
+  status?: string;
+  /** Header `storefrontcode`; Trendyol defaults to `TR`. */
+  storefrontCode?: string;
+  /** `tr`, `en`, `ro`, `ar` or `el`; Trendyol defaults to `en`. */
+  acceptLanguage?: string;
+  signal?: AbortSignal;
+}
+
 export interface WaitForBatchOptions {
   /** Gap between two polls. Default 2000. */
   intervalMs?: number;
@@ -57,8 +82,12 @@ function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal }
  * status also counts as done once it lists `itemCount` items and none of them is still `IN_PROGRESS`.
  */
 function isBatchDone(result: TrendyolBatchResult): boolean {
-  if (result.status !== undefined) return result.status === "COMPLETED";
   const { itemCount, items } = result;
+  // Stage reports COMPLETED while `items` is still empty for a while (seen on product creation), so a
+  // COMPLETED batch that announces items is only done once they are all listed.
+  if (result.status !== undefined) {
+    return result.status === "COMPLETED" && (itemCount === undefined || items.length >= itemCount);
+  }
   return (
     itemCount !== undefined &&
     itemCount > 0 &&
@@ -170,6 +199,141 @@ export class ProductsApi {
       },
     );
     const parsed = TrendyolBatchAccepted.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
+  }
+
+  async #postProductBatch(
+    template: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<TrendyolBatchAccepted> {
+    const payload = await this.#client.post(
+      buildPath(template, { sellerId: this.#client.sellerId }),
+      { body, ...signalOption(signal), pacing: { group: "product-write" } },
+    );
+    const parsed = TrendyolBatchAccepted.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
+  }
+
+  /**
+   * Creates products (V2) in one asynchronous batch of at most 1000 items. Checked locally: barcode <= 40,
+   * title <= 100, at most 8 images, plus the documented length caps of the other text fields. Use `extra` per
+   * item for fields the typed core does not model. Resolves with the batch id; read the outcome with
+   * {@link waitForBatch}. Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
+   * @experimental Written from the docs (ADR-0008); see the README for what stage verified.
+   */
+  async createProducts(
+    items: readonly CreateProductItem[],
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/v2/products",
+      createProductsBody(items),
+      options.signal,
+    );
+  }
+
+  /**
+   * Updates products that are not approved yet. `null` on a field deletes the stored value, an omitted field
+   * is left alone. Same limits and batch semantics as {@link createProducts}.
+   * @experimental Written from the docs (ADR-0008).
+   */
+  async updateUnapprovedProducts(
+    items: readonly UpdateUnapprovedProductItem[],
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/unapproved-bulk-update",
+      updateUnapprovedBody(items),
+      options.signal,
+    );
+  }
+
+  /**
+   * Updates title, description, images and attributes of approved content, addressed by `contentId`
+   * (at most 1000 items, title <= 100, at most 8 images). Send every attribute when any changes.
+   * @experimental Written from the docs (ADR-0008).
+   */
+  async updateContentBulk(
+    items: readonly UpdateContentItem[],
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/content-bulk-update",
+      updateContentBody(items),
+      options.signal,
+    );
+  }
+
+  /**
+   * Updates variant-level fields (stock code, VAT rate, addresses, weight, lot number) by barcode.
+   * @experimental Written from the docs (ADR-0008).
+   */
+  async updateVariantBulk(
+    items: readonly UpdateVariantItem[],
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/variant-bulk-update",
+      updateVariantBody(items),
+      options.signal,
+    );
+  }
+
+  /**
+   * Updates delivery duration and fast-delivery type by barcode. The item key is `deliveryOptions` (plural).
+   * @experimental Written from the docs (ADR-0008).
+   */
+  async updateDeliveryInfoBulk(
+    items: readonly UpdateDeliveryInfoItem[],
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrendyolBatchAccepted> {
+    return this.#postProductBatch(
+      "product/sellers/{sellerId}/products/delivery-info-bulk-update",
+      updateDeliveryInfoBody(items),
+      options.signal,
+    );
+  }
+
+  /**
+   * Reads the outcome of the content updates (title, description, media, attributes) sent for one content.
+   * @experimental Written from the docs (ADR-0008).
+   */
+  async getUpdateAudits(
+    contentId: number,
+    options: UpdateAuditsOptions = {},
+  ): Promise<TrendyolUpdateAuditPage> {
+    const { page, size, status, storefrontCode, acceptLanguage, signal } = options;
+    if (typeof contentId !== "number" || !Number.isSafeInteger(contentId) || contentId < 1) {
+      throw new TrendyolRequestError("`contentId` must be a positive whole number");
+    }
+    for (const [name, value] of [
+      ["page", page],
+      ["size", size],
+    ] as const) {
+      if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+        throw new TrendyolRequestError(`\`${name}\` must be a non-negative whole number`);
+      }
+    }
+    const headers: Record<string, string> = {};
+    if (storefrontCode !== undefined) headers.storefrontcode = storefrontCode;
+    if (acceptLanguage !== undefined) headers["Accept-Language"] = acceptLanguage;
+    const payload = await this.#client.get(
+      buildPath(
+        "product/sellers/{sellerId}/products/{contentId}/update-audits",
+        { sellerId: this.#client.sellerId, contentId },
+        ["contentId"],
+      ),
+      {
+        query: { page, size, status },
+        headers,
+        ...signalOption(signal),
+        pacing: { group: "product-read" },
+      },
+    );
+    const parsed = TrendyolUpdateAuditPage.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
     return parsed.data;
   }

@@ -101,6 +101,57 @@ A write is never retried after a 5xx or a network error. If the error has `outco
 product back before sending again. Trendyol rejects an identical stock/price request repeated within
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
 
+### Product create and update (`@experimental`)
+
+Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
+`title` <= 100, at most 8 `images`, and the other documented length caps). Each item has a typed core plus an
+`extra` object merged into the item for fields this client does not model (typed fields win on a clash).
+Input objects are not strict: unknown keys outside `extra` are dropped. A write is never retried after a 5xx
+or a network error (see `outcomeUnknown`).
+
+```ts
+const { batchRequestId } = await client.products.createProducts([
+  {
+    barcode: "ABC-1",
+    title: "Shirt",
+    productMainId: "SHIRT",
+    brandId: 1,
+    categoryId: 2,
+    quantity: 5,
+    description: "<p>Cotton</p>",
+    listPrice: 120,
+    salePrice: 99.9,
+    vatRate: 20,
+    images: [{ url: "https://example.com/1.jpg" }],
+    attributes: [{ attributeId: 47, attributeValueIds: [5] }],
+    extra: { origin: "TR" },
+  },
+]);
+const result = await client.products.waitForBatch(batchRequestId);
+
+await client.products.updateUnapprovedProducts([
+  { barcode: "ABC-1", /* send the full product */ lotNumber: null },
+]); // null deletes
+await client.products.updateContentBulk([
+  { contentId: 1, title: "Shirt", images: [{ url: "..." }] },
+]);
+await client.products.updateVariantBulk([{ barcode: "ABC-1", stockCode: "SC-1", vatRate: 20 }]);
+await client.products.updateDeliveryInfoBulk([
+  { barcode: "ABC-1", deliveryOptions: { deliveryDuration: 2 } },
+]);
+await client.products.getUpdateAudits(1, {
+  page: 1,
+  size: 10,
+  status: "FAIL",
+  acceptLanguage: "tr",
+});
+```
+
+Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `title`, `productMainId`,
+`categoryId`, `vatRate` and `attributes` (an empty array is fine) or Trendyol answers 400, or 500 for a missing
+`attributes`. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
+`docs/endpoints.md` for everything stage did and did not confirm.
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,

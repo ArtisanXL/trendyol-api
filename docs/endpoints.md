@@ -176,6 +176,16 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 - The delivery key is `deliveryOption` in create and unapproved update but `deliveryOptions` in `updateDeliveryInfoBulk`. From August 2026 `fastDeliveryType` is ignored and `deliveryDuration` 0 means ships today, 1 means by tomorrow. The valid range of `deliveryDuration` is not documented.
 - Stock/price: after an update, check item-level status because no batch-level status is returned. Behaviour of omitted fields, currency and price constraints are not documented.
 
+Stage observations for the create and update writes (2026-12-03, one barcode or content per batch unless noted):
+
+- `createProducts`, `updateUnapprovedProducts`, `updateContentBulk`, `updateVariantBulk` and `updateDeliveryInfoBulk` answered 200 `{ batchRequestId }` and the batch finished within seconds with `status: COMPLETED`. A batch can read `COMPLETED` with `itemCount` set while `items` is still empty for several polls (seen on create), so a poller must wait for the items.
+- `updateUnapprovedProducts` is in practice a full replace, not a partial update. Without `title`, `productMainId`, `categoryId` or `vatRate` the call answers 400 (`errors[{key, message}]`, Turkish messages); without `attributes` (not even `[]`) it answers 500 `TypeError`. `createProducts` answers the same 500 without `attributes`. Items that omit `description` are rejected in the batch result, and omitted fields such as `brandId` come back null or changed in the echoed `requestItem`.
+- More than 8 `images` answers 400 (`productRequest.images.size.exceed`). A 101-character `title` and a 41-character `barcode` were accepted by stage (its own message says a title takes 3 to 200 characters); the client still enforces the documented 100 and 40.
+- Item failures (for example an unknown `categoryId`) are batch data with a Turkish `failureReasons` text.
+- `requestItem` echoes differ per batch type: `{ product, barcode }` for create and unapproved update, `{ updateRequest, supplierId }` for content and variant update, `{ storeFrontId, request, supplierId, storeFrontCode, barcode }` for delivery update. `deliveryOption` was echoed on unapproved update but not on create.
+- `getUpdateAudits`: `page` is 1-based in the answer (a request for page 0 answered `page: 1`), `contentId` is a number, `requestDate` and `completedDate` are ISO-8601 strings, update entries also carry `changedTitle` and `existingTitle` (not modelled). The `status=SUCCESS` filter works (empty `content` when nothing matches). A content update on an approved stage product ended `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") in the audit while the batch itself said `SUCCESS`, so a stage content update cannot be seen to take effect.
+- Not verified on stage: the 1000-item cap, `attributes` with real attribute values (the test category has none), `locationBasedDelivery` values, the `channels` and `cargoProviders` guide fields.
+
 ### Orders
 
 - `updatePackageStatus`: unclear whether `lines` is required or must cover every line. Invalid-transition errors are undocumented.
