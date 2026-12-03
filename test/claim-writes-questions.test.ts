@@ -5,9 +5,12 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
+  TrendyolNetworkError,
+  TrendyolRateLimitError,
   TrendyolRequestError,
+  TrendyolTimeoutError,
 } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import { createRecordingFetch, type RecordedRequest } from "../src/testing.ts";
 import {
   answerAcceptedObject,
   answerAcceptedText,
@@ -43,6 +46,40 @@ function make(
   });
   return { client, sleeps, ...recorder };
 }
+
+/** A 4xx whose body echoes the request, as a server might, so a leak into the error would be visible. */
+function echoing(status = 400) {
+  return (request: RecordedRequest) => {
+    const { body } = request;
+    const echoed =
+      body instanceof FormData
+        ? [...body.entries()].map(([key, value]) => `${key}=${String(value)}`).join("&")
+        : String(body);
+    return json({ echoed }, status);
+  };
+}
+
+function expectNoLeak(error: unknown, ...secrets: string[]) {
+  const e = error as TrendyolApiError;
+  expect(e).toBeInstanceOf(TrendyolApiError);
+  expect(JSON.stringify(e.body)).toContain(secrets[0]); // the fake does echo, so the checks below can fail
+  for (const secret of secrets) {
+    expect(e.message).not.toContain(secret);
+    expect(e.url).not.toContain(secret);
+    expect(String(e)).not.toContain(secret);
+    expect(e.stack ?? "").not.toContain(secret);
+  }
+}
+
+function fileOf(request: RecordedRequest | undefined): File | undefined {
+  const part = request?.body instanceof FormData ? request.body.get("files") : null;
+  return part instanceof File ? part : undefined;
+}
+
+const hangUntilAborted: typeof fetch = (_url, init) =>
+  new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  });
 
 const claimInput = {
   orderNumber: "ORD-1",
@@ -81,9 +118,9 @@ describe("claims.createClaim", () => {
     const { client, requests } = make(() => json(createdClaim));
     const bad: unknown[] = [
       null,
-      { ...claimInput, orderNumber: " " },
+      { ...claimInput, orderNumber: 5 },
       { ...claimInput, claimItems: [] },
-      { ...claimInput, claimItems: [{ barcode: "", quantity: 1, reasonId: 401 }] },
+      { ...claimInput, claimItems: [{ barcode: 5, quantity: 1, reasonId: 401 }] },
       { ...claimInput, claimItems: [{ barcode: "A", quantity: 0, reasonId: 401 }] },
       { ...claimInput, claimItems: [{ barcode: "A", quantity: 1.5, reasonId: 401 }] },
       { ...claimInput, claimItems: [{ barcode: "A", quantity: 1, reasonId: "401" }] },
@@ -116,18 +153,51 @@ describe("claims.createClaim", () => {
     );
   });
 
-  it("does not retry a 5xx and keeps the body out of the error", async () => {
-    const { client, requests } = make(() => json({ exception: "Request Failed" }, 500));
+  it("does not retry a 5xx and keeps the request out of the error", async () => {
+    const { client, requests } = make(echoing(500));
     const error = await client.claims
       .createClaim({
-        ...claimInput,
+        orderNumber: "ORD-PRIVATE",
         claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401, customerNote: "Private note" }],
       })
       .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolApiError);
     expect(requests).toHaveLength(1);
-    expect(JSON.stringify(error)).not.toContain("Private note");
-    expect(JSON.stringify(error)).not.toContain("ORD-1");
+    expectNoLeak(error, "Private note", "ORD-PRIVATE");
+  });
+
+  it("accepts blank order numbers and barcodes (only a maximum is documented elsewhere)", async () => {
+    const { client, requests } = make(() => json(createdClaim));
+    await client.claims.createClaim({
+      orderNumber: "",
+      claimItems: [{ barcode: "", quantity: 1, reasonId: 401 }],
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("marks timeouts and network errors as outcome unknown, without retrying", async () => {
+    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timeout = await timedOut.client.claims.createClaim(claimInput).catch((e) => e);
+    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
+    expect(timeout.outcomeUnknown).toBe(true);
+    const down = make(undefined, {
+      fetch: async () => {
+        throw new TypeError("connection reset");
+      },
+    });
+    const network = await down.client.claims.createClaim(claimInput).catch((e) => e);
+    expect(network).toBeInstanceOf(TrendyolNetworkError);
+    expect(network.outcomeUnknown).toBe(true);
+  });
+
+  it("retries a 429 by default and throws at once with retry: false", async () => {
+    const retried = make((_, i) => (i === 0 ? json({}, 429) : json(createdClaim)));
+    await expect(retried.client.claims.createClaim(claimInput)).resolves.toBeDefined();
+    expect(retried.requests).toHaveLength(2);
+    const once = make(() => json({}, 429));
+    await expect(
+      once.client.claims.createClaim(claimInput, { retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(once.requests).toHaveLength(1);
   });
 });
 
@@ -162,6 +232,9 @@ describe("claims.approveClaimLineItems", () => {
       () => client.claims.approveClaimLineItems("c", [""]),
       () => client.claims.approveClaimLineItems("c", "i" as never),
       () => client.claims.approveClaimLineItems("c", ["i"], { k: 1 } as never),
+      () => client.claims.approveClaimLineItems("c", ["i"], ["x"] as never),
+      () => client.claims.approveClaimLineItems("c", [1.5]),
+      () => client.claims.approveClaimLineItems("c", [2 ** 53]),
     ];
     for (const call of calls) await expect(call()).rejects.toBeInstanceOf(TrendyolRequestError);
     expect(requests).toHaveLength(0);
@@ -173,12 +246,23 @@ describe("claims.approveClaimLineItems", () => {
     expect(requests[0]?.url).toContain("/claims/a%2Fb%3Fc/items/approve");
   });
 
-  it("surfaces an API error without the request ids in the message", async () => {
-    const { client } = make(() => json({}, 400));
+  it("keeps the request out of the error", async () => {
+    const { client } = make(echoing());
     const error = await client.claims.approveClaimLineItems("c", ["secret-item"]).catch((e) => e);
-    expect(error).toBeInstanceOf(TrendyolApiError);
     expect(error.status).toBe(400);
-    expect(error.message).not.toContain("secret-item");
+    expectNoLeak(error, "secret-item");
+  });
+
+  it("marks timeouts as outcome unknown and honours retry: false on a 429", async () => {
+    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timeout = await timedOut.client.claims.approveClaimLineItems("c", ["i"]).catch((e) => e);
+    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
+    expect(timeout.outcomeUnknown).toBe(true);
+    const once = make(() => json({}, 429));
+    await expect(
+      once.client.claims.approveClaimLineItems("c", ["i"], {}, { retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(once.requests).toHaveLength(1);
   });
 });
 
@@ -217,7 +301,7 @@ describe("claims.createClaimIssue", () => {
     const { client, requests } = make();
     const tooBig = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.bin");
     const bad: unknown[] = [
-      { ...base, description: "" },
+      { ...base, description: 5 },
       { ...base, description: "x".repeat(501) },
       { ...base, claimItemIds: [] },
       { ...base, claimItemIds: ["a,b"] },
@@ -236,16 +320,57 @@ describe("claims.createClaimIssue", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("is paced by claims-issue and does not leak the description into errors", async () => {
-    const { client, sleeps } = make(() => json({ exception: "Request Failed" }, 409));
+  it("accepts an empty description", async () => {
+    const { client, requests } = make(() => new Response("", { status: 200 }));
+    await client.claims.createClaimIssue("c", { ...base, description: "" });
+    expect((requests[0]?.body as FormData | undefined)?.get("description")).toBe("");
+  });
+
+  it("sends a plain Blob as a part named file", async () => {
+    const { client, requests } = make(() => new Response("", { status: 200 }));
+    await client.claims.createClaimIssue("c", { ...base, files: [new Blob(["x"])] });
+    expect(fileOf(requests[0])?.name).toBe("file");
+  });
+
+  it("is paced by claims-issue", async () => {
+    const { client, sleeps } = make(() => new Response("", { status: 200 }));
+    for (let i = 0; i < 6; i++) await client.claims.createClaimIssue("c", base);
+    expect(sleeps).toEqual([60_000]);
+  });
+
+  it("keeps the description out of the error even when the server echoes it", async () => {
+    const { client } = make(echoing(409));
     const error = await client.claims
       .createClaimIssue("c", { ...base, description: "Private text" })
       .catch((e) => e);
-    expect(error).toBeInstanceOf(TrendyolApiError);
-    expect(JSON.stringify(error)).not.toContain("Private text");
-    expect(String(error.url)).not.toContain("Private");
-    for (let i = 0; i < 5; i++) await client.claims.createClaimIssue("c", base).catch(() => {});
-    expect(sleeps).toEqual([60_000]);
+    expectNoLeak(error, "Private text");
+  });
+
+  it("resends the same form after a 429 and does not with retry: false", async () => {
+    const file = new File([new Uint8Array([1, 2, 3])], "proof.pdf");
+    const retried = make((_, i) => (i === 0 ? json({}, 429) : new Response("", { status: 200 })));
+    await retried.client.claims.createClaimIssue("c", { ...base, files: [file] });
+    expect(retried.requests).toHaveLength(2);
+    const [first, second] = retried.requests.map((r) => r.body as FormData);
+    expect(second).toBe(first);
+    expect(second?.get("description")).toBe("Sample");
+    expect(fileOf(retried.requests[1])?.size).toBe(3);
+    const once = make(() => json({}, 429));
+    await expect(
+      once.client.claims.createClaimIssue("c", base, { retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(once.requests).toHaveLength(1);
+  });
+
+  it("marks a network error as outcome unknown", async () => {
+    const { client } = make(undefined, {
+      fetch: async () => {
+        throw new TypeError("connection reset");
+      },
+    });
+    const error = await client.claims.createClaimIssue("c", base).catch((e) => e);
+    expect(error).toBeInstanceOf(TrendyolNetworkError);
+    expect(error.outcomeUnknown).toBe(true);
   });
 });
 
@@ -355,6 +480,15 @@ describe("questions.getQuestionById", () => {
     expect(result).toMatchObject({ id: "1002", status: "ANSWERED" });
   });
 
+  it("is paced by the qna-read group", async () => {
+    const { client, sleeps } = make(() => json(answeredQuestion), {
+      pacing: { groups: { "qna-read": { limit: 1 } } },
+    });
+    await client.questions.getQuestionById(1);
+    await client.questions.getQuestionById(2);
+    expect(sleeps).toEqual([60_000]);
+  });
+
   it("rejects ids that are not numeric, and malformed bodies", async () => {
     const { client, requests } = make(() => json([]));
     for (const id of ["", "..", "1/2", "abc"]) {
@@ -400,17 +534,44 @@ describe("questions.answerQuestion", () => {
     expect(requests).toHaveLength(2);
   });
 
-  it("never puts the answer text or the question id of a bad call into the error", async () => {
+  it("keeps the answer text out of validation and API errors", async () => {
     const { client } = make();
     const error = await client.questions.answerQuestion(1, "short").catch((e) => e);
     expect(error).toBeInstanceOf(TrendyolRequestError);
     expect(error.message).not.toContain("short");
-    const api = make(() => json({ exception: "Request Failed" }, 400));
+    const api = make(echoing());
     const failure = await api.client.questions
       .answerQuestion(1, "Private answer text")
       .catch((e) => e);
-    expect(failure).toBeInstanceOf(TrendyolApiError);
-    expect(JSON.stringify(failure)).not.toContain("Private answer text");
+    expectNoLeak(failure, "Private answer text");
+  });
+
+  it("marks timeouts and network errors as outcome unknown", async () => {
+    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timeout = await timedOut.client.questions
+      .answerQuestion(1, "Sample answer.")
+      .catch((e) => e);
+    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
+    expect(timeout.outcomeUnknown).toBe(true);
+    const down = make(undefined, {
+      fetch: async () => {
+        throw new TypeError("connection reset");
+      },
+    });
+    const network = await down.client.questions.answerQuestion(1, "Sample answer.").catch((e) => e);
+    expect(network).toBeInstanceOf(TrendyolNetworkError);
+    expect(network.outcomeUnknown).toBe(true);
+  });
+
+  it("retries a 429 by default and throws at once with retry: false", async () => {
+    const retried = make((_, i) => (i === 0 ? json({}, 429) : json({})));
+    await retried.client.questions.answerQuestion(1, "Sample answer.");
+    expect(retried.requests).toHaveLength(2);
+    const once = make(() => json({}, 429));
+    await expect(
+      once.client.questions.answerQuestion(1, "Sample answer.", { retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(once.requests).toHaveLength(1);
   });
 
   it("rejects bad ids before sending and is not retried on 5xx", async () => {

@@ -31,6 +31,7 @@ export type {
   CreateClaimInput,
   CreateClaimIssueInput,
   CreateClaimItem,
+  WriteCallOptions,
 } from "./claims.ts";
 export {
   CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH,

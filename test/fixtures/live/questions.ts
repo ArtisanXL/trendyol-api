@@ -1,8 +1,8 @@
-// Sanitized capture of Trendyol stage responses (captured 2026-12-03 through a stage forwarder; the
-// forwarder host is not recorded). Questions: ids are pseudonymized, question and answer text, user names and
-// customer ids are blanked ("X" / 0), links are redacted, product names are replaced, and timestamps are
-// shifted back by exactly 104 weeks. Statuses, field names and nesting are real. `UNANSWERED` is a status
-// stage sends for older questions that the docs do not list.
+// Sanitized capture of Trendyol stage question responses (captured 2026-12-03 through a stage forwarder; the
+// forwarder host is not recorded). Ids are pseudonymized, question and answer text, user names and customer
+// ids are blanked ("X" / 0), links are redacted, product names are replaced, timestamps are shifted back by
+// exactly 104 weeks and rounded down to the minute, and totalElements is rounded to tens. Statuses, field
+// names and nesting are real. `UNANSWERED` is a status stage sends for older questions that the docs do not list.
 export const questionPageCaptures = [
   {
     params: {
@@ -16,11 +16,11 @@ export const questionPageCaptures = [
           {
             answer: {
               id: 9001,
-              creationDate: 1732863483642,
+              creationDate: 1732863480000,
               text: "X",
             },
             answeredDateMessage: "X",
-            creationDate: 1732855489883,
+            creationDate: 1732855440000,
             customerId: 0,
             id: 9002,
             imageUrl: "https://example.invalid/redacted",
@@ -40,11 +40,11 @@ export const questionPageCaptures = [
           {
             answer: {
               id: 9004,
-              creationDate: 1733160932168,
+              creationDate: 1733160900000,
               text: "X",
             },
             answeredDateMessage: "X",
-            creationDate: 1732895752439,
+            creationDate: 1732895700000,
             customerId: 0,
             id: 9005,
             imageUrl: "https://example.invalid/redacted",
@@ -64,11 +64,11 @@ export const questionPageCaptures = [
           {
             answer: {
               id: 9006,
-              creationDate: 1733160794031,
+              creationDate: 1733160780000,
               text: "X",
             },
             answeredDateMessage: "X",
-            creationDate: 1732895752654,
+            creationDate: 1732895700000,
             customerId: 0,
             id: 9007,
             imageUrl: "https://example.invalid/redacted",
@@ -88,7 +88,7 @@ export const questionPageCaptures = [
         ],
         page: 0,
         size: 3,
-        totalElements: 15,
+        totalElements: 20,
         totalPages: 5,
       },
     ],
@@ -103,7 +103,7 @@ export const questionPageCaptures = [
       {
         content: [
           {
-            creationDate: 1732895750895,
+            creationDate: 1732895700000,
             customerId: 0,
             id: 9008,
             imageUrl: "https://example.invalid/redacted",
@@ -121,7 +121,7 @@ export const questionPageCaptures = [
             brandName: "Generic",
           },
           {
-            creationDate: 1732895751226,
+            creationDate: 1732895700000,
             customerId: 0,
             id: 9009,
             imageUrl: "https://example.invalid/redacted",
@@ -139,7 +139,7 @@ export const questionPageCaptures = [
             brandName: "Generic",
           },
           {
-            creationDate: 1732895753381,
+            creationDate: 1732895700000,
             customerId: 0,
             id: 9010,
             imageUrl: "https://example.invalid/redacted",
@@ -159,7 +159,7 @@ export const questionPageCaptures = [
         ],
         page: 0,
         size: 3,
-        totalElements: 43,
+        totalElements: 40,
         totalPages: 15,
       },
     ],
@@ -174,11 +174,11 @@ export const questionByIdCapture = {
     {
       answer: {
         id: 9001,
-        creationDate: 1732863483642,
+        creationDate: 1732863480000,
         text: "X",
       },
       answeredDateMessage: "X",
-      creationDate: 1732855489883,
+      creationDate: 1732855440000,
       customerId: 0,
       id: 9002,
       imageUrl: "https://example.invalid/redacted",
@@ -196,11 +196,4 @@ export const questionByIdCapture = {
       brandName: "Generic",
     },
   ],
-};
-
-/** Answer of `createClaim` on stage; the three ids are pseudonymized. */
-export const createClaimCapture = {
-  claimId: "9011",
-  cargoTrackingNumber: "9012",
-  claimItemIds: ["9013"],
 };

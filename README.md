@@ -258,8 +258,10 @@ reversed or non-integer dates.
 ### Claim writes and customer questions (`@experimental`)
 
 Written from Trendyol's docs and checked against stage where stage allowed it (see the notes below);
-still `@experimental` (ADR-0008). Question and claim text is customer content: it is returned to you
-but never put in errors or logs, and `userName` / `customerId` of a question are dropped.
+still `@experimental` (ADR-0008). Question and claim text is customer content: the client never puts
+your request text into an error message or URL, and drops `userName` / `customerId` of a question.
+`error.body` is Trendyol's raw response and may echo your input, so do not log it as is. Every write
+method takes `{ signal, retry }`; `retry: false` throws on the first 429 instead of resending.
 
 ```ts
 // Create a return claim for a package that has no return code. Stage refused it without a
@@ -271,12 +273,15 @@ const { claimId, claimItemIds } = await client.claims.createClaim({
 });
 
 // 5 requests per minute each. Both answer 200 with no body.
+// Approve the items you accept ...
 await client.claims.approveClaimLineItems(claimId, claimItemIds);
+
+// ... or dispute the ones you reject (an alternative to approving them, not a follow-up).
 await client.claims.createClaimIssue(claimId, {
   claimIssueReasonId: 1651, // see claims.getClaimIssueReasons()
   claimItemIds,
   description: "At most 500 characters",
-  files: [new File([bytes], "proof.pdf")], // optional, at most 5 MB each
+  files: [new File([bytes], "proof.pdf")], // optional File or Blob, at most 5 MB each
 });
 
 // Questions. `status` is passed through: stage sends WAITING_FOR_ANSWER for new questions and
@@ -289,7 +294,8 @@ const one = await client.questions.getQuestionById(questionId);
 ```
 
 A write is never retried after a 5xx or a network error; on `outcomeUnknown` read the claim or question
-back first. A question can only be answered once and only for a limited time after it arrives (stage
+back first. Lengths (the 500-character description, the 10 to 2000 character answer) are counted in
+UTF-16 units. A question can only be answered once and only for a limited time after it arrives (stage
 answers 400 afterwards); the answer is reviewed before it is published.
 
 | Method                                        | Endpoint                                       | Page size | Limit      |

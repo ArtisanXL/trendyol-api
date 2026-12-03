@@ -64,18 +64,27 @@ export interface CreateClaimIssueInput {
   claimIssueReasonId: number;
   /** The `id`s of the claim items to dispute. */
   claimItemIds: readonly (string | number)[];
-  /** At most 500 characters. */
+  /** At most 500 characters, counted in UTF-16 units. */
   description: string;
-  /** Attachments, each at most 5 MB. Trendyol requires them for most reasons. */
-  files?: readonly File[];
+  /** Attachments, each at most 5 MB. A `File` keeps its name; a plain `Blob` is sent as "file". */
+  files?: readonly Blob[];
 }
 
-interface WriteCallOptions {
+export interface WriteCallOptions {
   signal?: AbortSignal;
+  /** `false` throws on the first 429 instead of waiting and resending (ADR-0002). */
+  retry?: boolean;
 }
 
-function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
-  return signal ? { signal } : {};
+function callOptions(options: WriteCallOptions): { signal?: AbortSignal; retry?: boolean } {
+  return {
+    ...(options.signal && { signal: options.signal }),
+    ...(options.retry !== undefined && { retry: options.retry }),
+  };
+}
+
+function assertString(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string") throw new TrendyolRequestError(`\`${name}\` must be a string`);
 }
 
 function assertText(value: unknown, name: string): asserts value is string {
@@ -112,7 +121,7 @@ function claimBody(input: CreateClaimInput) {
     throw new TrendyolRequestError("`input` must be an object");
   }
   const { orderNumber, claimItems, customerId, excludeListing, forcePackageCreation } = input;
-  assertText(orderNumber, "orderNumber");
+  assertString(orderNumber, "orderNumber");
   if (!Array.isArray(claimItems) || claimItems.length === 0) {
     throw new TrendyolRequestError("`claimItems` must be a non-empty array");
   }
@@ -126,13 +135,11 @@ function claimBody(input: CreateClaimInput) {
       if (typeof item !== "object" || item === null) {
         throw new TrendyolRequestError("Each claim item must be an object");
       }
-      assertText(item.barcode, "barcode");
+      assertString(item.barcode, "barcode");
       assertInteger(item.quantity, "quantity");
       if (item.quantity < 1) throw new TrendyolRequestError("`quantity` must be at least 1");
       assertInteger(item.reasonId, "reasonId");
-      assertOptional(item.customerNote, "customerNote", (v, n) => {
-        if (typeof v !== "string") throw new TrendyolRequestError(`\`${n}\` must be a string`);
-      });
+      assertOptional(item.customerNote, "customerNote", assertString);
       return {
         barcode: item.barcode,
         quantity: item.quantity,
@@ -152,9 +159,12 @@ function claimItemIdList(ids: unknown, name: string): string[] {
     throw new TrendyolRequestError(`\`${name}\` must be a non-empty array`);
   }
   return ids.map((value) => {
-    const text = typeof value === "number" ? String(value) : value;
-    assertText(text, name);
-    return text;
+    if (typeof value === "number") {
+      assertInteger(value, name);
+      return String(value);
+    }
+    assertText(value, name);
+    return value;
   });
 }
 
@@ -244,7 +254,7 @@ export class ClaimsApi {
     const body = claimBody(input);
     const payload = await this.#client.post(
       buildPath("order/sellers/{sellerId}/claims/create", { sellerId: this.#client.sellerId }),
-      { body, ...signalOption(options.signal) },
+      { body, ...callOptions(options) },
     );
     const parsed = TrendyolCreatedClaim.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -265,7 +275,7 @@ export class ClaimsApi {
   ): Promise<void> {
     const segment = claimIdSegment(claimId);
     const claimLineItemIdList = claimItemIdList(claimLineItemIds, "claimLineItemIds");
-    if (typeof params !== "object" || params === null) {
+    if (typeof params !== "object" || params === null || Array.isArray(params)) {
       throw new TrendyolRequestError("`params` must be an object");
     }
     for (const value of Object.values(params)) {
@@ -280,7 +290,7 @@ export class ClaimsApi {
       }),
       {
         body: { claimLineItemIdList, params },
-        ...signalOption(options.signal),
+        ...callOptions(options),
         pacing: { group: "claims-approve" },
       },
     );
@@ -307,10 +317,10 @@ export class ClaimsApi {
     if (ids.some((value) => value.includes(","))) {
       throw new TrendyolRequestError("`claimItemIds` entries must not contain a comma");
     }
-    assertText(description, "description");
+    assertString(description, "description");
     if (description.length > CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH) {
       throw new TrendyolRequestError(
-        `\`description\` must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters`,
+        `\`description\` must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters (UTF-16 units)`,
       );
     }
     if (!Array.isArray(files)) throw new TrendyolRequestError("`files` must be an array");
@@ -319,10 +329,12 @@ export class ClaimsApi {
     form.append("claimItemIdList", ids.join(","));
     form.append("description", description);
     for (const file of files) {
-      if (!(file instanceof Blob)) throw new TrendyolRequestError("`files` must hold File objects");
+      if (!(file instanceof Blob)) throw new TrendyolRequestError("`files` must hold File or Blob");
       if (file.size > CLAIM_ISSUE_FILE_MAX_BYTES) {
         throw new TrendyolRequestError("Each file must be at most 5 MB");
       }
+      // Open point: the reference names the part `files` (an array of binaries); the part name is unverified
+      // on stage (docs/endpoints.md, Claims).
       form.append("files", file, file instanceof File ? file.name : "file");
     }
     await this.#client.post(
@@ -330,7 +342,7 @@ export class ClaimsApi {
         sellerId: this.#client.sellerId,
         claimId: segment,
       }),
-      { form, ...signalOption(options.signal), pacing: { group: "claims-issue" } },
+      { form, ...callOptions(options), pacing: { group: "claims-issue" } },
     );
   }
 

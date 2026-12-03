@@ -1,3 +1,4 @@
+import type { WriteCallOptions } from "./claims.ts";
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 import {
@@ -82,7 +83,7 @@ export class QuestionsApi {
   }
 
   /**
-   * Answers a question. `text` must be 10 to 2000 characters; Trendyol reviews it before publishing. Not
+   * Answers a question. `text` must be 10 to 2000 characters (UTF-16 units); Trendyol reviews it before publishing. Not
    * retried on 5xx or network errors: if the error has `outcomeUnknown`, read the question back before
    * answering again.
    * @experimental Not verified against stage yet (ADR-0008).
@@ -90,7 +91,7 @@ export class QuestionsApi {
   async answerQuestion(
     questionId: string | number,
     text: string,
-    options: { signal?: AbortSignal } = {},
+    options: WriteCallOptions = {},
   ): Promise<void> {
     const path = buildPath(
       "qna/sellers/{sellerId}/questions/{id}/answers",
@@ -106,6 +107,7 @@ export class QuestionsApi {
     await this.#client.post(path, {
       body: { text },
       ...(options.signal && { signal: options.signal }),
+      ...(options.retry !== undefined && { retry: options.retry }),
       pacing: { group: "qna-answer" },
     });
   }
