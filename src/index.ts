@@ -57,6 +57,7 @@ export {
 } from "./client.ts";
 export type { DateWindow } from "./dates.ts";
 export { DAY_MS, MAX_LOOKBACK_DAYS, orderDateToUtc } from "./dates.ts";
+export type { EndpointKind, WriteOptions } from "./endpoint.ts";
 export type { TrendyolErrorCode } from "./errors.ts";
 export {
   TrendyolApiError,

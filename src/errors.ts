@@ -136,9 +136,15 @@ export class TrendyolRedirectError extends TrendyolError {
 
 export class TrendyolResponseTooLargeError extends TrendyolError {
   override name = "TrendyolResponseTooLargeError";
+  /**
+   * True when a write endpoint's response was refused before its status could be trusted: the server may
+   * already have applied the write. Reconcile by reading back. Always false for reads.
+   */
+  readonly outcomeUnknown: boolean;
 
-  constructor(maxBytes: number) {
+  constructor(maxBytes: number, options: { outcomeUnknown?: boolean } = {}) {
     super("response_too_large", `Trendyol API response exceeded the ${maxBytes} byte limit`);
+    this.outcomeUnknown = options.outcomeUnknown ?? false;
   }
 }
 
