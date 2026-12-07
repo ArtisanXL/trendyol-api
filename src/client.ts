@@ -1,10 +1,12 @@
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
 import { MAX_LOOKBACK_DAYS } from "./dates.ts";
+import { type CallInput, type CallOptions, type Endpoint, EXECUTE } from "./endpoint.ts";
 import {
   TrendyolApiError,
   TrendyolConfigError,
   TrendyolForbiddenError,
+  TrendyolMalformedResponseError,
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRedirectError,
@@ -17,7 +19,7 @@ import { FinanceApi } from "./finance.ts";
 import { InvoicesApi } from "./invoices.ts";
 import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
-import { assertSafePath } from "./path.ts";
+import { assertSafePath, buildPath } from "./path.ts";
 import { ProductsApi } from "./products.ts";
 import { QuestionsApi } from "./questions.ts";
 import {
@@ -27,6 +29,7 @@ import {
   isPacingGroup,
   isPacingTier,
   Pacer,
+  type PacingGroup,
   type PacingOptions,
   type PacingSpec,
   type PacingWindow,
@@ -117,7 +120,10 @@ export interface RequestOptions {
   /** Extra headers. Must not set `Authorization`, `User-Agent` or `Content-Type`. */
   headers?: Record<string, string>;
   signal?: AbortSignal;
-  /** Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`. */
+  /**
+   * Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`.
+   * @deprecated Declare it on the endpoint (`defineEndpoint`). Removed with the endpoint migration.
+   */
   minIntervalMs?: number;
   /**
    * Service-group pacing; when set, it replaces the default per-endpoint window. Pass
@@ -126,8 +132,8 @@ export interface RequestOptions {
    */
   pacing?: PacingSpec | readonly PacingSpec[] | EndpointPacing;
   /**
-   * Key of the default per-endpoint window. Pass the path template, not the resolved path, so per-id paths
-   * do not grow the pacer's map. Defaults to the resolved path.
+   * Key of the default per-endpoint window. Defaults to the resolved path.
+   * @deprecated Declared endpoints key the window by their path template. Removed with the endpoint migration.
    */
   pacingKey?: string;
   /** `false` disables the 429 retry for this call, so the first 429 throws `TrendyolRateLimitError`. */
@@ -144,6 +150,26 @@ function assertKnownPacingGroups(pacing: RequestOptions["pacing"]): void {
       throw new TrendyolConfigError(`Unknown pacing group \`${String(group)}\``);
     }
   }
+}
+
+/** One prepared call, handed to `#send` by the raw front door and by the endpoint executor. */
+interface SendPlan {
+  method: HttpMethod;
+  url: string;
+  /** Caller headers, already checked against the protected set. */
+  headers: Record<string, string> | undefined;
+  body: unknown;
+  form: FormData | undefined;
+  windows: PacingWindow[];
+  /** A lost response leaves the outcome unknown. */
+  isWrite: boolean;
+  signal?: AbortSignal;
+  maxRetries: number;
+}
+
+function toSpecs(pacing: PacingGroup | readonly PacingGroup[]): PacingSpec[] {
+  const groups: readonly PacingGroup[] = Array.isArray(pacing) ? pacing : [pacing as PacingGroup];
+  return groups.map((group) => ({ group }));
 }
 
 export class TrendyolClient {
@@ -250,50 +276,119 @@ export class TrendyolClient {
     return this.#now();
   }
 
+  /**
+   * Raw front door. The verb decides the kind (`GET` is a read, anything else a write) and the default
+   * pacing key is the resolved path. Declared endpoints (`defineEndpoint`) choose both explicitly.
+   */
   async request<T = unknown>(
     method: HttpMethod,
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
     const url = this.#buildUrl(path, options.query);
-    const forbidden = protectedHeader(options.headers);
+    this.#assertCallInput(options.headers, options.body, options.form);
+    assertKnownPacingGroups(options.pacing);
+    const pacingKey = options.pacingKey ?? `${method} ${new URL(url).pathname}`;
+    const payload = await this.#send({
+      method,
+      url,
+      headers: options.headers,
+      body: options.body,
+      form: options.form,
+      windows: this.#windowsFor(pacingKey, options.pacing, options.minIntervalMs),
+      isWrite: method !== "GET",
+      ...(options.signal && { signal: options.signal }),
+      maxRetries: options.retry === false ? 0 : this.#maxRetries,
+    });
+    return payload as T;
+  }
+
+  /**
+   * Executor behind `callEndpoint`. Symbol-keyed so it stays out of the public API.
+   * @internal
+   */
+  async [EXECUTE]<P extends string, Out>(
+    endpoint: Endpoint<P, Out>,
+    input: CallInput<P>,
+    options: CallOptions = {},
+  ): Promise<Out> {
+    const params = { ...(input.params as Record<string, string | number> | undefined) };
+    const path = buildPath(
+      endpoint.path,
+      { ...params, sellerId: this.sellerId },
+      endpoint.numeric as readonly string[] | undefined,
+    );
+    const url = this.#buildUrl(path, input.query);
+    const headers = { ...endpoint.headers?.({ sellerId: this.sellerId }), ...input.headers };
+    this.#assertCallInput(headers, input.body, input.form);
+    const pacing = endpoint.pacing === ENDPOINT_PACING ? undefined : toSpecs(endpoint.pacing);
+    const payload = await this.#send({
+      method: endpoint.method,
+      url,
+      headers,
+      body: input.body,
+      form: input.form,
+      // The key is the template, so per-id paths share one window and the pacer's map cannot grow.
+      windows: this.#windowsFor(
+        `${endpoint.method} ${endpoint.path}`,
+        pacing,
+        endpoint.minIntervalMs,
+      ),
+      isWrite: endpoint.kind === "write",
+      ...(options.signal && { signal: options.signal }),
+      maxRetries: options.retry === false ? 0 : this.#maxRetries,
+    });
+    const response = endpoint.response;
+    if (response.mode === "none") return undefined as Out;
+    if (response.mode === "raw") return response.parse(payload);
+    const parsed = response.schema.safeParse(payload);
+    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    return parsed.data;
+  }
+
+  #assertCallInput(
+    headers: Record<string, string> | undefined,
+    body: unknown,
+    form: FormData | undefined,
+  ): void {
+    const forbidden = protectedHeader(headers);
     if (forbidden) {
       throw new TrendyolRequestError(`\`headers\` must not set ${forbidden}`);
     }
-    if (options.body !== undefined && options.form !== undefined) {
+    if (body !== undefined && form !== undefined) {
       throw new TrendyolRequestError("Pass either `body` or `form`, not both");
     }
-    assertKnownPacingGroups(options.pacing);
-    const isWrite = method !== "GET";
-    const maxRetries = options.retry === false ? 0 : this.#maxRetries;
-    const pacingKey = options.pacingKey ?? `${method} ${new URL(url).pathname}`;
-    const windows = this.#windowsFor(pacingKey, options);
+  }
+
+  /** Sends one prepared call: pacing, timeout, redirect refusal, 429 backoff, size cap and error mapping. */
+  async #send(plan: SendPlan): Promise<unknown> {
+    const { method, url, windows, isWrite, maxRetries } = plan;
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...this.#defaultHeaders,
-      ...options.headers,
+      ...plan.headers,
       Authorization: this.#authorization,
       "User-Agent": this.#userAgent,
     };
     let body: string | FormData | undefined;
-    if (options.form !== undefined) {
-      body = options.form;
-    } else if (options.body !== undefined) {
+    if (plan.form !== undefined) {
+      body = plan.form;
+    } else if (plan.body !== undefined) {
       headers["Content-Type"] = "application/json";
-      body = JSON.stringify(options.body);
+      body = JSON.stringify(plan.body);
     }
 
     for (let retry = 0; ; retry++) {
-      options.signal?.throwIfAborted();
+      plan.signal?.throwIfAborted();
       for (const window of windows) {
         await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs);
       }
-      options.signal?.throwIfAborted();
+      plan.signal?.throwIfAborted();
 
       const timeout = AbortSignal.timeout(this.#timeoutMs);
-      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const signal = plan.signal ? AbortSignal.any([plan.signal, timeout]) : timeout;
       const failure = (error: unknown): unknown => {
-        if (options.signal?.aborted) return error;
+        if (plan.signal?.aborted) return error;
         if (timeout.aborted) {
           return new TrendyolTimeoutError(this.#timeoutMs, { outcomeUnknown: isWrite });
         }
@@ -332,7 +427,8 @@ export class TrendyolClient {
 
       let payload: unknown;
       try {
-        payload = await this.#readBody(response);
+        // Only a 2xx write may already have happened; a refused 429 or 4xx proves the write did not apply.
+        payload = await this.#readBody(response, isWrite && response.ok);
       } catch (error) {
         throw error instanceof TrendyolResponseTooLargeError ? error : failure(error);
       }
@@ -344,7 +440,7 @@ export class TrendyolClient {
         if (response.status === 429) throw new TrendyolRateLimitError(init);
         throw new TrendyolApiError(init);
       }
-      return payload as T;
+      return payload;
     }
   }
 
@@ -375,20 +471,18 @@ export class TrendyolClient {
     return this.request<T>("DELETE", path, options);
   }
 
-  #windowsFor(pacingKey: string, options: RequestOptions): PacingWindow[] {
+  #windowsFor(
+    pacingKey: string,
+    pacing: RequestOptions["pacing"],
+    minIntervalMs: number | undefined,
+  ): PacingWindow[] {
     if (!this.#pacer) return [];
-    if (options.pacing === undefined || options.pacing === ENDPOINT_PACING) {
+    if (pacing === undefined || pacing === ENDPOINT_PACING) {
       return this.#defaultRateLimit
-        ? [
-            {
-              key: pacingKey,
-              rateLimit: this.#defaultRateLimit,
-              minIntervalMs: options.minIntervalMs,
-            },
-          ]
+        ? [{ key: pacingKey, rateLimit: this.#defaultRateLimit, minIntervalMs }]
         : [];
     }
-    const specs = Array.isArray(options.pacing) ? options.pacing : [options.pacing];
+    const specs = Array.isArray(pacing) ? pacing : [pacing];
     const windows: PacingWindow[] = [];
     for (const spec of specs as readonly PacingSpec[]) {
       const rateLimit = resolvePacingLimit(spec, this.#pacing);
@@ -397,7 +491,7 @@ export class TrendyolClient {
         windows.push({
           key: spec.group,
           rateLimit,
-          minIntervalMs: windows.length === 0 ? options.minIntervalMs : undefined,
+          minIntervalMs: windows.length === 0 ? minIntervalMs : undefined,
         });
       }
     }
@@ -423,11 +517,11 @@ export class TrendyolClient {
     );
   }
 
-  async #readBody(response: Response): Promise<unknown> {
+  async #readBody(response: Response, outcomeUnknown: boolean): Promise<unknown> {
     const declared = Number(response.headers.get("content-length"));
     if (declared > this.#maxResponseBytes) {
       await discard(response);
-      throw new TrendyolResponseTooLargeError(this.#maxResponseBytes);
+      throw new TrendyolResponseTooLargeError(this.#maxResponseBytes, { outcomeUnknown });
     }
     const reader = response.body?.getReader();
     if (!reader) return undefined;
@@ -440,7 +534,9 @@ export class TrendyolClient {
       total += value.byteLength;
       if (total > this.#maxResponseBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new TrendyolResponseTooLargeError(this.#maxResponseBytes);
+        throw new TrendyolResponseTooLargeError(this.#maxResponseBytes, {
+          outcomeUnknown,
+        });
       }
       chunks.push(value);
     }

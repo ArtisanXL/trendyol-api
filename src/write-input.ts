@@ -1,5 +1,6 @@
-/** Options every write method accepts. */
-export type WriteOptions = { signal?: AbortSignal; retry?: boolean };
+import type { WriteOptions } from "./endpoint.ts";
+
+export type { WriteOptions } from "./endpoint.ts";
 
 export function signalOption(signal: AbortSignal | undefined): { signal?: AbortSignal } {
   return signal ? { signal } : {};

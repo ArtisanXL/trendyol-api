@@ -1,9 +1,26 @@
+import * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError } from "./errors.ts";
+import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
 import { optional, parseInput, pattern } from "./input.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { TrendyolSellerAddresses, type TrendyolWebhook } from "./seller-schemas.ts";
 
 const STOREFRONT_CODE_PATTERN = /^[A-Z]{2}$/;
+
+const GET_ADDRESSES = defineEndpoint({
+  method: "GET",
+  path: "sellers/{sellerId}/addresses",
+  kind: "read",
+  // Trendyol documents no service group for this read: the per-endpoint window is intentional.
+  pacing: ENDPOINT_PACING,
+  // An empty or `null` body (no addresses) reads as an empty result, not as a malformed response.
+  response: json(
+    z.pipe(
+      z.transform((payload) => payload ?? undefined),
+      z.prefault(TrendyolSellerAddresses, {}),
+    ),
+  ),
+});
 
 export interface SellerAddressesOptions {
   /** Two-letter country code of the storefront, for example `TR` (the default) or `AZ`. */
@@ -26,12 +43,9 @@ export class SellerApi {
       storefrontCode,
       "storefrontCode",
     );
-    const payload = await this.#client.get(`sellers/${this.#client.sellerId}/addresses`, {
+    return callEndpoint(this.#client, GET_ADDRESSES, {
       ...(storefrontCode !== undefined && { headers: { storeFrontCode: storefrontCode } }),
     });
-    const parsed = TrendyolSellerAddresses.safeParse(payload ?? {});
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
   }
 
   /**

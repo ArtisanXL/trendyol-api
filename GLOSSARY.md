@@ -18,6 +18,14 @@ _Avoid_: Plan, quota level
 A set of endpoints that share one rate limit in Trendyol's published limits.
 _Avoid_: Rate bucket, endpoint group
 
+**Endpoint declaration**:
+What the client needs to call one Trendyol endpoint: method, path template, kind, pacing and response.
+_Avoid_: Route, operation
+
+**Kind**:
+Whether an endpoint is a read or a write, meaning whether a lost response leaves the outcome unknown. Declared per endpoint; it is not the HTTP verb.
+_Avoid_: Verb, method type
+
 **Stage**:
 Trendyol's test environment, where test orders can be created without touching real customers.
 _Avoid_: Sandbox, staging, test environment
