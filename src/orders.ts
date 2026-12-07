@@ -1,6 +1,6 @@
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
-import { callEndpoint, defineEndpoint, json, noBody, raw } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody, raw, type WriteOptions } from "./endpoint.ts";
 import {
   boolean,
   fail,
@@ -24,7 +24,6 @@ import { parseSplitResult, type TrendyolSplitResult } from "./order-split-schema
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import type { WriteOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -537,12 +536,7 @@ export class OrdersApi {
       costs,
       "costs",
     );
-    await callEndpoint(
-      this.#client,
-      UPDATE_LABOR_COSTS,
-      { params: { packageId }, body: body },
-      options,
-    );
+    await callEndpoint(this.#client, UPDATE_LABOR_COSTS, { params: { packageId }, body }, options);
   }
 
   /**

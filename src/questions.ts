@@ -110,7 +110,7 @@ export class QuestionsApi {
   }
 
   /**
-   * Answers a question. `text` must be 10 to 2000 characters (UTF-16 units); Trendyol reviews it before publishing. Not
+   * Answers a question. `text` must be 10 to 2000 characters (UTF-16 units); Trendyol reviews it before publishing. The text is checked before the id, and both before any request. Not
    * retried on 5xx or network errors: if the error has `outcomeUnknown`, read the question back before
    * answering again.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).

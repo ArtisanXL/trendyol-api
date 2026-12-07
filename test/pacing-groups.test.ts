@@ -188,8 +188,13 @@ function expectedFromDoc(cell: string): string {
 
 const docs = docGroups();
 
-/** The pacing a call hands to the request layer, one entry per HTTP request it makes. */
-async function pacingsOf(call: Call): Promise<unknown[]> {
+interface Captured {
+  pacings: unknown[];
+  /** `METHOD path-template kind` of every declared endpoint the call reached. */
+  declarations: string[];
+}
+
+async function capture(call: Call): Promise<Captured> {
   const client = new TrendyolClient({
     sellerId: 12345,
     apiKey: "k",
@@ -198,6 +203,7 @@ async function pacingsOf(call: Call): Promise<unknown[]> {
     sleep: async () => {},
   });
   const seen: unknown[] = [];
+  const declarations: string[] = [];
   vi.spyOn(client, "request").mockImplementation(async (_method, _path, options) => {
     seen.push(options?.pacing);
     throw new Error("stop after capture");
@@ -205,6 +211,7 @@ async function pacingsOf(call: Call): Promise<unknown[]> {
   // Declared endpoints reach the client through the executor; record the declaration's pacing.
   vi.spyOn(client, EXECUTE).mockImplementation(async (endpoint) => {
     const { pacing } = endpoint;
+    declarations.push(`${endpoint.method} ${endpoint.path} ${endpoint.kind}`);
     seen.push(
       pacing === ENDPOINT_PACING
         ? pacing
@@ -215,8 +222,64 @@ async function pacingsOf(call: Call): Promise<unknown[]> {
     throw new Error("stop after capture");
   });
   await call(client, new StageApi(client)).catch(() => {});
-  return seen;
+  return { pacings: seen, declarations };
 }
+
+/** The pacing a call hands to the request layer, one entry per HTTP request it makes. */
+async function pacingsOf(call: Call): Promise<unknown[]> {
+  return (await capture(call)).pacings;
+}
+
+/**
+ * Method, path template and kind of every order-side declaration, written out so a declaration cannot
+ * change silently. `getCommonLabel` is a GET that is a read; the splits are writes on four paths.
+ */
+const P = "order/sellers/{sellerId}/shipment-packages/{packageId}";
+const L = "sellers/{sellerId}/common-label/{cargoTrackingNumber}";
+const ORDER_SIDE_DECLARATIONS: Record<string, string> = {
+  updatePackageStatus: `PUT ${P} write`,
+  cancelOrderPackageItem: `PUT ${P}/items/unsupplied write`,
+  updateBoxInfo: `PUT ${P}/box-info write`,
+  changeCargoProvider: `PUT ${P}/cargo-providers write`,
+  updateWarehouse: `PUT ${P}/warehouse write`,
+  updateLaborCosts: `PUT ${P}/labor-costs write`,
+  createCommonLabel: `POST ${L} write`,
+  getCommonLabel: `GET ${L} read`,
+  splitShipmentPackage: `POST ${P}/split write`,
+  multiSplitShipmentPackage: `POST ${P}/multi-split write`,
+  splitShipmentPackageByQuantity: `POST ${P}/split-packages write`,
+  splitMultiPackagesByQuantity: `POST ${P}/quantity-split write`,
+  deliveredByService: `PUT ${P}/delivered-by-service write`,
+  processAlternativeDelivery: `PUT ${P}/alternative-delivery write`,
+  manualDeliverByPackageId: `PUT ${P}/manual-deliver write`,
+  manualReturnByPackageId: `PUT ${P}/manual-return write`,
+  manualDeliverByTrackingNumber:
+    "PUT order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber} write",
+  manualReturnByTrackingNumber:
+    "PUT order/sellers/{sellerId}/manual-return/{cargoTrackingNumber} write",
+  createClaim: "POST order/sellers/{sellerId}/claims/create write",
+  approveClaimLineItems: "PUT order/sellers/{sellerId}/claims/{claimId}/items/approve write",
+  createClaimIssue: "POST order/sellers/{sellerId}/claims/{claimId}/issue write",
+  sendInvoiceLink: "POST sellers/{sellerId}/seller-invoice-links write",
+  deleteInvoiceLink: "POST sellers/{sellerId}/seller-invoice-links/delete write",
+  uploadInvoiceFile: "POST sellers/{sellerId}/seller-invoice-file write",
+  getQuestions: "GET qna/sellers/{sellerId}/questions/filter read",
+  getQuestionById: "GET qna/sellers/{sellerId}/questions/{id} read",
+  answerQuestion: "POST qna/sellers/{sellerId}/questions/{id}/answers write",
+  createTestOrder: "POST test/order/orders/core write",
+  updateTestOrderStatus:
+    "PUT test/order/sellers/{sellerId}/shipment-packages/{packageId}/status write",
+  updateTestClaimToWaitingInAction:
+    "PUT test/order/sellers/{sellerId}/claims/waiting-in-action write",
+};
+
+describe("order-side declarations", () => {
+  it.each(Object.entries(ORDER_SIDE_DECLARATIONS))("%s", async (op, expected) => {
+    const call = CALLS.find(([name]) => name === op)?.[1];
+    if (!call) throw new Error(`no CALLS entry for ${op}`);
+    expect((await capture(call)).declarations).toEqual([expected]);
+  });
+});
 
 describe("pacing group of every paced method", () => {
   it("reads the group table from docs/endpoints.md", () => {

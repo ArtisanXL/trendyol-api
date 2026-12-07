@@ -489,6 +489,20 @@ describe("questions.getQuestionById", () => {
 });
 
 describe("questions.answerQuestion", () => {
+  it("checks the text before the id, and both before any request", async () => {
+    const { client, requests } = make();
+    const both = await client.questions.answerQuestion("..", "short").catch((e) => e);
+    expect(both).toBeInstanceOf(TrendyolRequestError);
+    expect(both.message).toContain("text");
+    await expect(client.questions.answerQuestion("..", "x".repeat(10))).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    await expect(client.questions.answerQuestion(1, "short")).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    expect(requests).toHaveLength(0);
+  });
+
   it("posts the text, whatever the 200 body is", async () => {
     for (const body of [answerAcceptedObject, answerAcceptedText]) {
       const { client, requests } = make(() => json(body));

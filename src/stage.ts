@@ -3,7 +3,7 @@
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
 import { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
   boolean,
@@ -20,7 +20,6 @@ import {
 } from "./input.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
-import type { WriteOptions } from "./write-input.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 

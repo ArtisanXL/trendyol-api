@@ -7,7 +7,7 @@ import {
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
-import { callEndpoint, defineEndpoint, json, noBody } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   blob,
   boolean,
@@ -35,7 +35,6 @@ import {
   pagedListing,
 } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import type { WriteOptions } from "./write-input.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 

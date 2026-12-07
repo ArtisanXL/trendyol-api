@@ -1,5 +1,5 @@
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, noBody } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   bytes,
   fail,
@@ -13,7 +13,6 @@ import {
   string,
 } from "./input.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import type { WriteOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
 export const INVOICE_FILE_MAX_BYTES = 10 * 1024 * 1024;
