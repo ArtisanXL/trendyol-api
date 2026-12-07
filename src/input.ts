@@ -66,12 +66,13 @@ export const nonEmptyString =
 
 /**
  * An id given as a string or a whole number (safe integer range), returned as a trimmed, non-empty string.
- * Whitespace-only strings are refused.
+ * Whitespace-only strings and the string `NaN` (what `String(NaN)` produces) are refused.
  */
 export const trimmedId: Rule<string> = (value, path) => {
   const trimmed =
     typeof value === "string" ? value.trim() : Number.isSafeInteger(value) ? String(value) : "";
-  if (trimmed === "") fail(path, "must be a non-empty string or a whole number");
+  if (trimmed === "" || trimmed === "NaN")
+    fail(path, "must be a non-empty string or a whole number");
   return trimmed;
 };
 

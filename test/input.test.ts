@@ -124,7 +124,19 @@ describe("input rules: strings and ids", () => {
   it("trimmedId trims strings, stringifies whole numbers and refuses the rest", () => {
     expect(parseInput(trimmedId, " 42 ", "x")).toBe("42");
     expect(parseInput(trimmedId, 42, "x")).toBe("42");
-    for (const value of ["", "  ", Number.NaN, 1.5, 2 ** 60, null, undefined, {}, true]) {
+    for (const value of [
+      "",
+      "  ",
+      "NaN",
+      " NaN ",
+      Number.NaN,
+      1.5,
+      2 ** 60,
+      null,
+      undefined,
+      {},
+      true,
+    ]) {
       expect(messageOf(() => parseInput(trimmedId, value, "x"))).toBe(
         "`x` must be a non-empty string or a whole number",
       );
@@ -339,5 +351,30 @@ describe("domain modules use the input module for lists and items", () => {
         }),
       ),
     ).toBe("`input.files[0]` must be at most 5 MB");
+  });
+
+  it("refuses the string NaN and padded blanks as claim item and payment order ids", async () => {
+    const { client, requests } = make();
+    for (const ids of [["NaN"], [" NaN "], ["  "]]) {
+      await messageFrom(client.claims.approveClaimLineItems("1", ids));
+      await messageFrom(
+        client.claims.createClaimIssue("1", {
+          claimIssueReasonId: 1,
+          claimItemIds: ids,
+          description: "d",
+        }),
+      );
+    }
+    expect(
+      await messageFrom(
+        Promise.resolve().then(() =>
+          client.finance.getSettlements(
+            { transactionType: "Sale", paymentOrderId: "NaN" },
+            { page: 0, size: 500 },
+          ),
+        ),
+      ),
+    ).toBe("`paymentOrderId` must be a non-empty string or a whole number");
+    expect(requests).toHaveLength(0);
   });
 });
