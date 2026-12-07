@@ -399,9 +399,10 @@ export class ProductsApi {
   }
 
   /**
-   * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items (documented; stage processed 1001 on 2026-12-07, so it does not enforce it). Items keep only `barcode` and `archived`:
+   * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items (documented; stage processed 1001 on 2026-12-07, no server cap was
+   * observed). Items keep only `barcode` and `archived`:
    * unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Archive and un-archive both succeeded on stage (2026-12-03 and 2026-12-07; ADR-0008).
    */
   async archiveProducts(
     items: readonly ArchiveItem[],

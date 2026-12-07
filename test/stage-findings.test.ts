@@ -30,8 +30,9 @@ import {
 import { PNG_BYTES } from "./fixtures/order-writes.ts";
 
 // Stage answers of 2026-12-07 (issues #37, #38, #39), replayed through the real methods. The library does
-// not enforce any of these server rules (ADR-0003): each call below reaches the wire and the typed error
-// carries the status and the parsed body.
+// not enforce any of these server rules (ADR-0003): the calls in the table and the createClaim loop reach the
+// wire, and the typed error carries the status and the parsed body. The strict-`params` test is the one
+// case that is refused locally, before any request.
 
 const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
 
@@ -53,13 +54,27 @@ function make(respond: Parameters<typeof createRecordingFetch>[0]) {
   return { client, ...recorder };
 }
 
+const PRODUCTS = "https://apigw.trendyol.com/integration/product/sellers/12345";
+const SELLER_INVOICES = "https://apigw.trendyol.com/integration/sellers/12345";
+const CLAIMS_CREATE = "https://apigw.trendyol.com/integration/order/sellers/12345/claims/create";
 const LINK = "https://example.com/invoice.pdf";
 const claimInput = {
   orderNumber: "ORD-1",
   claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }],
 };
 
-type Case = [string, (c: TrendyolClient) => Promise<unknown>, number, unknown];
+type Case = [
+  name: string,
+  call: (c: TrendyolClient) => Promise<unknown>,
+  status: number,
+  body: unknown,
+  method: string,
+  url: string,
+];
+
+const ORDERS = "https://apigw.trendyol.com/integration/order/sellers/12345";
+const PKG = `${ORDERS}/shipment-packages/7`;
+const CLAIMS = `${ORDERS}/claims`;
 
 const refusals: Case[] = [
   [
@@ -67,24 +82,32 @@ const refusals: Case[] = [
     (c) => c.orders.splitPackageByLines(7, [[1, 2]]),
     400,
     stageSplitSamePackage,
+    "POST",
+    `${PKG}/split`,
   ],
   [
     "split: line id repeated across groups",
     (c) => c.orders.splitPackageByLines(7, [[1], [1, 2]]),
     400,
     stageSplitRecurringLineIds,
+    "POST",
+    `${PKG}/multi-split`,
   ],
   [
     "split: package not splittable",
     (c) => c.orders.splitPackageByLines(7, [[1], [2]]),
     400,
     stageSplitNotAvailable,
+    "POST",
+    `${PKG}/multi-split`,
   ],
   [
-    "split: unknown line id",
+    "split: unknown line id on multi-split",
     (c) => c.orders.splitPackageByLines(7, [[9], [8]]),
     404,
     stageSplitUnknownLine,
+    "POST",
+    `${PKG}/multi-split`,
   ],
   [
     "quantity split: quantity above the line",
@@ -92,18 +115,24 @@ const refusals: Case[] = [
       c.orders.splitPackageByQuantity(7, { lineQuantities: [{ lineId: 1, quantities: [500] }] }),
     400,
     stageSplitSamePackage,
+    "POST",
+    `${PKG}/quantity-split`,
   ],
   [
     "quantity split: unknown line id",
     (c) => c.orders.splitPackageByQuantity(7, { lineQuantities: [{ lineId: 9, quantities: [1] }] }),
     400,
     stageSplitLineIdEmpty,
+    "POST",
+    `${PKG}/quantity-split`,
   ],
   [
     "labor costs: category not eligible",
     (c) => c.orders.updateLaborCosts(7, [{ orderLineId: 1, laborCostPerItem: 2 }]),
     400,
     stageLaborCostNotEligible,
+    "PUT",
+    `${PKG}/labor-costs`,
   ],
   [
     "alternative delivery: digitalCode on a physical package",
@@ -115,61 +144,56 @@ const refusals: Case[] = [
       }),
     400,
     stageDigitalBusinessUnit,
+    "PUT",
+    `${PKG}/alternative-delivery`,
   ],
   [
     "manual deliver: shipped under six hours ago",
     (c) => c.orders.manualDeliverByPackageId(7),
     400,
     stageManualDeliverTooEarly,
+    "PUT",
+    `${PKG}/manual-deliver`,
   ],
   [
     "manual deliver by tracking number: wrong status",
     (c) => c.orders.manualDeliverByTrackingNumber("7260000000000001"),
     400,
     stageManualDeliverStatus,
+    "PUT",
+    `${ORDERS}/manual-deliver/7260000000000001`,
   ],
   [
     "cargo provider: TEX cannot carry the package",
     (c) => c.orders.changeCargoProvider(7, "TEXMP"),
     409,
     stageCargoProviderTex,
+    "PUT",
+    `${PKG}/cargo-providers`,
   ],
   [
     "invoice link: package already has a link",
     (c) => c.invoices.sendInvoiceLink({ shipmentPackageId: 7, invoiceLink: LINK }),
     409,
     stageInvoiceLinkExists,
+    "POST",
+    `${SELLER_INVOICES}/seller-invoice-links`,
   ],
   [
     "invoice link: link already used",
     (c) => c.invoices.sendInvoiceLink({ shipmentPackageId: 7, invoiceLink: LINK }),
     400,
     stageInvoiceLinkUsed,
+    "POST",
+    `${SELLER_INVOICES}/seller-invoice-links`,
   ],
   [
     "common label: package status not valid",
     (c) => c.orders.createCommonLabel("7260000000000001"),
     400,
     stageLabelPackageStatusNotValid,
-  ],
-  [
-    "claim: shipmentCompanyId missing",
-    (c) => c.claims.createClaim(claimInput),
-    400,
-    stageClaimShipmentCompanyInvalid,
-  ],
-  ["claim: unknown reason", (c) => c.claims.createClaim(claimInput), 404, stageClaimReasonNotFound],
-  [
-    "claim: line not claimable",
-    (c) => c.claims.createClaim(claimInput),
-    400,
-    stageClaimNotClaimable,
-  ],
-  [
-    "claim: quantity above the ordered one",
-    (c) => c.claims.createClaim(claimInput),
-    400,
-    stageClaimQuantityExceeded,
+    "POST",
+    `${SELLER_INVOICES}/common-label/7260000000000001`,
   ],
   [
     "claim issue: reason 1651 is always refused",
@@ -181,17 +205,21 @@ const refusals: Case[] = [
       }),
     400,
     stageClaimRequestFailed,
+    "POST",
+    `${CLAIMS}/c/issue`,
   ],
   [
-    "claim issue: reason 1651 without a description or file",
+    "claim issue: unknown reason is a 404",
     (c) =>
       c.claims.createClaimIssue("c", {
-        claimIssueReasonId: 1651,
+        claimIssueReasonId: 9999,
         claimItemIds: ["i"],
-        description: "",
+        description: "d",
       }),
     404,
     stageClaimRequestFailed,
+    "POST",
+    `${CLAIMS}/c/issue`,
   ],
   [
     "approve: 1001 entries are not capped locally",
@@ -202,29 +230,61 @@ const refusals: Case[] = [
       ),
     500,
     stageClaimRequestFailed,
+    "PUT",
+    `${CLAIMS}/c/items/approve`,
   ],
   [
     "brand: storefront code AZ",
     (c) => c.products.createBrand({ name: "X", images: [PNG_BYTES] }, { storefrontCode: "AZ" }),
     400,
     stageBrandInvalidStorefront,
+    "POST",
+    `${PRODUCTS}/brands`,
   ],
   [
     "update audits without a status",
     (c) => c.products.getUpdateAudits(5001),
     500,
     stageUpdateAuditsNoStatus,
+    "GET",
+    `${PRODUCTS}/products/5001/update-audits`,
   ],
 ];
 
+const createClaimRefusals: [status: number, body: unknown][] = [
+  [400, stageClaimShipmentCompanyInvalid],
+  [404, stageClaimReasonNotFound],
+  [400, stageClaimNotClaimable],
+  [400, stageClaimQuantityExceeded],
+];
+
 describe("stage answers of 2026-12-07 replayed through the methods", () => {
-  it.each(refusals)("%s", async (_name, call, status, body) => {
+  it.each(refusals)("%s", async (_name, call, status, body, method, url) => {
     const { client, requests } = make(() => json(body, status));
     const error = await call(client).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TrendyolApiError);
     expect((error as TrendyolApiError).status).toBe(status);
     expect((error as TrendyolApiError).body).toEqual(body);
     expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe(method);
+    expect(requests[0]?.url).toBe(url);
+  });
+
+  it("getUpdateAudits sends no status filter unless asked", async () => {
+    const { client, requests } = make(() => json(stageUpdateAuditsNoStatus, 500));
+    await client.products.getUpdateAudits(5001).catch(() => undefined);
+    expect(new URL(requests[0]?.url ?? "").searchParams.has("status")).toBe(false);
+  });
+
+  it("createClaim maps every refusal to a typed error with the status and body", async () => {
+    for (const [status, body] of createClaimRefusals) {
+      const { client, requests } = make(() => json(body, status));
+      const error = await client.claims.createClaim(claimInput).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolApiError);
+      expect((error as TrendyolApiError).status).toBe(status);
+      expect((error as TrendyolApiError).body).toEqual(body);
+      expect(requests[0]).toMatchObject({ method: "POST", url: CLAIMS_CREATE });
+    }
   });
 
   it("sends a duplicate line id across groups and a 1001-entry approve list unchanged", async () => {

@@ -484,8 +484,8 @@ export class OrdersApi {
    * allows one change per package every 5 minutes (409, error code RTE003), even to the same provider.
    * Stage (2026-12-07): `TEXMP` answers 409 `CPE007` (the package cannot travel with Trendyol Express
    * Marketplace); a package in a status that does not allow a change answers 400
-   * `shipment.package.update.provider.statusnoteligible`.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * `shipment.package.update.provider.statusnoteligible`. `ARASMP` answered 200 several times (2026-12-03 and
+   * 2026-12-07); stage-checked (ADR-0008).
    */
   async changeCargoProvider(
     packageId: number | string,
@@ -529,7 +529,7 @@ export class OrdersApi {
    * `product.category.is.not.eligible.for.labor.cost.status.invalid` (message "product category is eligible
    * for labor cost"), whatever the package status (Created, Picking, Invoiced, Shipped), the number of
    * lines or the cost. Every stage test-order line comes back in category 626, so no eligible package could
-   * be made and the success path is unverified. An unknown line is a 404.
+   * be made and the success path is unverified. An unknown line is a 404 (2026-12-03).
    * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #38).
    */
   async updateLaborCosts(
@@ -619,7 +619,7 @@ export class OrdersApi {
    * as a limit): a 400 `fulfillment.api.split.is.not.valid.request.generated.the.same.package` comes when
    * ONE group holds every line of the package; several groups that together cover all lines are accepted.
    * A line id repeated across groups is a 400 `fulfillment.api.split.is.not.valid.request.contains.recurring.order.line.item.ids`;
-   * repeated inside one group it is accepted. An unknown line id is a 404 `orders.not.found` (2026-12-03: 500).
+   * repeated inside one group it is accepted. On `/multi-split` an unknown line id is a 404 `orders.not.found` (2026-12-03: 500; `/split` was not tried with one).
    * A package that is not splittable answers 400 `fulfillment.api.split.is.not.valid.shipment.package.not.available.for.split`.
    * Stage-checked on 2026-12-07 (ADR-0008).
    */

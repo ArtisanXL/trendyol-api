@@ -11,9 +11,9 @@ dependency, ESM only.
 > **Status: pre-1.0.** The core client (authentication, retries, pacing, errors, timeouts) and validated
 > reads of products, order packages, claims, finance records, customer questions, catalog and seller
 > reference data are in place. Write methods for products, orders, invoices, claims, questions and
-> webhooks exist and are all marked `@experimental` (ADR-0008): they were written from Trendyol's docs and
-> run against stage on 2026-12-03, but some success paths stage could not show are still open (issues
-> #37, #38, #39). Stage-only test-order endpoints live in a separate `/stage` entry. Anything else can be
+> webhooks exist. They were written from Trendyol's docs and run against stage (2026-12-03 and 2026-12-07);
+> the methods whose success path stage has not shown yet keep `@experimental`, and ADR-0008 lists which ones
+> and why (issues #37, #38, #39). Stage-only test-order endpoints live in a separate `/stage` entry. Anything else can be
 > called with `client.request()`. Minor versions may contain breaking changes before 1.0.
 
 ## Install
@@ -315,17 +315,19 @@ The brand list is alphabetical and holds well over a million brands, so `iterate
 `maxPages` (default 5000); raise it, or search with `getBrandsByName`, for a deliberate full walk.
 Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
 
-## Writing data (`@experimental`)
+## Writing data
 
 Write methods carry `@experimental` until a success path was seen on stage (ADR-0008). Each was written from Trendyol's docs
-and run against stage on 2026-12-03 and 2026-12-07 (`docs/endpoints.md`); the tag is gone where stage showed a success, and
-ADR-0008 lists the methods that keep it and why (#37 products, #38 orders, #39 claims). Input is validated before anything is sent, errors name the field or index and never
+and run against stage on 2026-12-03 and 2026-12-07 (`docs/endpoints.md`); the tag is gone where stage showed a success.
+Some methods keep it (for example `unlockProducts`, `updateContentBulk`, `getUpdateAudits`, `updateLaborCosts`,
+`processAlternativeDelivery`, `createClaimIssue`, webhooks and the stage test-order helpers); ADR-0008 lists them and
+why (#37 products, #38 orders, #39 claims). Input is validated before anything is sent, errors name the field or index and never
 a value, and every write takes `{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and
 retries".
 
 ### Stock and price updates, batch results, buybox (`@experimental`)
 
-These methods ran against stage on 2026-12-03 (`docs/endpoints.md`) and are still experimental (ADR-0008).
+These methods ran against stage on 2026-12-03 (`docs/endpoints.md`) and are still `@experimental` (ADR-0008).
 Input is validated before anything is sent: the documented limits, plus one local rule of ours, `quantity` must be
 a whole number. Prices are sent as given; Trendyol states no order between `listPrice` and `salePrice`.
 
@@ -355,7 +357,10 @@ A write is never retried after a 5xx or a network error (see "Rate limits and re
 back before sending again. Trendyol rejects an identical stock/price request repeated within
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
 
-### Product create and update (`@experimental`)
+### Product create and update
+
+`createProducts` and `updateVariantBulk` dropped `@experimental` on 2026-12-07; the other methods here keep it
+(`updateContentBulk` and `getUpdateAudits` have open items, ADR-0008).
 
 Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
 `title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
@@ -408,7 +413,7 @@ Stage showed that `updateUnapprovedProducts` behaves like a full replace: send `
 missing `attributes`; an item without `description` fails in the batch result. `createProducts` also needs `attributes`. Item failures are data in the batch result. See
 `docs/endpoints.md` for everything stage did and did not confirm.
 
-### Product housekeeping writes (`@experimental`)
+### Product housekeeping writes
 
 `deleteProducts`, `archiveProducts` and `unlockProducts` take `items` of barcodes (`archiveProducts` also
 needs a boolean `archived` per item) and answer a batch id like the other product writes; `createBrand` is
@@ -416,9 +421,9 @@ multipart and answers synchronously. Input is validated before sending and error
 index, never a value. The caps are 100 items for delete and 1000 for unlock (the docs state none, both are our
 own choice) and 1000 for archive (documented). Same retry rules as the other product writes: no retry after a
 5xx or network error (`outcomeUnknown`), `{ retry: false }` turns off the 429 retry. Unlike the create and update writes, items
-keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers a
-second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`, so
-do not chain deletes quickly. `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
+keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers 400
+`batchRequest.recurring.product.delete.not.allowed` for a barcode set that was already sent in an earlier
+delete request (2026-12-07: an exact-set repeat, not a timing rule). `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
 not by a declared type), refuses empty files, and checks no size limit (the docs state none; unverified).
 
 ```ts
@@ -431,16 +436,20 @@ const { brandId } = await client.products.createBrand(
 );
 ```
 
-What stage showed (2026-12-03, details in `docs/endpoints.md`): archive and delete worked and were read back;
-delete refused an approved product even when it was archived and not on sale, and succeeded on a product
-deleted before approval; `unlockProducts` was only seen failing items (no locked product was available);
+What stage showed (details in `docs/endpoints.md`): archive and delete worked and were read back; an approved
+product is deleted only after it was archived (2026-12-07; on 2026-12-03 a 150 s wait was not enough);
+`unlockProducts` still has no verified success path (2026-12-07: the unlock batch of a real locked product
+stays `IN_PROGRESS`), so it keeps `@experimental`; the other housekeeping writes dropped the tag on
+2026-12-07 (`archiveProducts`, `deleteProducts`, `createBrand`).
 `createBrand` needs an image part with an image content type and a file extension, which the client sets from
 the bytes. Read-backs of archive state lag by seconds.
 
-### Order fulfilment writes, invoices and common label (`@experimental`)
+### Order fulfilment writes, invoices and common label
 
-Stage-checked on 2026-12-03 (see `docs/endpoints.md`) except `updateLaborCosts`: only refusals were seen there,
-so its success path is unverified (#38). All of it is still `@experimental` (ADR-0008). Input is
+Stage-checked on 2026-12-03 and 2026-12-07 (see `docs/endpoints.md`). `updateLaborCosts` only ever saw refusals
+(#38), so it keeps `@experimental`, as do the status, cancel, box-info, warehouse and delivered-by-service writes
+and `deleteInvoiceLink` / `uploadInvoiceFile`; `sendInvoiceLink`, `changeCargoProvider`, `createCommonLabel` and
+`getCommonLabel` dropped the tag on 2026-12-07 (ADR-0008). Input is
 validated before anything is sent. Every write resolves with nothing on success and is never retried
 after a 5xx or a network error (see "Rate limits and retries"), only after a 429.
 
@@ -474,7 +483,7 @@ await client.invoices.deleteInvoiceLink({ shipmentPackageId: packageId, customer
 // Common label. There is no documented "not ready" answer: getCommonLabel is a plain read that
 // resolves with [] when `data` is empty and throws TrendyolApiError on 400/404, so poll it yourself.
 await client.orders.createCommonLabel(cargoTrackingNumber); // format defaults to "ZPL"
-const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ label, format }]; stage sends a PDF link as `label`, not ZPL
+const labels = await client.orders.getCommonLabel(cargoTrackingNumber); // [{ label, format }]; label is a ZPL string, format "ZPL" (stage, 2026-12-07)
 ```
 
 `invoiceNumber` and `invoiceDateTime` are only documented for micro export, but stage demanded them for
@@ -484,11 +493,11 @@ a non-Turkish order. On the invoice endpoints `invoiceNumber` must match
 fetch a link is Trendyol's concern). `changeCargoProvider` and `cancelOrderPackageItem` accept codes beyond
 the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are suggestions only).
 
-### Package splits and alternative delivery (`@experimental`)
+### Package splits and alternative delivery
 
-Stage-checked on 2026-12-03 (see `docs/endpoints.md`), except the digital-goods success path, which needs a
-package of the "Digital Goods" business unit that stage did not have. All of it is `@experimental`
-(ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
+Stage-checked on 2026-12-03 and 2026-12-07 (see `docs/endpoints.md`). The split and manual delivery/return methods
+dropped `@experimental` on 2026-12-07; `processAlternativeDelivery` keeps it because the digital-goods success path
+needs a package of the "Digital Goods" business unit that stage cannot make (ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
 
 ```ts
 // Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried. After ANY
@@ -521,10 +530,11 @@ variants are one method. The reference paths `alternative-delivery-digital` and 
 answered 401 on stage, so the guide's paths are used; they are proven on stage only, production behaviour
 of either path family is unchecked. Pass cargo tracking numbers as strings (digits only).
 
-### Claim writes and customer questions (`@experimental`)
+### Claim writes and customer questions
 
-Written from Trendyol's docs and checked against stage on 2026-12-03 (details in `docs/endpoints.md`);
-still `@experimental` (ADR-0008). Question and claim text is customer content: the client never puts
+Written from Trendyol's docs and checked against stage on 2026-12-03 and 2026-12-07 (details in
+`docs/endpoints.md`). `createClaim` and `approveClaimLineItems` dropped `@experimental` on 2026-12-07;
+`createClaimIssue` keeps it (reason 1651 is never accepted) and so do the question writes (ADR-0008). Question and claim text is customer content: the client never puts
 your request text into an error message or URL, and drops `userName` / `customerId` of a question.
 `error.body` is Trendyol's raw response and may echo your input, so do not log it as is. Every write
 method takes `{ signal, retry }`; `retry: false` throws on the first 429 instead of resending.
@@ -578,7 +588,7 @@ answers 400 afterwards); the answer is reviewed before it is published.
 ### Webhooks (`@experimental`)
 
 `client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
-against stage on 2026-12-03 but stay experimental (ADR-0008). The URL must be `https`: a syntactic
+against stage on 2026-12-03 but stay `@experimental` (ADR-0008). The URL must be `https`: a syntactic
 convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
 and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
 the client never puts them in its own error messages, and `list()` drops the callback URL and every
