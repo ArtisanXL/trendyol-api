@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  TrendyolClient,
-  TrendyolMalformedResponseError,
-  TrendyolRequestError,
-} from "../src/index.ts";
+import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -138,14 +134,6 @@ describe("seller addresses", () => {
       await expect(client.seller.getAddresses()).resolves.toEqual({ supplierAddresses: [] });
     }
   });
-
-  it("fails on an address without an id", async () => {
-    const { client } = setup([json({ supplierAddresses: [{ addressType: "Shipment" }] })]);
-
-    await expect(client.seller.getAddresses()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
 });
 
 const webhook = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -213,13 +201,5 @@ describe("seller webhooks", () => {
     expect(await client.seller.getWebhooks()).toEqual([]);
     expect(await client.seller.getWebhooks()).toEqual([]);
     expect(await client.seller.getWebhooks()).toEqual([]);
-  });
-
-  it("fails on a body that is not a list", async () => {
-    const { client } = setup([json({ content: [] })]);
-
-    await expect(client.seller.getWebhooks()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });

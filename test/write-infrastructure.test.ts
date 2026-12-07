@@ -275,6 +275,18 @@ describe("group pacing", () => {
     expect(sleeps).toEqual([1000]);
   });
 
+  it("keys the raw door's default window by the resolved path", async () => {
+    const different = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
+    await different.client.get("/o/1");
+    await different.client.get("/o/2");
+    expect(different.sleeps).toEqual([]);
+
+    const same = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
+    await same.client.get("/o/1");
+    await same.client.get("/o/1");
+    expect(same.sleeps).toEqual([1000]);
+  });
+
   it("rejects bad pacing options", () => {
     expect(() => make(undefined, { pacing: { tier: "1k" as never } })).toThrow(TrendyolConfigError);
     expect(() =>

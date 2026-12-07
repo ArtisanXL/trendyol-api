@@ -285,7 +285,7 @@ export class TrendyolClient {
       headers: options.headers,
       body: options.body,
       form: options.form,
-      windows: this.#windowsFor(pacingKey, options.pacing, undefined),
+      windows: this.#windowsFor(pacingKey, options.pacing),
       isWrite: method !== "GET",
       ...(options.signal && { signal: options.signal }),
       maxRetries: options.retry === false ? 0 : this.#maxRetries,
@@ -464,7 +464,8 @@ export class TrendyolClient {
   #windowsFor(
     pacingKey: string,
     pacing: RequestOptions["pacing"],
-    minIntervalMs: number | undefined,
+    // Only declared endpoints have a minimum interval; raw calls pass none.
+    minIntervalMs?: number,
   ): PacingWindow[] {
     if (!this.#pacer) return [];
     if (pacing === undefined || pacing === ENDPOINT_PACING) {

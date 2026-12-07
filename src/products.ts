@@ -97,7 +97,7 @@ export interface CreateBrandInput {
   images: readonly (Blob | Uint8Array)[];
 }
 
-export interface CreateBrandOptions extends ProductWriteOptions {
+export interface CreateBrandOptions extends WriteOptions {
   /** Header `storeFrontCode`; default `TR`. */
   storefrontCode?: string;
 }
@@ -336,7 +336,7 @@ export class ProductsApi {
    */
   async updatePriceAndInventory(
     items: readonly PriceAndInventoryItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -355,7 +355,7 @@ export class ProductsApi {
    */
   async createProducts(
     items: readonly CreateProductItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -377,7 +377,7 @@ export class ProductsApi {
    */
   async deleteProducts(
     items: readonly BarcodeItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -394,7 +394,7 @@ export class ProductsApi {
    */
   async archiveProducts(
     items: readonly ArchiveItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(this.#client, ARCHIVE_PRODUCTS, { body: archiveBody(items) }, options);
   }
@@ -408,7 +408,7 @@ export class ProductsApi {
    */
   async unlockProducts(
     items: readonly BarcodeItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -465,7 +465,7 @@ export class ProductsApi {
    */
   async updateUnapprovedProducts(
     items: readonly UpdateUnapprovedProductItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -482,7 +482,7 @@ export class ProductsApi {
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(this.#client, UPDATE_CONTENT, { body: updateContentBody(items) }, options);
   }
@@ -493,7 +493,7 @@ export class ProductsApi {
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(this.#client, UPDATE_VARIANT, { body: updateVariantBody(items) }, options);
   }
@@ -504,7 +504,7 @@ export class ProductsApi {
    */
   async updateDeliveryInfoBulk(
     items: readonly UpdateDeliveryInfoItem[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -602,7 +602,7 @@ export class ProductsApi {
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
-    options: ProductWriteOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
     parseInput(list(barcodeRule, { max: BUYBOX_MAX_BARCODES }), barcodes, "barcodes");
     const { buyboxInfo } = await callEndpoint(

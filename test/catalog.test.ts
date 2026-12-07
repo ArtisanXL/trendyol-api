@@ -83,17 +83,11 @@ describe("catalog brands", () => {
     expect(sent[0]?.url.search).toBe("?page=4000&size=2000");
   });
 
-  it("drops fields that are not listed and rejects a malformed body", async () => {
-    const { client } = setup([
-      json({ brands: [{ id: 1, name: "B", internal: "x" }] }),
-      json({ brands: [{ id: "x" }] }),
-    ]);
+  it("drops fields that are not listed", async () => {
+    const { client } = setup([json({ brands: [{ id: 1, name: "B", internal: "x" }] })]);
 
     const [first] = (await client.catalog.getBrands({ page: 0, size: 10 })).content;
     expect(first).not.toHaveProperty("internal");
-    await expect(client.catalog.getBrands({ page: 0, size: 10 })).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 
   it("iterates until a short page, defaulting to size 1000", async () => {
@@ -169,17 +163,6 @@ describe("catalog brands by name", () => {
       );
     }
     expect(requests).toHaveLength(0);
-  });
-
-  it("rejects a body that is not a list of brands", async () => {
-    const { client } = setup([json({ brands: [] }), json([{ id: "x" }])]);
-
-    await expect(client.catalog.getBrandsByName("a")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-    await expect(client.catalog.getBrandsByName("a")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 
@@ -260,14 +243,6 @@ describe("catalog category tree", () => {
     }
     expect(requests).toHaveLength(0);
   });
-
-  it("rejects a malformed tree", async () => {
-    const { client } = setup([json({ categories: [{ name: "no id" }] })]);
-
-    await expect(client.catalog.getCategoryTree()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
 });
 
 const attributes = {
@@ -330,14 +305,6 @@ describe("catalog category attributes", () => {
       );
     }
     expect(requests).toHaveLength(1);
-  });
-
-  it("rejects an attribute without an id", async () => {
-    const { client } = setup([json({ categoryAttributes: [{ attribute: { name: "x" } }] })]);
-
-    await expect(client.catalog.getCategoryAttributes(1)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 

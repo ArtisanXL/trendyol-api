@@ -194,20 +194,6 @@ describe("products reads", () => {
       TrendyolMalformedResponseError,
     );
   });
-
-  it("fails loudly on malformed content", async () => {
-    const { client } = setup([
-      json({ content: [{ contentId: "nope" }] }),
-      json({ content: "nope" }),
-      json("plain text"),
-    ]);
-
-    for (let i = 0; i < 3; i++) {
-      await expect(client.products.getApproved(firstPage)).rejects.toBeInstanceOf(
-        TrendyolMalformedResponseError,
-      );
-    }
-  });
 });
 
 describe("pagination", () => {

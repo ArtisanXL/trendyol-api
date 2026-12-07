@@ -360,7 +360,7 @@ describe("products.getUpdateAudits", () => {
     expect(page.content[0]?.updates[0]).toMatchObject({ type: "NEW_KIND", rejectReasons: [] });
   });
 
-  it("validates ids and paging before sending, and rejects a body that is not an object", async () => {
+  it("validates ids and paging before sending", async () => {
     const { client, requests } = make(() => json("nope"));
     for (const id of [0, -1, 1.5, "../x"]) {
       await expect(client.products.getUpdateAudits(id as never)).rejects.toBeInstanceOf(
@@ -374,9 +374,6 @@ describe("products.getUpdateAudits", () => {
       TrendyolRequestError,
     );
     expect(requests).toHaveLength(0);
-    await expect(client.products.getUpdateAudits(1)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 

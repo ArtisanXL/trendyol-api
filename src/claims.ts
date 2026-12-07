@@ -282,7 +282,7 @@ export class ClaimsApi {
    */
   async createClaim(
     input: CreateClaimInput,
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolCreatedClaim> {
     const body = parseInput(claimBodyRule, input, "input");
     return callEndpoint(this.#client, CREATE_CLAIM, { body }, options);
@@ -298,7 +298,7 @@ export class ClaimsApi {
     claimId: string,
     claimLineItemIds: readonly (string | number)[],
     params: Record<string, string> = {},
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const claimLineItemIdList = parseInput(
@@ -326,7 +326,7 @@ export class ClaimsApi {
   async createClaimIssue(
     claimId: string,
     input: CreateClaimIssueInput,
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const {
