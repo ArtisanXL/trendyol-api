@@ -123,9 +123,13 @@ export class InvoicesApi {
 
   /**
    * Registers a link to an invoice that you host. The docs say 409 means an invoice already exists for the
-   * package or the link is used by another package (without telling which); stage never answered 409, it
-   * accepted a repeated link for the same package and the same link for another package, each with 201.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * package or the link is used by another package (without telling which). Stage (2026-12-07) splits the
+   * two: 409 means the package already has a link (a different link, or the same package with
+   * `invoiceNumber` and `invoiceDateTime`); the error message echoes the submitted link, so keep it out of
+   * logs. The same link again, or on another package, is a 400 (the message names the first package). A first
+   * send answers 201 with an empty body. On 2026-12-03 stage answered 201 to repeats instead; stage behaviour
+   * moved between the two dates. The micro-export flow (`invoiceNumber` required) was not reachable.
+   * Stage-checked on 2026-12-07 (ADR-0008).
    */
   async sendInvoiceLink(input: SendInvoiceLinkInput, options: WriteOptions = {}): Promise<void> {
     const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = parseInput(

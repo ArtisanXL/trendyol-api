@@ -278,7 +278,18 @@ export class ClaimsApi {
   /**
    * Creates a return claim for an order package that came without a return code. Not retried on 5xx or
    * network errors: if the error has `outcomeUnknown`, read the claims back before sending again.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage-checked on 2026-12-07 (ADR-0008): success is HTTP 201 with `{ claimId, cargoTrackingNumber, claimItemIds }`
+   * (`cargoTrackingNumber` is a JSON number there). `shipmentCompanyId` is required in practice (400
+   * `create.claim.shipmentCompanyId.invalid` when missing or 0) though the docs call it optional; it is not
+   * checked here. Stage accepted ids 1 to 19, 21 to 32, 34 to 40, 42, 45, 50, 60 and 100, answered 500 for
+   * 20, 33, 41 and unknown ids such as 99999, and 400 `shipment.company.id.not.found.in.ff.cargo.providers`
+   * for 1000. Customer reason ids that worked include 1, 51, 101, 151, 201, 251, 301, 351, 401, 451, 501,
+   * 551, 601, 651, 701, 751, 801, 851, 1651 and 1701; others answer 404 `claim.item.reason.not.found` (this
+   * list differs from {@link ClaimsApi.getClaimIssueReasons}). `excludeListing`, `forcePackageCreation` and
+   * `customerId` were accepted with no observable effect. Only packages that are Shipped or Delivered are
+   * claimable (a Created one answers 400 `order.line.not.claimable`); a quantity above the ordered one is
+   * 400 `order.line.item.quantity.exceed`; a second claim on the same order within seconds is 409. The
+   * carrier and package id attach to the claim asynchronously, a few seconds after the call.
    */
   async createClaim(
     input: CreateClaimInput,
@@ -292,7 +303,13 @@ export class ClaimsApi {
    * Approves returned claim items. Limited to 5 requests per minute. Stage (2026-12-03): a list with an
    * unknown id fails as a whole (400, nothing approved), a repeated or already approved id is accepted (200),
    * and a claim in `Created` is accepted too, not only `WaitingInAction`.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage-checked on 2026-12-07 (ADR-0008), none of it enforced here: the list holds at most 1000 entries
+   * (1000 repeats answer 200, 1001 or more answer 500; the cap for distinct ids is unverified). `params` is
+   * accepted when omitted, null or with non-string values (the client stays strict and sends strings); no
+   * key of it had a visible effect. Approving only some items of a claim works, and an item in `Unresolved`
+   * (disputed) can be approved. 409 comes when another approve arrives within the few seconds
+   * `WaitingFraudCheck` lasts. The `claimId` in the path is not matched against the items on stage (an item
+   * of another claim was accepted); that looks like a stage quirk, do not rely on it.
    */
   async approveClaimLineItems(
     claimId: string,
@@ -321,7 +338,15 @@ export class ClaimsApi {
    * requests per minute. Description and ids travel in the body, never in the URL. Stage answers 400 for a
    * reason that needs a file (such as 401) when none is attached, and 409 when the claim is not in
    * `WaitingInAction`.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   *
+   * Stage (2026-12-07): a file is required for reasons 51, 151, 201, 401, 1801, 1851, 1901, 1951, 2051 and
+   * 3000 and optional for 451, 2101, 2077, 2078 and 2079 (2079 only tested without a file; the docs name 1651, 451 and 2101 as the file-optional
+   * ones). Reason 1651 ("İade paketi tarafıma teslim edilmedi") is never accepted: always 400 with the body
+   * `{ exception: "Request Failed", errors: null }` (no message), with or without a file, for
+   * the 30 carriers tried and claims of 1 to 6 items; unknown reason ids answer 404. 1651 is a known reason that stage refuses on a
+   * condition it does not show (probably the return cargo state). Disputing one item of a multi-item claim
+   * works and only that item becomes `Unresolved`. Nothing about files is checked locally.
+   * @experimental The 1651 success path is unverified on stage as of 2026-12-07 (ADR-0008, #39).
    */
   async createClaimIssue(
     claimId: string,

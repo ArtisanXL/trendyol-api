@@ -482,7 +482,10 @@ export class OrdersApi {
   /**
    * Changes the cargo provider of a package. The docs do not say which package statuses allow it. Stage
    * allows one change per package every 5 minutes (409, error code RTE003), even to the same provider.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * Stage (2026-12-07): `TEXMP` answers 409 `CPE007` (the package cannot travel with Trendyol Express
+   * Marketplace); a package in a status that does not allow a change answers 400
+   * `shipment.package.update.provider.statusnoteligible`. `ARASMP` answered 200 several times (2026-12-03 and
+   * 2026-12-07); stage-checked (ADR-0008).
    */
   async changeCargoProvider(
     packageId: number | string,
@@ -522,9 +525,12 @@ export class OrdersApi {
 
   /**
    * Sets the labor cost per item for lines of a package. Trendyol documents no rate limit group for it, so
-   * the default per-endpoint pacing applies. Stage only ever refused it (category not eligible), so the
-   * success path is unverified.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md), but only refusals were seen; still experimental (ADR-0008).
+   * the default per-endpoint pacing applies. Stage (2026-12-07) always answered 400 with the key
+   * `product.category.is.not.eligible.for.labor.cost.status.invalid` (message "product category is eligible
+   * for labor cost"), whatever the package status (Created, Picking, Invoiced, Shipped), the number of
+   * lines or the cost. Every stage test-order line comes back in category 626, so no eligible package could
+   * be made and the success path is unverified. An unknown line is a 404 (2026-12-03).
+   * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #38).
    */
   async updateLaborCosts(
     packageId: number | string,
@@ -541,8 +547,13 @@ export class OrdersApi {
 
   /**
    * Asks Trendyol to issue the common label of a cargo tracking number (TEX and Trendyol-paid Aras Kargo).
-   * Resolves on 200; read the label with {@link getCommonLabel}.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * Resolves on 200; read the label with {@link getCommonLabel}. Stage-checked on 2026-12-07 (ADR-0008):
+   * 200 for Aras Kargo (`ARASMP`) packages, repeatable (a second call answers 200 again) and also without
+   * input, but not every time. Some Aras packages answered 400 first and 200 30 s later, one stayed 400
+   * in Created and Invoiced; the condition is not identified. PTT packages always answered 400
+   * `PACKAGE_STATUS_NOT_VALID` (error body `{ error: { status, errors: [{ code, type, title }] } }`),
+   * and so does a Shipped Aras package. TEX is not reachable on stage (`changeCargoProvider` to `TEXMP`
+   * answers 409 `CPE007`).
    */
   async createCommonLabel(
     cargoTrackingNumber: number | string,
@@ -574,8 +585,11 @@ export class OrdersApi {
    * Reads the common labels of a cargo tracking number: one per parcel. "Not ready" is not documented, so
    * the call is a plain read: an empty `data` (or none) resolves with `[]`, and an HTTP error status
    * (the docs list 400, 401 and, in an example, 404) throws `TrendyolApiError`. Poll it yourself after
-   * {@link createCommonLabel}. `label` is a ZPL string per the docs; stage sends a PDF link.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * {@link createCommonLabel}. `label` is a ZPL string (stage, 2026-12-07: `format: "ZPL"`, plus
+   * `labelType: "CARGO"` for Aras packages; the label carries a literal `${barcode}` placeholder). On
+   * 2026-12-03 stage seemed to send a PDF link; that was not reproduced. Stage answers 200 for any numeric
+   * tracking number, also one that belongs to no package, always with one canned label, so it never showed
+   * an empty or "not ready" answer; a non-numeric number is a 500. Stage-checked on 2026-12-07 (ADR-0008).
    */
   async getCommonLabel(
     cargoTrackingNumber: number | string,
@@ -599,8 +613,15 @@ export class OrdersApi {
    * `retry: false` to turn that off). After ANY 5xx (502 and 504 included; stage even answered 500 to
    * validation failures, so a 5xx does not prove nothing happened), a timeout or network error
    * (`outcomeUnknown`), read the order stream (`originPackageIds`) before sending again.
-   * Stage answers 200 with an empty body, so `newPackageIds` is empty there.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * Stage answers 200 with an empty body and no id header, so `newPackageIds` is empty there.
+   *
+   * Server rules seen on stage on 2026-12-07 (not enforced here, ADR-0003; Trendyol documents none of them
+   * as a limit): a 400 `fulfillment.api.split.is.not.valid.request.generated.the.same.package` comes when
+   * ONE group holds every line of the package; several groups that together cover all lines are accepted.
+   * A line id repeated across groups is a 400 `fulfillment.api.split.is.not.valid.request.contains.recurring.order.line.item.ids`;
+   * repeated inside one group it is accepted. On `/multi-split` an unknown line id is a 404 `orders.not.found` (2026-12-03: 500; `/split` was not tried with one).
+   * A package that is not splittable answers 400 `fulfillment.api.split.is.not.valid.shipment.package.not.available.for.split`.
+   * Stage-checked on 2026-12-07 (ADR-0008).
    */
   async splitPackageByLines(
     packageId: number | string,
@@ -638,7 +659,14 @@ export class OrdersApi {
    * (`/quantity-split`). Same safety rules as {@link splitPackageByLines}: not safe to repeat, only a 429
    * is retried, and after ANY 5xx or `outcomeUnknown` read the order stream (`originPackageIds`) before
    * resending. Stage returns no new package ids.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   *
+   * Server rules seen on stage on 2026-12-07 (not enforced here): a quantity above the line quantity
+   * is a 400 `fulfillment.api.split.is.not.valid.request.generated.the.same.package` (2026-12-03: 500, not
+   * reproducible, and nothing was left half-split); a sum above the line quantity is clamped
+   * (`[2, 2]` on a line of 3 gave packages of 2 and 1); `[200, 100]` on a line of 500 gave 200, 100 and
+   * a remainder of 200. An unknown line id is a 400 `fulfillment.api.split.request.order.line.id.empty`
+   * on `lineQuantities` (`/quantity-split`) and the same-package 400 on `packages` (`/split-packages`).
+   * Stage-checked on 2026-12-07 (ADR-0008).
    */
   async splitPackageByQuantity(
     packageId: number | string,
@@ -703,11 +731,14 @@ export class OrdersApi {
   /**
    * Ships a package outside the cargo flow (alternative delivery): the package moves to Shipped. Digital
    * goods use the same call with `digitalCode`. The reference lists a separate `alternative-delivery-digital`
-   * path; stage answers 401 for it, so the guide's single path is used. Stage accepted `isPhoneNumber: false`
+   * path; stage answers an empty 401 for it, which means "no such route" (a made-up path answers the same,
+   * 2026-12-07), so the guide's single path is used. Stage accepted `isPhoneNumber: false`
    * with a link (the guide says `true` always), and a call without `params`; `params` is sent empty anyway.
    * Resolves on 200 (no body documented). Not retried after a 5xx or network error (`outcomeUnknown`).
-   * @experimental Stage-checked on 2026-12-03, except the digital success path, which needs a package of
-   * the "Digital Goods" business unit (ADR-0008).
+   * @experimental The physical path is stage-checked (200, 2026-12-03 and 2026-12-07; the package moves to
+   * the `Alternative Delivery` provider and Shipped). The digital success path is unverified: on a physical
+   * package `digitalCode` answers 400 `digital.good.business.unit.not.valid` and the stage test-order
+   * gateway only makes "Temizlik" packages (ADR-0008, #38).
    */
   async processAlternativeDelivery(
     packageId: number | string,
@@ -753,9 +784,11 @@ export class OrdersApi {
   /**
    * Marks an alternative-delivery package as delivered (Trendyol also does it after 3 business days).
    * Stage refuses packages that are not alternative delivery (400) and, right after shipping, ones that
-   * shipped less than six hours ago (400). The reference path `manual-invoice-delivery` answers 401 on
-   * stage; the guide path `manual-deliver` is used.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * shipped less than six hours ago (400 `shipment.package.date.is.unavailable.to.be.delivered`) or already
+   * returned (400 `shipment.package.status.is.unavailable.to.be.delivered`). The reference path
+   * `manual-invoice-delivery` answers an empty 401 on stage (no such route, as for a made-up path); the guide
+   * path `manual-deliver` is used. A 200 was seen on 2026-12-03 only; on 2026-12-07 every call hit a
+   * business-rule 400 (ADR-0008).
    */
   async manualDeliverByPackageId(
     packageId: number | string,
@@ -766,10 +799,10 @@ export class OrdersApi {
 
   /**
    * Same as {@link manualDeliverByPackageId}, addressed by cargo tracking number (guide path
-   * `/order/sellers/{sellerId}/manual-deliver/{n}`; the reference path answers 401 on stage). Pass the
+   * `/order/sellers/{sellerId}/manual-deliver/{n}`; the reference path answers an empty 401 on stage, which
+   * means no such route). Same stage rules as {@link manualDeliverByPackageId}. Pass the
    * tracking number as a string: a number above 2^53 loses digits and is refused. It must be digits-only
    * (every stage tracking number is, ADR-0004).
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async manualDeliverByTrackingNumber(
     cargoTrackingNumber: number | string,
@@ -786,7 +819,7 @@ export class OrdersApi {
 
   /**
    * Marks a Shipped alternative-delivery package as returned undelivered. Stage refuses other carriers (400).
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
+   * Stage-checked on 2026-12-07: 200 (ADR-0008).
    */
   async manualReturnByPackageId(
     packageId: number | string,
@@ -797,9 +830,9 @@ export class OrdersApi {
 
   /**
    * Same as {@link manualReturnByPackageId}, addressed by cargo tracking number (guide path
-   * `/order/sellers/{sellerId}/manual-return/{n}`; the reference path answers 401 on stage). Pass the
+   * `/order/sellers/{sellerId}/manual-return/{n}`; the reference path answers an empty 401 on stage, which
+   * means no such route). Stage-checked on 2026-12-07: 200 (ADR-0008). Pass the
    * tracking number as a string, digits-only, as for {@link manualDeliverByTrackingNumber}.
-   * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async manualReturnByTrackingNumber(
     cargoTrackingNumber: number | string,
