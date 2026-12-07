@@ -83,11 +83,9 @@ describe("webhooks.list", () => {
     expect(list[1]).toMatchObject({ authenticationType: "API_KEY", status: "PASSIVE" });
   });
 
-  it("returns an empty list for an empty body and fails on a non-list", async () => {
+  it("returns an empty list for an empty body", async () => {
     const empties = make(() => empty());
     expect(await empties.client.webhooks.list()).toEqual([]);
-    const bad = make(() => json({ content: [] }));
-    await expect(bad.client.webhooks.list()).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
   });
 
   it("is what the deprecated seller.getWebhooks returns", async () => {

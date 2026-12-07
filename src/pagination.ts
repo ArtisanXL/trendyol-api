@@ -1,4 +1,3 @@
-import type * as z from "zod/mini";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
 
 /** Trendyol answers HTTP 400 for any larger page size on the product listings. */
@@ -73,8 +72,6 @@ export interface PagedPages<P extends PagedContent> {
   iterate(options?: IterateOptions): AsyncGenerator<PageResult<P>>;
 }
 
-export type PagedListing<S extends z.ZodMiniType<PagedContent>> = PagedPages<z.output<S>>;
-
 /**
  * `load` fetches one already-parsed page (an endpoint declaration parses it), so the cross-page checks
  * are the only malformed-response source here.
@@ -82,37 +79,13 @@ export type PagedListing<S extends z.ZodMiniType<PagedContent>> = PagedPages<z.o
 export function pagedListing<P extends PagedContent>(
   load: (request: PageRequest) => Promise<P>,
   pagingRules?: PagingRules,
-): PagedPages<P>;
-/**
- * `load` fetches the raw payload for one page; `schema` parses it.
- * @deprecated Load through an endpoint declaration and use the form without a schema. Removed with the
- * endpoint migration.
- */
-export function pagedListing<S extends z.ZodMiniType<PagedContent>>(
-  load: (request: PageRequest) => Promise<unknown>,
-  schema: S,
-  pagingRules?: PagingRules,
-): PagedListing<S>;
-export function pagedListing(
-  load: (request: PageRequest) => Promise<unknown>,
-  schemaOrRules?: z.ZodMiniType<PagedContent> | PagingRules,
-  legacyRules?: PagingRules,
-): PagedPages<PagedContent> {
-  const schema = isSchema(schemaOrRules) ? schemaOrRules : undefined;
-  const rules = resolveRules(schema ? legacyRules : (schemaOrRules as PagingRules | undefined));
-  async function get(request: PageRequest): Promise<PagedContent> {
+): PagedPages<P> {
+  const rules = resolveRules(pagingRules);
+  async function get(request: PageRequest): Promise<P> {
     validatePageRequest(request, rules);
-    const payload = await load(request);
-    if (!schema) return payload as PagedContent;
-    const parsed = schema.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return await load(request);
   }
   return { get, iterate: (options) => iteratePages(get, rules, options) };
-}
-
-function isSchema(value: unknown): value is z.ZodMiniType<PagedContent> {
-  return typeof (value as { safeParse?: unknown } | undefined)?.safeParse === "function";
 }
 
 function needsPageToken(page: number, size: number, rules: ResolvedRules): boolean {

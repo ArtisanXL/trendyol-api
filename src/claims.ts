@@ -87,10 +87,8 @@ export interface CreateClaimIssueInput {
   files?: readonly Blob[];
 }
 
-export interface WriteCallOptions extends WriteOptions {
-  /** `false` throws on the first 429 instead of waiting and resending (ADR-0002). */
-  retry?: boolean;
-}
+/** @deprecated Use {@link WriteOptions}; it already carries `signal` and `retry`. */
+export type WriteCallOptions = WriteOptions;
 
 const GET_CLAIMS = defineEndpoint({
   method: "GET",
@@ -284,7 +282,7 @@ export class ClaimsApi {
    */
   async createClaim(
     input: CreateClaimInput,
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<TrendyolCreatedClaim> {
     const body = parseInput(claimBodyRule, input, "input");
     return callEndpoint(this.#client, CREATE_CLAIM, { body }, options);
@@ -300,7 +298,7 @@ export class ClaimsApi {
     claimId: string,
     claimLineItemIds: readonly (string | number)[],
     params: Record<string, string> = {},
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const claimLineItemIdList = parseInput(
@@ -328,7 +326,7 @@ export class ClaimsApi {
   async createClaimIssue(
     claimId: string,
     input: CreateClaimIssueInput,
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const {

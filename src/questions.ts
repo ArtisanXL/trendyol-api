@@ -1,6 +1,5 @@
-import type { WriteCallOptions } from "./claims.ts";
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   integer,
   object,
@@ -118,7 +117,7 @@ export class QuestionsApi {
   async answerQuestion(
     questionId: string | number,
     text: string,
-    options: WriteCallOptions = {},
+    options: WriteOptions = {},
   ): Promise<void> {
     parseInput(answerRule, text, "text");
     await callEndpoint(

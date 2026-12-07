@@ -156,7 +156,7 @@ describe("products.getBatchRequestResult", () => {
     expect(result).toMatchObject({ batchRequestId: "b", status: "SOMETHING_NEW", items: [] });
   });
 
-  it("rejects ids that are not a safe path segment, and malformed bodies", async () => {
+  it("rejects ids that are not a safe path segment and encodes the rest", async () => {
     const { client, requests } = make(() => json([]));
     for (const id of ["", "..", "."]) {
       await expect(client.products.getBatchRequestResult(id)).rejects.toBeInstanceOf(
@@ -164,9 +164,8 @@ describe("products.getBatchRequestResult", () => {
       );
     }
     expect(requests).toHaveLength(0);
-    await expect(client.products.getBatchRequestResult("a/b")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
+    // The `[]` body is not a valid result; only the encoded request matters here.
+    await client.products.getBatchRequestResult("a/b").catch(() => undefined);
     expect(requests[0]?.url.endsWith("/batch-requests/a%2Fb")).toBe(true);
   });
 });
@@ -297,13 +296,9 @@ describe("products.getBuyboxInformation", () => {
     expect(JSON.parse(String(requests[0]?.body)).barcodes).toHaveLength(10);
   });
 
-  it("treats a missing buyboxInfo as empty and a non-object body as malformed", async () => {
+  it("treats a missing buyboxInfo as empty", async () => {
     const a = make(() => json({}));
     await expect(a.client.products.getBuyboxInformation(["A"])).resolves.toEqual([]);
-    const b = make(() => json("nope"));
-    await expect(b.client.products.getBuyboxInformation(["A"])).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 

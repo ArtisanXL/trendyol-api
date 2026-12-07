@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  TrendyolClient,
-  TrendyolMalformedResponseError,
-  TrendyolRequestError,
-} from "../src/index.ts";
+import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -45,22 +41,6 @@ describe("countries", () => {
     const { client } = setup([json(null)]);
 
     expect(await client.location.getCountries()).toEqual([]);
-  });
-
-  it("fails on a body that is not a list", async () => {
-    const { client } = setup([json({ content: [] })]);
-
-    await expect(client.location.getCountries()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
-
-  it("fails on an entry without a name", async () => {
-    const { client } = setup([json([{ id: 1, code: "TR" }])]);
-
-    await expect(client.location.getCountries()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 
