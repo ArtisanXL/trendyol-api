@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.4.1...v0.5.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* RequestOptions no longer accepts pacingKey or minIntervalMs; declared endpoints key their pacing windows by path template. WriteCallOptions is now a type alias of WriteOptions (declaration merging no longer works) and WriteCallOptions and ProductWriteOptions are deprecated.
+* PacingSpec lost its `limit` and `windowMs` fields and `group` is now the closed PacingGroup union instead of `string`; `pacing.groups` keys are typed the same way and unknown keys throw at construction. A `webhooks` override without `windowMs` changes from 1 min to 10 s.
+
+### Features
+
+* make the service-group table the only source of pacing group names ([#48](https://github.com/ArtisanXL/trendyol-api/issues/48)) ([6d18b41](https://github.com/ArtisanXL/trendyol-api/commit/6d18b410db041a485e54944ad91884d2a51a1e58))
+* remove pacingKey and minIntervalMs from RequestOptions and finish endpoint declarations ([#54](https://github.com/ArtisanXL/trendyol-api/issues/54)) ([540d2fd](https://github.com/ArtisanXL/trendyol-api/commit/540d2fd94b3df856a0d0adc42ae4be38218c29f0))
+
+
+### Documentation
+
+* record stage verification findings and drop verified [@experimental](https://github.com/experimental) tags ([#55](https://github.com/ArtisanXL/trendyol-api/issues/55)) ([fb7b3f4](https://github.com/ArtisanXL/trendyol-api/commit/fb7b3f43f00abc3ed023d0bf982e67a5c1b69e30))
+
 ## [0.4.1](https://github.com/ArtisanXL/trendyol-api/compare/v0.4.0...v0.4.1) (2026-12-03)
 
 
