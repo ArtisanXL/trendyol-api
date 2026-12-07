@@ -551,11 +551,12 @@ export class ProductsApi {
     batchRequestId: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<TrendyolBatchResult> {
+    const { signal } = options;
     return callEndpoint(
       this.#client,
       GET_BATCH_REQUEST_RESULT,
       { params: { batchRequestId } },
-      options,
+      signal ? { signal } : {},
     );
   }
 

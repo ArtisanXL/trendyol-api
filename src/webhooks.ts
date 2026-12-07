@@ -134,7 +134,8 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
-    return callEndpoint(this.#client, LIST, {}, options);
+    const { signal } = options;
+    return callEndpoint(this.#client, LIST, {}, signal ? { signal } : {});
   }
 
   /**
