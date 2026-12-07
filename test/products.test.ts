@@ -394,14 +394,24 @@ describe("products getBase", () => {
     expect(urls).toHaveLength(0);
   });
 
-  it("rejects a body that is not an object", async () => {
-    const { client } = setup([json("oops"), json(null)]);
-
-    await expect(client.products.getBase("B")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-    await expect(client.products.getBase("B")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
+  it("shares one pacer window across barcodes: the template keys it, not the resolved path", async () => {
+    const sleeps: number[] = [];
+    let clock = 0;
+    const client = new TrendyolClient({
+      sellerId: 123456,
+      apiKey: "key",
+      apiSecret: "secret",
+      fetch: async () => json(base),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      now: () => clock,
+    });
+    // The default window is 50 calls per 10 seconds: 50 distinct barcodes fit, the 51st has to wait.
+    for (let n = 1; n <= 50; n++) await client.products.getBase(`B-${n}`);
+    expect(sleeps).toEqual([]);
+    await client.products.getBase("B-51");
+    expect(sleeps).toHaveLength(1);
   });
 });

@@ -274,11 +274,6 @@ describe("domain modules use the input module for lists and items", () => {
     expect(await messageFrom(client.products.updatePriceAndInventory(items))).toBe(
       "`items[2].barcode` must be a non-empty string",
     );
-    expect(
-      await messageFrom(
-        client.products.updatePriceAndInventory([{ barcode: "A", listPrice: 1, salePrice: 2 }]),
-      ),
-    ).toBe("`items[0]` must have `listPrice` >= `salePrice`");
   });
 
   it("names the failing line of order, claim and stage bodies", async () => {

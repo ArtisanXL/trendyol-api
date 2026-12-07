@@ -262,6 +262,15 @@ describe("finance", () => {
     ).rejects.toBeInstanceOf(TrendyolRequestError);
   });
 
+  it.each(["..", "."])("rejects the dot-segment invoice id %j without a request", async (id) => {
+    const { client, urls } = setup([]);
+
+    await expect(
+      client.finance.getCargoInvoiceItems(id, { page: 0, size: 500 }),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+    expect(urls).toHaveLength(0);
+  });
+
   it.each(["NaN", Number.NaN, 1.5, 2 ** 60, null, undefined, {}])(
     "rejects the invoice id %j",
     async (invoiceId) => {

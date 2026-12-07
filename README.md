@@ -326,11 +326,11 @@ retries".
 ### Stock and price updates, batch results, buybox (`@experimental`)
 
 These methods ran against stage on 2026-12-03 (`docs/endpoints.md`) and are still experimental (ADR-0008).
-Input is validated before anything is sent: the documented limits, plus one local rule of ours, `listPrice` must
-not be below `salePrice`.
+Input is validated before anything is sent: the documented limits, plus one local rule of ours, `quantity` must be
+a whole number. Prices are sent as given; Trendyol states no order between `listPrice` and `salePrice`.
 
 ```ts
-// Trendyol takes up to 1000 items per batch; send only the fields you change. listPrice must be >= salePrice.
+// Trendyol takes up to 1000 items per batch; send only the fields you change.
 const { batchRequestId } = await client.products.updatePriceAndInventory([
   { barcode: "ABC-1", quantity: 12, listPrice: 120, salePrice: 99.9 },
 ]);

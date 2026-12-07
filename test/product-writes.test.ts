@@ -72,7 +72,6 @@ describe("products.updatePriceAndInventory", () => {
       [{ barcode: "A", quantity: 20_001 }],
       [{ barcode: "A", salePrice: Number.NaN }],
       [{ barcode: "A", listPrice: "10" }],
-      [{ barcode: "A", listPrice: 80, salePrice: 90 }],
     ];
     for (const items of bad) {
       await expect(client.products.updatePriceAndInventory(items as never)).rejects.toBeInstanceOf(
@@ -80,6 +79,12 @@ describe("products.updatePriceAndInventory", () => {
       );
     }
     expect(requests).toHaveLength(0);
+  });
+
+  it("sends a listPrice below salePrice as is: Trendyol documents no such limit (#43)", async () => {
+    const { client, requests } = make(() => json({ batchRequestId: "b" }));
+    await client.products.updatePriceAndInventory([{ barcode: "A", listPrice: 80, salePrice: 90 }]);
+    expect(requests[0]?.body).toBe('{"items":[{"barcode":"A","salePrice":90,"listPrice":80}]}');
   });
 
   it("sends an empty list as is, like Trendyol accepts it", async () => {
@@ -225,6 +230,31 @@ describe("products.waitForBatch", () => {
         TrendyolRequestError,
       );
     }
+  });
+});
+
+describe("lost responses (kind decides outcomeUnknown)", () => {
+  /** Never answers; rejects once the client's own timeout aborts the request. */
+  const hang = ((_input: unknown, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })) as typeof globalThis.fetch;
+  const timingOut = () => make(undefined, { fetch: hang, timeoutMs: 5 }).client;
+
+  it("does not flag a timed-out getBuyboxInformation: a POST that only reads", async () => {
+    const client = timingOut();
+    const error = await client.products.getBuyboxInformation(["A"]).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolTimeoutError);
+    expect((error as TrendyolTimeoutError).outcomeUnknown).toBe(false);
+  });
+
+  it("flags a timed-out write", async () => {
+    const client = timingOut();
+    const error = await client.products
+      .updatePriceAndInventory([{ barcode: "A", quantity: 1 }])
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolTimeoutError);
+    expect((error as TrendyolTimeoutError).outcomeUnknown).toBe(true);
   });
 });
 

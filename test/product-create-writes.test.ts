@@ -171,8 +171,10 @@ describe.each(writes)("products.%s", (method, path, item) => {
     expect(requests).toHaveLength(0);
   });
 
+  // The seam test covers "schema rejects the body"; this pins that each batch declaration wires the
+  // strict batch-id schema (an answer without a batch id is not a success).
   it("throws a malformed-response error when the answer has no batch id", async () => {
-    const { client } = make(() => json({ ok: true }));
+    const { client } = make(() => json({}));
     await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
   });
 

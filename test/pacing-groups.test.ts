@@ -137,6 +137,40 @@ const CALLS: readonly (readonly [string, Call])[] = [
   ["deleteWebhook", (c) => c.webhooks.delete("11111111-1111-4111-8111-111111111111")],
   ["activateWebhook", (c) => c.webhooks.activate("11111111-1111-4111-8111-111111111111")],
   ["deactivateWebhook", (c) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111")],
+  ["getBase", (c) => c.products.getBase("B-1")],
+  ["getApproved", (c) => c.products.getApproved({ page: 0, size: 10 })],
+  ["getUnapproved", (c) => c.products.getUnapproved({ page: 0, size: 10 })],
+  [
+    "getApprovedInventoryAndPrice",
+    (c) => c.products.getApprovedInventoryAndPrice({ page: 0, size: 10 }),
+  ],
+  ["getBrands", (c) => c.catalog.getBrands({ page: 0, size: 10 })],
+  ["getBrandsByName", (c) => c.catalog.getBrandsByName("Nike")],
+  ["getCategoryTree", (c) => c.catalog.getCategoryTree()],
+  ["getCategoryAttributes", (c) => c.catalog.getCategoryAttributes(411)],
+  [
+    "getCategoryAttributeValues",
+    (c) => c.catalog.getCategoryAttributeValues(411, 47, { page: 0, size: 10 }),
+  ],
+  ["getCargoProviders", (c) => c.catalog.getCargoProviders()],
+  [
+    "getSettlements",
+    (c) =>
+      c.finance.getSettlements(
+        { transactionType: "Sale", paymentOrderId: 1 },
+        { page: 0, size: 500 },
+      ),
+  ],
+  [
+    "getOtherFinancials",
+    (c) =>
+      c.finance.getOtherFinancials(
+        { transactionType: "Stoppage", paymentOrderId: 1 },
+        { page: 0, size: 500 },
+      ),
+  ],
+  ["getPaymentOrders", (c) => c.finance.getPaymentOrders({ page: 0, size: 10 })],
+  ["getCargoInvoiceItems", (c) => c.finance.getCargoInvoiceItems(55, { page: 0, size: 10 })],
   ["createTestOrder", (_c, s) => s.createTestOrder(createTestOrderInput() as never)],
   ["updateTestOrderStatus", (_c, s) => s.updateTestOrderStatus(1, statusInput)],
   ["updateTestClaimToWaitingInAction", (_c, s) => s.moveTestClaimToWaitingInAction(1)],
@@ -157,6 +191,26 @@ const STAGE_OPS = new Set([
   "createTestOrder",
   "updateTestOrderStatus",
   "updateTestClaimToWaitingInAction",
+]);
+/**
+ * Calls Trendyol documents no group for: they keep the per-endpoint window on purpose, so the docs table
+ * has no row to read the expectation from.
+ */
+const DEFAULT_WINDOW_OPS = new Set([
+  "getBase",
+  "getApproved",
+  "getUnapproved",
+  "getApprovedInventoryAndPrice",
+  "getBrands",
+  "getBrandsByName",
+  "getCategoryTree",
+  "getCategoryAttributes",
+  "getCategoryAttributeValues",
+  "getCargoProviders",
+  "getSettlements",
+  "getOtherFinancials",
+  "getPaymentOrders",
+  "getCargoInvoiceItems",
 ]);
 /** Group column of every docs/endpoints.md table row that has one: operation name -> raw cell. */
 function docGroups(): Map<string, string> {
@@ -231,12 +285,55 @@ async function pacingsOf(call: Call): Promise<unknown[]> {
 }
 
 /**
- * Method, path template and kind of every order-side declaration, written out so a declaration cannot
+ * Method, path template and kind of every declaration, written out so a declaration cannot
  * change silently. `getCommonLabel` is a GET that is a read; the splits are writes on four paths.
  */
 const P = "order/sellers/{sellerId}/shipment-packages/{packageId}";
+const PR = "product/sellers/{sellerId}";
+const FIN = "finance/che/sellers/{sellerId}";
+const WH = "webhook/sellers/{sellerId}/webhooks";
 const L = "sellers/{sellerId}/common-label/{cargoTrackingNumber}";
-const ORDER_SIDE_DECLARATIONS: Record<string, string> = {
+const DECLARATIONS: Record<string, string> = {
+  // products
+  createProducts: `POST ${PR}/v2/products write`,
+  updateUnapprovedProducts: `POST ${PR}/products/unapproved-bulk-update write`,
+  updateContentBulk: `POST ${PR}/products/content-bulk-update write`,
+  updateVariantBulk: `POST ${PR}/products/variant-bulk-update write`,
+  updateDeliveryInfoBulk: `POST ${PR}/products/delivery-info-bulk-update write`,
+  deleteProducts: `DELETE ${PR}/products write`,
+  archiveProducts: `PUT ${PR}/products/archive-state write`,
+  unlockProducts: `PUT ${PR}/products/unlock write`,
+  createBrand: `POST ${PR}/brands write`,
+  // A POST that only reads: kind is read, so a lost response never sets outcomeUnknown.
+  getBuyboxInformation: `POST ${PR}/products/buybox-information read`,
+  updatePriceAndInventory: "POST inventory/sellers/{sellerId}/products/price-and-inventory write",
+  getBatchRequestResult: `GET ${PR}/products/batch-requests/{batchRequestId} read`,
+  getUpdateAudits: `GET ${PR}/products/{contentId}/update-audits read`,
+  getBase: `GET ${PR}/product/{barcode} read`,
+  getApproved: `GET ${PR}/products/approved read`,
+  getUnapproved: `GET ${PR}/products/unapproved read`,
+  getApprovedInventoryAndPrice: `GET ${PR}/products/approved/inventory-and-price read`,
+  // catalog
+  getBrands: "GET product/brands read",
+  getBrandsByName: "GET product/brands/by-name read",
+  getCategoryTree: "GET product/product-categories read",
+  getCategoryAttributes: "GET product/categories/{categoryId}/attributes read",
+  getCategoryAttributeValues:
+    "GET product/categories/{categoryId}/attributes/{attributeId}/values read",
+  getCargoProviders: "GET product/lookup/cargo-providers read",
+  // finance
+  getSettlements: `GET ${FIN}/settlements read`,
+  getOtherFinancials: `GET ${FIN}/otherfinancials read`,
+  getPaymentOrders: `GET ${FIN}/payment-order read`,
+  getCargoInvoiceItems: `GET ${FIN}/cargo-invoice/{invoiceId}/items read`,
+  // webhooks
+  listWebhooks: `GET ${WH} read`,
+  createWebhook: `POST ${WH} write`,
+  updateWebhook: `PUT ${WH}/{id} write`,
+  deleteWebhook: `DELETE ${WH}/{id} write`,
+  activateWebhook: `PUT ${WH}/{id}/activate write`,
+  deactivateWebhook: `PUT ${WH}/{id}/deactivate write`,
+  // orders, claims, invoices, questions, stage
   updatePackageStatus: `PUT ${P} write`,
   cancelOrderPackageItem: `PUT ${P}/items/unsupplied write`,
   updateBoxInfo: `PUT ${P}/box-info write`,
@@ -273,8 +370,8 @@ const ORDER_SIDE_DECLARATIONS: Record<string, string> = {
     "PUT test/order/sellers/{sellerId}/claims/waiting-in-action write",
 };
 
-describe("order-side declarations", () => {
-  it.each(Object.entries(ORDER_SIDE_DECLARATIONS))("%s", async (op, expected) => {
+describe("endpoint declarations", () => {
+  it.each(Object.entries(DECLARATIONS))("%s", async (op, expected) => {
     const call = CALLS.find(([name]) => name === op)?.[1];
     if (!call) throw new Error(`no CALLS entry for ${op}`);
     expect((await capture(call)).declarations).toEqual([expected]);
@@ -313,7 +410,7 @@ describe("pacing group of every paced method", () => {
     expect(seen.length).toBeGreaterThan(0);
     const expected = WEBHOOK_OPS.has(op)
       ? { group: "webhooks" }
-      : STAGE_OPS.has(op)
+      : STAGE_OPS.has(op) || DEFAULT_WINDOW_OPS.has(op)
         ? ENDPOINT_PACING
         : (() => {
             const cell = docs.get(op);

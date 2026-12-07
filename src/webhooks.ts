@@ -1,5 +1,5 @@
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError } from "./errors.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   fail,
   list,
@@ -10,10 +10,8 @@ import {
   parseInput,
   refine,
 } from "./input.ts";
-import { buildPath } from "./path.ts";
 import { type TrendyolWebhook, TrendyolWebhookList } from "./seller-schemas.ts";
 import { TrendyolWebhookCreated } from "./webhook-schemas.ts";
-import { signalOption, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export const WEBHOOK_AUTHENTICATION_TYPES = ["BASIC_AUTHENTICATION", "API_KEY"] as const;
 export type WebhookAuthenticationType = (typeof WEBHOOK_AUTHENTICATION_TYPES)[number];
@@ -56,8 +54,27 @@ export type WebhookUpdateInput = WebhookInput & {
   subscribedStatuses: readonly WebhookSubscribedStatus[];
 };
 
-const WEBHOOKS = "webhook/sellers/{sellerId}/webhooks";
-const PACING = { group: "webhooks" } as const;
+// Our own group (no Trendyol limit is documented), shared by all six webhook calls.
+const LIST = defineEndpoint({
+  method: "GET",
+  path: "webhook/sellers/{sellerId}/webhooks",
+  kind: "read",
+  pacing: "webhooks",
+  response: json(TrendyolWebhookList),
+});
+const CREATE = defineEndpoint({
+  method: "POST",
+  path: "webhook/sellers/{sellerId}/webhooks",
+  kind: "write",
+  pacing: "webhooks",
+  response: json(TrendyolWebhookCreated),
+});
+const write = <const P extends string>(method: "PUT" | "DELETE", path: P) =>
+  defineEndpoint({ method, path, kind: "write", pacing: "webhooks", response: noBody });
+const UPDATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}");
+const DELETE = write("DELETE", "webhook/sellers/{sellerId}/webhooks/{id}");
+const ACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/activate");
+const DEACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/deactivate");
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected on purpose
 const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;
@@ -117,13 +134,8 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
-    const payload = await this.#client.get(
-      buildPath(WEBHOOKS, { sellerId: this.#client.sellerId }),
-      { pacing: PACING, ...signalOption(options.signal) },
-    );
-    const parsed = TrendyolWebhookList.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    const { signal } = options;
+    return callEndpoint(this.#client, LIST, {}, signal ? { signal } : {});
   }
 
   /**
@@ -134,13 +146,7 @@ export class WebhooksApi {
    */
   async create(input: WebhookInput, options: WriteOptions = {}): Promise<TrendyolWebhookCreated> {
     const body = webhookBody(input, "create");
-    const payload = await this.#client.post(
-      buildPath(WEBHOOKS, { sellerId: this.#client.sellerId }),
-      { body, pacing: PACING, ...writeRequestOptions(options) },
-    );
-    const parsed = TrendyolWebhookCreated.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, CREATE, { body }, options);
   }
 
   /**
@@ -153,11 +159,7 @@ export class WebhooksApi {
    */
   async update(id: string, input: WebhookUpdateInput, options: WriteOptions = {}): Promise<void> {
     const body = webhookBody(input, "update");
-    await this.#client.put(buildPath(`${WEBHOOKS}/{id}`, { sellerId: this.#client.sellerId, id }), {
-      body,
-      pacing: PACING,
-      ...writeRequestOptions(options),
-    });
+    await callEndpoint(this.#client, UPDATE, { params: { id }, body }, options);
   }
 
   /**
@@ -165,10 +167,7 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async delete(id: string, options: WriteOptions = {}): Promise<void> {
-    await this.#client.delete(
-      buildPath(`${WEBHOOKS}/{id}`, { sellerId: this.#client.sellerId, id }),
-      { pacing: PACING, ...writeRequestOptions(options) },
-    );
+    await callEndpoint(this.#client, DELETE, { params: { id } }, options);
   }
 
   /**
@@ -176,10 +175,7 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async activate(id: string, options: WriteOptions = {}): Promise<void> {
-    await this.#client.put(
-      buildPath(`${WEBHOOKS}/{id}/activate`, { sellerId: this.#client.sellerId, id }),
-      { pacing: PACING, ...writeRequestOptions(options) },
-    );
+    await callEndpoint(this.#client, ACTIVATE, { params: { id } }, options);
   }
 
   /**
@@ -187,9 +183,6 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async deactivate(id: string, options: WriteOptions = {}): Promise<void> {
-    await this.#client.put(
-      buildPath(`${WEBHOOKS}/{id}/deactivate`, { sellerId: this.#client.sellerId, id }),
-      { pacing: PACING, ...writeRequestOptions(options) },
-    );
+    await callEndpoint(this.#client, DEACTIVATE, { params: { id } }, options);
   }
 }
