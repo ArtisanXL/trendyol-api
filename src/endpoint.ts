@@ -105,6 +105,7 @@ export function defineEndpoint<const P extends string, Out>(
       }
     }
     // Copy, so the caller's array cannot change the declaration after validation.
+    // The cast is needed because the non-empty tuple type is erased at runtime.
     if (Array.isArray(pacing)) pacing = Object.freeze([...pacing]) as typeof pacing;
   }
   return Object.freeze({ ...spec, pacing }) as Endpoint<P, Out>;
