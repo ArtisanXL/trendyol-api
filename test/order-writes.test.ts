@@ -266,13 +266,13 @@ describe("common label", () => {
     expect(labels[0]).toMatchObject({ format: "ZPL" });
   });
 
-  it("getCommonLabel parses the captured stage answer (PDF link, extra labelType)", async () => {
+  it("getCommonLabel parses the captured stage answer (ZPL string, extra labelType)", async () => {
     for (const { parentId, pages } of commonLabelCaptures) {
       const { client } = make(() => json(pages[0]));
       const labels = await client.orders.getCommonLabel(parentId);
       expect(labels[0]).toEqual({
-        label: "https://example.invalid/label/CARGO-0001",
-        format: "PDF",
+        label: "^XA^POI^FS^FO50,50^FDBARCODE^FS^XZ",
+        format: "ZPL",
         labelType: "CARGO",
       });
     }

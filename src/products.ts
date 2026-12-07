@@ -351,7 +351,12 @@ export class ProductsApi {
    * title <= 100, at most 8 images, plus the documented length caps of the other text fields. Use `extra` per
    * item for fields the typed core does not model. Resolves with the batch id; read the outcome with
    * {@link waitForBatch}. Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage-checked on 2026-12-07 (ADR-0008): real attribute values on category 4422 (list values as
+   * `attributeValueIds`, a free-text attribute as `attributeValue`) gave a COMPLETED batch with every item
+   * SUCCESS; the batch echo shows list values as `{ attributeId, attributeValueId, customAttributeValue }`.
+   * Created stage products stayed `pendingApproval` for 30+ minutes (Trendyol's process, not the call).
+   * The documented 1000-item cap is not enforced by stage (1001 items were processed, as item failures for an
+   * invalid category); it is kept here as documented.
    */
   async createProducts(
     items: readonly CreateProductItem[],
@@ -370,10 +375,16 @@ export class ProductsApi {
    * undoable. The docs state no item cap; at most 100 items are accepted here, our own conservative choice
    * (the old regime's documented limit). Resolves with the batch id; read the outcome with {@link waitForBatch}.
    * Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile before sending again. Stage
-   * answers a second delete request shortly after another with 400 `batchRequest.recurring.product.delete.not.allowed`,
-   * so do not chain deletes quickly. Items keep only `barcode`: unknown keys, including `extra`, are dropped on
-   * purpose (unlike the create and update writes).
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * answers 400 `batchRequest.recurring.product.delete.not.allowed` ("tekrarlı ürün silme isteği atılamaz")
+   * for a barcode set that was already sent in an earlier delete request. It is not a timing rule (2026-12-07:
+   * the same single barcode was refused 1 s to 8 min later, a different barcode or a superset was accepted).
+   * Stage accepted 101 items, so the 100 cap is only ours. An approved product is deleted only after it was
+   * archived (and, says the item failure text, for more than a day and not stopped from sale by Trendyol):
+   * an archived, locked approved product was deleted (batch COMPLETED, `getBase` 404 within 40 s), an approved
+   * product that was not archived failed its item. Pending-approval products were refused on 2026-12-07 though
+   * the failure text says they can be deleted (unexplained). Items keep only `barcode`: unknown keys, including
+   * `extra`, are dropped on purpose (unlike the create and update writes). Stage-checked on 2026-12-07
+   * (ADR-0008).
    */
   async deleteProducts(
     items: readonly BarcodeItem[],
@@ -388,7 +399,7 @@ export class ProductsApi {
   }
 
   /**
-   * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items. Items keep only `barcode` and `archived`:
+   * Archives or un-archives products (`archived: true` or `false` per item), at most 1000 items (documented; stage processed 1001 on 2026-12-07, so it does not enforce it). Items keep only `barcode` and `archived`:
    * unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
@@ -401,10 +412,14 @@ export class ProductsApi {
 
   /**
    * Unlocks products Trendyol stopped for a low or high price, a critical price error or a failure to supply.
-   * The docs state no item cap; at most 1000 items are accepted here, our own choice. Items keep only
+   * The docs state no item cap; at most 1000 items are accepted here, our own conservative choice (stage
+   * processed 1001 on 2026-12-07). Items keep only
    * `barcode`: unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
-   * Stage only ever failed the items (no locked product was available), so the success path is unverified.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage (2026-12-07): unlocking a real locked product answers 200 `{ batchRequestId }`, but the batch
+   * (`ProductUnlockUpdate`) stayed `IN_PROGRESS` with no items for 12+ minutes and the product stayed locked,
+   * so `waitForBatch` times out there. Unknown barcodes complete normally as item failures. The success path
+   * is unverified; it needs Trendyol support.
+   * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #37).
    */
   async unlockProducts(
     items: readonly BarcodeItem[],
@@ -422,11 +437,14 @@ export class ProductsApi {
    * Creates a brand from a name and 1 to 3 logo files (`Blob` or `Uint8Array`). Only PNG, JPEG, GIF and WebP
    * are accepted, recognised by their leading bytes (a declared `Blob` type is ignored); stage needs an image
    * content type and a file extension, which are derived from those bytes. Empty files are refused. The docs
-   * state no size limit and none is checked here (unverified). Sent as multipart form data with the
-   * `storeFrontCode` header (default `TR`, 2 to 8 ASCII letters). Resolves with the new `brandId` (a string).
+   * state no size limit and none is checked here (stage, 2026-12-07: images from 69 B to 11 MB gave 201; a
+   * 31 MB upload hit the 30 s client timeout, outcome unknown). Sent as multipart form data with the
+   * `storeFrontCode` header (default `TR`, 2 to 8 ASCII letters; stage accepts `TR`, `RO`, `DE`, in any case,
+   * and answers 400 `invalid.storefrontcode` for `AZ`, `INTL`, `GB`). Stage also enforces the 3-image maximum
+   * (400 `brand.images.count.max`). Resolves with the new `brandId` (a string).
    * Not retried on 5xx or network errors (`outcomeUnknown`). A repeated name answers 400 `brandAlreadyExists`,
    * and the brand list can lag behind a creation, so a lookup right after is not proof of absence.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage-checked on 2026-12-07 (ADR-0008).
    */
   async createBrand(
     input: CreateBrandInput,
@@ -478,7 +496,13 @@ export class ProductsApi {
   /**
    * Updates title, description, images and attributes of approved content, addressed by `contentId`
    * (at most 1000 items, title <= 100, at most 8 images). Send every attribute when any changes.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage (2026-12-07): `description` (or an HTML description) is required in practice: a title-only item
+   * fails in the batch result with "Açıklama veya HTML açıklama alanlarından en az biri dolu olmalıdır."
+   * (not enforced here, ADR-0003). With title and description the batch says SUCCESS, but
+   * {@link getUpdateAudits} shows both updates as `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") and the
+   * product did not change; only approved, not-for-sale products were available, so the effect on an on-sale
+   * product is unverified.
+   * @experimental Effect unverified on an on-sale product as of 2026-12-07 (ADR-0008, #37).
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
@@ -489,7 +513,8 @@ export class ProductsApi {
 
   /**
    * Updates variant-level fields (stock code, VAT rate, addresses, weight, lot number) by barcode.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * Stage-checked on 2026-12-07 (ADR-0008): a new `stockCode` on an approved product gave batch SUCCESS and
+   * showed in the approved listing (only a not-for-sale product was tested).
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
@@ -517,8 +542,10 @@ export class ProductsApi {
   /**
    * Reads the outcome of the content updates (title, description, media, attributes) sent for one content.
    * `contentId` goes in as a number and comes back as a string (like every id in this client); stage counts
-   * `page` from 1 and sends ISO-8601 date strings, which are returned as received.
-   * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
+   * `page` from 1 and sends ISO-8601 date strings, which are returned as received. Stage (2026-12-07)
+   * answers 500 `internal.error` when `status` is left out (seen for one content id); with `status`
+   * `SUCCESS`, `FAIL` or `RUNNING` it answers 200, so pass `status` until Trendyol clarifies.
+   * @experimental `status`-less call fails on stage as of 2026-12-07 (ADR-0008, #37).
    */
   async getUpdateAudits(
     contentId: number,

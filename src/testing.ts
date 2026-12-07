@@ -118,7 +118,7 @@ export const buyboxCaptures: CapturedPages<BuyboxWire>[] = [
  */
 export const stageTestOrderCaptures: StageTestOrderCaptures = stageTestOrdersRaw;
 
-/** Stage `getCommonLabel` answer, one capture per cargo tracking number (`parentId`). `label` is a PDF link on stage. */
+/** Stage `getCommonLabel` answer, one capture per cargo tracking number (`parentId`). `label` is a ZPL string on stage (2026-12-07). */
 export const commonLabelCaptures: CapturedPagesFor<CommonLabelWire>[] = commonLabelRaw;
 
 /** One request seen by {@link createRecordingFetch}. Header names are lower-cased. */

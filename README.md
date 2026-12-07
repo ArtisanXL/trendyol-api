@@ -317,9 +317,9 @@ Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
 
 ## Writing data (`@experimental`)
 
-Every write method is `@experimental` (ADR-0008). Each was written from Trendyol's docs and run against stage
-on 2026-12-03 (`docs/endpoints.md`); the success paths stage could not show are tracked in #37 (products), #38
-(orders) and #39 (claims). Input is validated before anything is sent, errors name the field or index and never
+Write methods carry `@experimental` until a success path was seen on stage (ADR-0008). Each was written from Trendyol's docs
+and run against stage on 2026-12-03 and 2026-12-07 (`docs/endpoints.md`); the tag is gone where stage showed a success, and
+ADR-0008 lists the methods that keep it and why (#37 products, #38 orders, #39 claims). Input is validated before anything is sent, errors name the field or index and never
 a value, and every write takes `{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and
 retries".
 
