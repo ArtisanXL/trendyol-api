@@ -1,5 +1,16 @@
 import * as z from "zod/mini";
-import { TrendyolRequestError } from "./errors.ts";
+import {
+  list,
+  nullish,
+  object,
+  optional,
+  parseInput,
+  positiveId,
+  type Rule,
+  string,
+  text,
+  unknown,
+} from "./input.ts";
 import { anyId, lenient, listOf } from "./schemas.ts";
 
 /** Documented cap on `items[]` of every product write body. */
@@ -176,118 +187,79 @@ const DELIVERY_FIELDS = ["barcode", "deliveryOptions"] as const;
 
 type Loose = Record<string, unknown>;
 
-function stringField(item: Loose, key: string, max: number, required = false): void {
-  const value = item[key];
-  if (value === undefined || value === null) {
-    if (required) throw new TrendyolRequestError(`\`${key}\` is required`);
-    return;
-  }
-  if (typeof value !== "string") throw new TrendyolRequestError(`\`${key}\` must be a string`);
-  if (required && value.trim() === "") {
-    throw new TrendyolRequestError(`\`${key}\` must not be empty`);
-  }
-  if (value.length > max) {
-    throw new TrendyolRequestError(`\`${key}\` must be at most ${max} characters`);
-  }
-}
+/** A string field, absent when `undefined` or `null`, with an optional length cap. */
+const optionalString = (max: number) => nullish(string({ max }));
+const optionalArray = (max = Number.POSITIVE_INFINITY) => nullish(list(unknown, { max }));
 
-function arrayField(item: Loose, key: string, max = Number.POSITIVE_INFINITY): void {
-  const value = item[key];
-  if (value === undefined || value === null) return;
-  if (!Array.isArray(value)) throw new TrendyolRequestError(`\`${key}\` must be an array`);
-  if (value.length > max) {
-    throw new TrendyolRequestError(`\`${key}\` must hold at most ${max} entries`);
-  }
-}
+const createShape = {
+  barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }),
+  title: optionalString(PRODUCT_TITLE_MAX_LENGTH),
+  productMainId: optionalString(PRODUCT_MAIN_ID_MAX_LENGTH),
+  stockCode: optionalString(STOCK_CODE_MAX_LENGTH),
+  description: optionalString(DESCRIPTION_MAX_LENGTH),
+  lotNumber: optionalString(LOT_NUMBER_MAX_LENGTH),
+  images: optionalArray(PRODUCT_IMAGES_MAX),
+  attributes: optionalArray(),
+};
+const variantShape = {
+  barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }),
+  stockCode: optionalString(STOCK_CODE_MAX_LENGTH),
+  lotNumber: optionalString(LOT_NUMBER_MAX_LENGTH),
+};
+const contentShape = {
+  contentId: positiveId,
+  title: optionalString(PRODUCT_TITLE_MAX_LENGTH),
+  description: optionalString(DESCRIPTION_MAX_LENGTH),
+  images: optionalArray(PRODUCT_IMAGES_MAX),
+  attributes: optionalArray(),
+};
+const deliveryShape = { barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }) };
 
-function contentIdField(item: Loose): void {
-  const value = item.contentId;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    throw new TrendyolRequestError("`contentId` must be a positive whole number");
-  }
-}
+/**
+ * An item is the typed fields laid over `extra`, and the limits are checked on that merged object, so
+ * `extra` cannot bypass one. Keys outside `shape` pass through untouched.
+ */
+const productItem =
+  (fields: readonly string[], shape: Record<string, Rule<unknown>>): Rule<Loose> =>
+  (value, path) => {
+    const { extra } = parseInput(
+      object({ extra: optional(object({}, { keep: true })) }, { keep: true }),
+      value,
+      path,
+    );
+    const item = value as Loose;
+    const merged: Loose = { ...extra };
+    for (const key of fields) if (item[key] !== undefined) merged[key] = item[key];
+    return object(shape, { keep: true })(merged, path);
+  };
 
-/** Checks run on the merged object (typed fields over `extra`), so `extra` cannot bypass a limit. */
-function buildItems(
+const productItems = (fields: readonly string[], shape: Record<string, Rule<unknown>>) =>
+  list(productItem(fields, shape), { max: PRODUCT_WRITE_MAX_ITEMS });
+
+const buildItems = (
   items: unknown,
   fields: readonly string[],
-  check: (item: Loose) => void,
-): Loose[] {
-  if (!Array.isArray(items)) throw new TrendyolRequestError("`items` must be an array");
-  if (items.length > PRODUCT_WRITE_MAX_ITEMS) {
-    throw new TrendyolRequestError(
-      `\`items\` must hold at most ${PRODUCT_WRITE_MAX_ITEMS} entries`,
-    );
-  }
-  return items.map((raw: unknown, index) => {
-    try {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        throw new TrendyolRequestError("Each item must be an object");
-      }
-      const item = raw as Loose;
-      const { extra } = item;
-      if (
-        extra !== undefined &&
-        (typeof extra !== "object" || extra === null || Array.isArray(extra))
-      ) {
-        throw new TrendyolRequestError("`extra` must be an object");
-      }
-      const out: Loose = { ...(extra as Loose | undefined) };
-      for (const key of fields) if (item[key] !== undefined) out[key] = item[key];
-      check(out);
-      return out;
-    } catch (error) {
-      if (error instanceof TrendyolRequestError) {
-        throw new TrendyolRequestError(`items[${index}]: ${error.message}`);
-      }
-      throw error;
-    }
-  });
-}
-
-function checkCreate(item: Loose): void {
-  stringField(item, "barcode", PRODUCT_BARCODE_MAX_LENGTH, true);
-  stringField(item, "title", PRODUCT_TITLE_MAX_LENGTH);
-  stringField(item, "productMainId", PRODUCT_MAIN_ID_MAX_LENGTH);
-  stringField(item, "stockCode", STOCK_CODE_MAX_LENGTH);
-  stringField(item, "description", DESCRIPTION_MAX_LENGTH);
-  stringField(item, "lotNumber", LOT_NUMBER_MAX_LENGTH);
-  arrayField(item, "images", PRODUCT_IMAGES_MAX);
-  arrayField(item, "attributes");
-}
-
-function checkVariant(item: Loose): void {
-  stringField(item, "barcode", PRODUCT_BARCODE_MAX_LENGTH, true);
-  stringField(item, "stockCode", STOCK_CODE_MAX_LENGTH);
-  stringField(item, "lotNumber", LOT_NUMBER_MAX_LENGTH);
-}
+  shape: Record<string, Rule<unknown>>,
+): Loose[] => parseInput(productItems(fields, shape), items, "items");
 
 export const createProductsBody = (items: unknown) => ({
-  items: buildItems(items, CREATE_FIELDS, checkCreate),
+  items: buildItems(items, CREATE_FIELDS, createShape),
 });
 
 export const updateUnapprovedBody = (items: unknown) => ({
-  items: buildItems(items, UNAPPROVED_FIELDS, checkCreate),
+  items: buildItems(items, UNAPPROVED_FIELDS, createShape),
 });
 
 export const updateContentBody = (items: unknown) => ({
-  items: buildItems(items, CONTENT_FIELDS, (item) => {
-    contentIdField(item);
-    stringField(item, "title", PRODUCT_TITLE_MAX_LENGTH);
-    stringField(item, "description", DESCRIPTION_MAX_LENGTH);
-    arrayField(item, "images", PRODUCT_IMAGES_MAX);
-    arrayField(item, "attributes");
-  }),
+  items: buildItems(items, CONTENT_FIELDS, contentShape),
 });
 
 export const updateVariantBody = (items: unknown) => ({
-  items: buildItems(items, VARIANT_FIELDS, checkVariant),
+  items: buildItems(items, VARIANT_FIELDS, variantShape),
 });
 
 export const updateDeliveryInfoBody = (items: unknown) => ({
-  items: buildItems(items, DELIVERY_FIELDS, (item) => {
-    stringField(item, "barcode", PRODUCT_BARCODE_MAX_LENGTH, true);
-  }),
+  items: buildItems(items, DELIVERY_FIELDS, deliveryShape),
 });
 
 // getUpdateAudits: every field except the update type stays optional, Trendyol's status and type sets are open.

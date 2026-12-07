@@ -1,8 +1,19 @@
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolRequestError } from "./errors.ts";
+import {
+  bytes,
+  fail,
+  integer,
+  object,
+  optional,
+  parseInput,
+  pattern,
+  positiveId,
+  refine,
+  string,
+} from "./input.ts";
 import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
+import { type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
 export const INVOICE_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -46,29 +57,15 @@ const FILE_TYPES = [
   },
 ] as const;
 
-function assertInvoiceFields(
-  invoiceDateTime: unknown,
-  invoiceNumber: unknown,
-  now: number,
-  rejectFuture: boolean,
-): void {
-  if (invoiceDateTime !== undefined) {
-    if (!Number.isSafeInteger(invoiceDateTime) || (invoiceDateTime as number) < 0) {
-      throw new TrendyolRequestError("`invoiceDateTime` must be epoch milliseconds");
-    }
-    if (rejectFuture && (invoiceDateTime as number) > now) {
-      throw new TrendyolRequestError("`invoiceDateTime` must not be in the future");
-    }
-  }
-  if (
-    invoiceNumber !== undefined &&
-    (typeof invoiceNumber !== "string" || !INVOICE_NUMBER_PATTERN.test(invoiceNumber))
-  ) {
-    throw new TrendyolRequestError(
-      "`invoiceNumber` must match the documented 16-character pattern",
-    );
-  }
-}
+/** The optional invoice date and number; a future date is refused only when `rejectFuture` is set. */
+const invoiceFields = (now: number, rejectFuture: boolean) => ({
+  invoiceDateTime: optional(
+    refine(integer({ min: 0 }), (value) =>
+      rejectFuture && value > now ? "must not be in the future" : undefined,
+    ),
+  ),
+  invoiceNumber: optional(pattern(INVOICE_NUMBER_PATTERN, "the documented 16-character pattern")),
+});
 
 // Whitespace and control characters are stripped or encoded by `new URL`, so they are refused up front.
 function hasUnsafeChar(value: string): boolean {
@@ -81,20 +78,18 @@ function hasUnsafeChar(value: string): boolean {
 const HTTPS_PREFIX = /^https:\/\/[^/\\?#@]/;
 
 /** The check is syntactic only: `https://localhost` and `https://127.0.0.1` pass; fetching is Trendyol's concern. */
-function assertHttpsLink(value: unknown): asserts value is string {
-  let valid = false;
-  if (typeof value === "string" && !hasUnsafeChar(value) && HTTPS_PREFIX.test(value)) {
-    try {
-      const url = new URL(value);
-      valid = url.protocol === "https:" && url.hostname !== "" && !url.username && !url.password;
-    } catch {
-      valid = false;
-    }
+const httpsLink = refine(string(), (value) => {
+  if (hasUnsafeChar(value) || !HTTPS_PREFIX.test(value)) return INVALID_LINK;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname !== "" && !url.username && !url.password
+      ? undefined
+      : INVALID_LINK;
+  } catch {
+    return INVALID_LINK;
   }
-  if (!valid) {
-    throw new TrendyolRequestError("`invoiceLink` must be an https:// URL without credentials");
-  }
-}
+});
+const INVALID_LINK = "must be an https:// URL without credentials";
 
 /** Invoice uploads. Trendyol documents no rate limit for these endpoints, so the default pacing applies. */
 export class InvoicesApi {
@@ -111,13 +106,15 @@ export class InvoicesApi {
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async sendInvoiceLink(input: SendInvoiceLinkInput, options: WriteOptions = {}): Promise<void> {
-    if (typeof input !== "object" || input === null) {
-      throw new TrendyolRequestError("`input` must be an object");
-    }
-    const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = input;
-    assertPositiveId(shipmentPackageId, "shipmentPackageId");
-    assertHttpsLink(invoiceLink);
-    assertInvoiceFields(invoiceDateTime, invoiceNumber, this.#client.now(), false);
+    const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = parseInput(
+      object({
+        shipmentPackageId: positiveId,
+        invoiceLink: httpsLink,
+        ...invoiceFields(this.#client.now(), false),
+      }),
+      input,
+      "input",
+    );
     await this.#client.post(this.#path("seller-invoice-links"), {
       body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber },
       ...writeRequestOptions(options),
@@ -134,16 +131,16 @@ export class InvoicesApi {
     input: DeleteInvoiceLinkInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    if (typeof input !== "object" || input === null) {
-      throw new TrendyolRequestError("`input` must be an object");
-    }
-    assertPositiveId(input.shipmentPackageId, "shipmentPackageId");
-    assertPositiveId(input.customerId, "customerId");
+    const { shipmentPackageId, customerId } = parseInput(
+      object({ shipmentPackageId: positiveId, customerId: positiveId }),
+      input,
+      "input",
+    );
     await this.#client.post(this.#path("seller-invoice-links/delete"), {
       body: {
-        serviceSourceId: input.shipmentPackageId,
+        serviceSourceId: shipmentPackageId,
         channelId: INVOICE_CHANNEL_ID,
-        customerId: input.customerId,
+        customerId,
       },
       ...writeRequestOptions(options),
       pacing: ENDPOINT_PACING,
@@ -161,26 +158,27 @@ export class InvoicesApi {
     input: UploadInvoiceFileInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    if (typeof input !== "object" || input === null) {
-      throw new TrendyolRequestError("`input` must be an object");
-    }
-    const { shipmentPackageId, file, invoiceDateTime, invoiceNumber } = input;
-    assertPositiveId(shipmentPackageId, "shipmentPackageId");
-    assertInvoiceFields(invoiceDateTime, invoiceNumber, this.#client.now(), true);
-    if (!(file instanceof Blob) && !(file instanceof Uint8Array)) {
-      throw new TrendyolRequestError("`file` must be a Blob or a Uint8Array");
-    }
-    const size = file instanceof Blob ? file.size : file.byteLength;
-    if (size === 0) throw new TrendyolRequestError("`file` must not be empty");
-    if (size > INVOICE_FILE_MAX_BYTES) {
-      throw new TrendyolRequestError("`file` must be at most 10 MB");
-    }
+    const { shipmentPackageId, file, invoiceDateTime, invoiceNumber } = parseInput(
+      object({
+        shipmentPackageId: positiveId,
+        ...invoiceFields(this.#client.now(), true),
+        file: refine(bytes, (value) => {
+          const size = value instanceof Blob ? value.size : value.byteLength;
+          if (size === 0) return "must not be empty";
+          return size > INVOICE_FILE_MAX_BYTES
+            ? `must be at most ${INVOICE_FILE_MAX_BYTES / (1024 * 1024)} MB`
+            : undefined;
+        }),
+      }),
+      input,
+      "input",
+    );
     const head =
       file instanceof Blob
         ? new Uint8Array(await file.slice(0, 8).arrayBuffer())
         : file.subarray(0, 8);
     const kind = FILE_TYPES.find(({ magic }) => magic.every((byte, i) => head[i] === byte));
-    if (!kind) throw new TrendyolRequestError("`file` must be a PDF, JPEG or PNG");
+    if (!kind) fail("input.file", "must be a PDF, JPEG or PNG");
 
     const form = new FormData();
     form.append("shipmentPackageId", String(shipmentPackageId));

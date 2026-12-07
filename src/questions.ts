@@ -1,6 +1,15 @@
 import type { WriteCallOptions } from "./claims.ts";
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import {
+  integer,
+  object,
+  optional,
+  parseInput,
+  refine,
+  string,
+  text as textRule,
+} from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -37,17 +46,22 @@ export interface QuestionsQuery {
   orderByDirection?: string;
 }
 
-function assertNonEmpty(value: unknown, name: string): void {
-  if (typeof value !== "string" || value.trim() === "") {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-empty string`);
-  }
-}
-
-function assertEpoch(value: unknown, name: string): void {
-  if (!Number.isSafeInteger(value) || (value as number) < 0) {
-    throw new TrendyolRequestError(`\`${name}\` must be epoch milliseconds`);
-  }
-}
+const epochMs = optional(integer({ min: 0 }));
+const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
+const questionsQueryRule = refine(
+  object({
+    barcode: optional(textRule()),
+    startDate: epochMs,
+    endDate: epochMs,
+    status: optional(textRule()),
+    orderByField: optional(textRule()),
+    orderByDirection: optional(textRule()),
+  }),
+  ({ startDate, endDate }) =>
+    startDate !== undefined && endDate !== undefined && endDate < startDate
+      ? "has an `endDate` before its `startDate`"
+      : undefined,
+);
 
 /** Customer questions. Question and answer text is personal content and never appears in errors. */
 export class QuestionsApi {
@@ -98,12 +112,7 @@ export class QuestionsApi {
       { sellerId: this.#client.sellerId, id: questionId },
       ["id"],
     );
-    if (typeof text !== "string") throw new TrendyolRequestError("`text` must be a string");
-    if (text.length < ANSWER_MIN_LENGTH || text.length > ANSWER_MAX_LENGTH) {
-      throw new TrendyolRequestError(
-        `\`text\` must be ${ANSWER_MIN_LENGTH} to ${ANSWER_MAX_LENGTH} characters`,
-      );
-    }
+    parseInput(answerRule, text, "text");
     await this.#client.post(path, {
       body: { text },
       ...(options.signal && { signal: options.signal }),
@@ -113,16 +122,11 @@ export class QuestionsApi {
   }
 
   #listing(query: QuestionsQuery): PagedListing<typeof TrendyolQuestionPage> {
-    const { barcode, startDate, endDate, status, orderByField, orderByDirection } = query;
-    if (barcode !== undefined) assertNonEmpty(barcode, "barcode");
-    if (status !== undefined) assertNonEmpty(status, "status");
-    if (orderByField !== undefined) assertNonEmpty(orderByField, "orderByField");
-    if (orderByDirection !== undefined) assertNonEmpty(orderByDirection, "orderByDirection");
-    if (startDate !== undefined) assertEpoch(startDate, "startDate");
-    if (endDate !== undefined) assertEpoch(endDate, "endDate");
-    if (startDate !== undefined && endDate !== undefined && endDate < startDate) {
-      throw new TrendyolRequestError("`endDate` must not be before `startDate`");
-    }
+    const { barcode, startDate, endDate, status, orderByField, orderByDirection } = parseInput(
+      questionsQueryRule,
+      query,
+      "query",
+    );
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(

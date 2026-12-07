@@ -13,6 +13,16 @@ Reference page URL pattern: `https://developers.trendyol.com/reference/<name>.md
 - `{sellerId}` is an int64 path parameter on every seller-scoped path.
 - Documented 400 body on product endpoints: `{ errors: [{ key, message, errorCode }] }`. Order endpoints: `{ error, message }` where documented.
 
+## Input validation
+
+All request input is checked by one module, `src/input.ts` (ADR-0003): combinators such as `object`, `list({ min, max })`, `text({ max })`, `id` and `optional`. An error names the failing field and list index as a path (`` `input.lines[1].quantity` must be a positive whole number ``) and never contains the offending value (ADR-0005). Whole numbers must lie within the safe integer range (a stage quantity above 2^53 is refused, which was accepted before). Ids that travel as strings (`claimItemIds` of `createClaimIssue`, `claimLineItemIds` of `approveClaimLineItems`, `claimItemId` of `getClaimItemAudits`, `invoiceId` of the cargo invoice reads, `paymentOrderId` of the financial reads) are checked by one rule: a string or a safe-integer number, sent trimmed. Claim item ids are now trimmed (they were sent as given). Refused: empty or whitespace-only strings, the string `NaN`, non-safe-integer numbers (`NaN`, `1.5`, `2^60`) and any other type. `invoiceId` used to be sent as `String(value)`, so `NaN`, `undefined` and `1.5` went out as text; `paymentOrderId` now reports a wrong type with the same message as the other ids. Only documented limits are enforced, with these exceptions, each also named in the method's JSDoc:
+
+- `deleteProducts`: at most 100 items, our own conservative cap (the docs state none).
+- `unlockProducts`: at most 1000 items, our own cap (the docs state none).
+- `updateBoxInfo`: `deci` and `boxQuantity` must be positive, and at least one is required (stage's refusals; the docs mark neither required). `deci` of `createCommonLabel` and `processAlternativeDelivery` only needs to be non-negative.
+- `updatePriceAndInventory`: `listPrice` must not be below `salePrice` (our own rule, questioned by #43). The documented cap of 1000 items applies; an empty list is accepted (no documented minimum).
+- `getBuyboxInformation`: at most 10 barcodes (documented); an empty list is not refused (no documented minimum).
+
 ## Rate-limit groups
 
 Limits are shared per group, not per endpoint (ADR-0007). Two regimes exist: the old per-service one, valid until 14 Sept 2026 (already past), and the group one from that date; the library implements the group one. Values are requests per minute, 50k listing tier first (default), then 75k / 150k / 500k / unlimited.
@@ -172,7 +182,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 ### Rate limits
 
 - Servis Limitleri has two regimes (before and after 14 Sept 2026). The README's "50 per 10 s per endpoint" matches neither.
-- Create, update, delete and price pages state no limit themselves. `deleteProducts` has no item cap. `updatePriceAndInventory` rejects an identical body repeated within 15 minutes (the HTTP status is not documented). Price changes are capped at 30 per minute per barcode, reported as an item error in the batch result rather than a rejected request.
+- Create, update and delete pages state no item limit themselves; the price and stock page states a maximum of 1000 items (the section's general 1000-item rule). `deleteProducts` has no item cap. `updatePriceAndInventory` rejects an identical body repeated within 15 minutes (the HTTP status is not documented). Price changes are capped at 30 per minute per barcode, reported as an item error in the batch result rather than a rejected request.
 - Nothing documents 429 behaviour or rate-limit headers.
 
 ### Batches and products

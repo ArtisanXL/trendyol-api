@@ -85,11 +85,16 @@ describe("claim item audits", () => {
     );
   });
 
-  it.each(["", "  ", Number.NaN])("rejects the id %j before any request", async (id) => {
-    const { client, urls } = setup([]);
-    await expect(client.claims.getClaimItemAudits(id)).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(urls).toHaveLength(0);
-  });
+  it.each(["", "  ", "NaN", " NaN ", Number.NaN])(
+    "rejects the id %j before any request",
+    async (id) => {
+      const { client, urls } = setup([]);
+      await expect(client.claims.getClaimItemAudits(id)).rejects.toBeInstanceOf(
+        TrendyolRequestError,
+      );
+      expect(urls).toHaveLength(0);
+    },
+  );
 
   it("rejects a body that is not a list", async () => {
     const { client } = setup([json({ audits: [] })]);

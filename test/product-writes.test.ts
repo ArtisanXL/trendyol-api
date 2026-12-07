@@ -88,15 +88,22 @@ describe("products.updatePriceAndInventory", () => {
     expect(requests[0]?.body).toBe('{"items":[]}');
   });
 
-  it("sends more than 1000 items too, and accepts equal prices, stock 0 and 20000", async () => {
-    const { client } = make(() => json({ batchRequestId: "b" }));
-    const items = Array.from({ length: 1001 }, (_, i) => ({
-      barcode: `B${i}`,
-      quantity: i % 2 ? 0 : 20_000,
-      listPrice: 10,
-      salePrice: 10,
-    }));
-    await expect(client.products.updatePriceAndInventory(items)).resolves.toBeDefined();
+  it("accepts 1000 items, equal prices, stock 0 and 20000, and rejects 1001", async () => {
+    const { client, requests } = make(() => json({ batchRequestId: "b" }));
+    const make1 = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        barcode: `B${i}`,
+        quantity: i % 2 ? 0 : 20_000,
+        listPrice: 10,
+        salePrice: 10,
+      }));
+    await expect(client.products.updatePriceAndInventory(make1(1000))).resolves.toBeDefined();
+    const error = (await client.products
+      .updatePriceAndInventory(make1(1001))
+      .catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(TrendyolRequestError);
+    expect(error.message).toBe("`items` must hold at most 1000 entries");
+    expect(requests).toHaveLength(1);
   });
 
   it("is paced by the inventory-price-write group", async () => {
@@ -241,18 +248,23 @@ describe("products.getBuyboxInformation", () => {
     ]);
   });
 
-  it("sends any number of barcodes and rejects blank ones before sending", async () => {
+  it("accepts 10 barcodes, rejects 11 and blank ones before sending", async () => {
     const { client, requests } = make(() => json({ buyboxInfo: [] }));
-    const eleven = Array.from({ length: 11 }, (_, i) => `B${i}`);
-    await expect(client.products.getBuyboxInformation(eleven)).resolves.toEqual([]);
+    const ten = Array.from({ length: 10 }, (_, i) => `B${i}`);
+    await expect(client.products.getBuyboxInformation(ten)).resolves.toEqual([]);
     await expect(client.products.getBuyboxInformation([])).resolves.toEqual([]);
+    const error = (await client.products
+      .getBuyboxInformation([...ten, "B10"])
+      .catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(TrendyolRequestError);
+    expect(error.message).toBe("`barcodes` must hold at most 10 entries");
     for (const barcodes of [[""], "A"]) {
       await expect(client.products.getBuyboxInformation(barcodes as never)).rejects.toBeInstanceOf(
         TrendyolRequestError,
       );
     }
     expect(requests).toHaveLength(2);
-    expect(JSON.parse(String(requests[0]?.body)).barcodes).toHaveLength(11);
+    expect(JSON.parse(String(requests[0]?.body)).barcodes).toHaveLength(10);
   });
 
   it("treats a missing buyboxInfo as empty and a non-object body as malformed", async () => {

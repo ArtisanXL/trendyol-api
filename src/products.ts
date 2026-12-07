@@ -1,9 +1,19 @@
 import type { TrendyolClient } from "./client.ts";
+import { TrendyolMalformedResponseError, TrendyolTimeoutError } from "./errors.ts";
 import {
-  TrendyolMalformedResponseError,
-  TrendyolRequestError,
-  TrendyolTimeoutError,
-} from "./errors.ts";
+  bytes,
+  fail,
+  finite,
+  integer,
+  list,
+  object,
+  optional,
+  parseInput,
+  pattern,
+  positiveId,
+  refine,
+  text,
+} from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -15,6 +25,7 @@ import { buildPath } from "./path.ts";
 import {
   type CreateProductItem,
   createProductsBody,
+  PRODUCT_WRITE_MAX_ITEMS,
   TrendyolUpdateAuditPage,
   type UpdateContentItem,
   type UpdateDeliveryInfoItem,
@@ -138,43 +149,45 @@ function isBatchDone(result: TrendyolBatchResult): boolean {
   );
 }
 
-function assertBarcode(value: unknown): asserts value is string {
-  if (typeof value !== "string" || value.trim() === "") {
-    throw new TrendyolRequestError("`barcode` must be a non-empty string");
-  }
-}
+const barcodeRule = text();
 
-function assertPrice(value: unknown, name: string): asserts value is number | undefined {
-  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
-    throw new TrendyolRequestError(`\`${name}\` must be a finite number`);
-  }
-}
+/** A barcode used as a path segment: not `.` or `..`. */
+const plainBarcode = refine(barcodeRule, (value) =>
+  value === "." || value === ".." ? "must be a plain barcode" : undefined,
+);
 
+/** Documented cap of `getBuyboxInformation` (Trendyol answers 400 beyond it). */
+export const BUYBOX_MAX_BARCODES = 10;
+
+const brandRule = object({
+  name: text(),
+  images: list(
+    refine(bytes, (file) =>
+      (file instanceof Blob ? file.size : file.byteLength) === 0 ? "must not be empty" : undefined,
+    ),
+    { min: 1, max: BRAND_IMAGES_MAX },
+  ),
+});
+
+const priceAndInventoryRule = list(
+  object({
+    barcode: barcodeRule,
+    quantity: optional(integer({ max: PRICE_INVENTORY_MAX_QUANTITY })),
+    salePrice: optional(finite()),
+    listPrice: optional(finite()),
+  }),
+  { max: PRODUCT_WRITE_MAX_ITEMS },
+);
+
+/** At most 1000 items (the endpoint page states it); an empty list is accepted, as no minimum is documented. */
 function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
-  if (!Array.isArray(items)) throw new TrendyolRequestError("`items` must be an array");
-  return {
-    items: items.map((item) => {
-      if (typeof item !== "object" || item === null) {
-        throw new TrendyolRequestError("Each item must be an object");
-      }
-      const { barcode, quantity, salePrice, listPrice } = item;
-      assertBarcode(barcode);
-      if (
-        quantity !== undefined &&
-        (!Number.isInteger(quantity) || quantity > PRICE_INVENTORY_MAX_QUANTITY)
-      ) {
-        throw new TrendyolRequestError(
-          `\`quantity\` must be a whole number up to ${PRICE_INVENTORY_MAX_QUANTITY}`,
-        );
-      }
-      assertPrice(salePrice, "salePrice");
-      assertPrice(listPrice, "listPrice");
-      if (salePrice !== undefined && listPrice !== undefined && listPrice < salePrice) {
-        throw new TrendyolRequestError("`listPrice` must be >= `salePrice`");
-      }
-      return { barcode, quantity, salePrice, listPrice };
-    }),
-  };
+  const parsed = parseInput(priceAndInventoryRule, items, "items");
+  parsed.forEach(({ salePrice, listPrice }, index) => {
+    if (salePrice !== undefined && listPrice !== undefined && listPrice < salePrice) {
+      fail(`items[${index}]`, "must have `listPrice` >= `salePrice`");
+    }
+  });
+  return { items: parsed };
 }
 
 /** Product reads through Trendyol's V2 filtering endpoints. */
@@ -202,14 +215,7 @@ export class ProductsApi {
 
   /** Basic approval state of one product, looked up by barcode. */
   async getBase(barcode: string): Promise<TrendyolProductBase> {
-    if (
-      typeof barcode !== "string" ||
-      barcode.trim() === "" ||
-      barcode === "." ||
-      barcode === ".."
-    ) {
-      throw new TrendyolRequestError("`barcode` must be a plain barcode");
-    }
+    parseInput(plainBarcode, barcode, "barcode");
     const payload = await this.#client.get(
       `product/sellers/${this.#client.sellerId}/product/${encodeURIComponent(barcode)}`,
     );
@@ -219,7 +225,7 @@ export class ProductsApi {
   }
 
   /**
-   * Changes stock and/or prices for many barcodes in one asynchronous batch (Trendyol rejects more than 1000 items with a 400). Resolves with the batch id;
+   * Changes stock and/or prices for many barcodes in one asynchronous batch (more than 1000 is refused locally). Resolves with the batch id;
    * read the outcome with {@link getBatchRequestResult} or {@link waitForBatch}. Trendyol rejects an identical
    * request repeated within 15 minutes and caps price changes at 30 per minute per barcode (reported as item
    * failures in the batch result). `listPrice` below `salePrice` is refused locally, a rule the docs do not state.
@@ -348,33 +354,19 @@ export class ProductsApi {
     input: CreateBrandInput,
     options: CreateBrandOptions = {},
   ): Promise<TrendyolCreatedBrand> {
-    if (typeof input !== "object" || input === null) {
-      throw new TrendyolRequestError("`input` must be an object");
-    }
-    const { name, images } = input;
-    if (typeof name !== "string" || name.trim() === "") {
-      throw new TrendyolRequestError("`name` must be a non-empty string");
-    }
-    if (!Array.isArray(images) || images.length < 1 || images.length > BRAND_IMAGES_MAX) {
-      throw new TrendyolRequestError(`\`images\` must hold 1 to ${BRAND_IMAGES_MAX} files`);
-    }
-    const storefrontCode = options.storefrontCode ?? "TR";
-    if (typeof storefrontCode !== "string" || !STOREFRONT_CODE_PATTERN.test(storefrontCode)) {
-      throw new TrendyolRequestError("`storefrontCode` must be 2 to 8 ASCII letters");
-    }
+    const { name, images } = parseInput(brandRule, input, "input");
+    const storefrontCode = parseInput(
+      pattern(STOREFRONT_CODE_PATTERN, "2 to 8 ASCII letters"),
+      options.storefrontCode ?? "TR",
+      "storefrontCode",
+    );
     const form = new FormData();
     form.append("name", name);
-    for (const [index, file] of (images as unknown[]).entries()) {
-      if (!(file instanceof Blob) && !(file instanceof Uint8Array)) {
-        throw new TrendyolRequestError(`images[${index}]: must be a Blob or a Uint8Array`);
-      }
-      if ((file instanceof Blob ? file.size : file.byteLength) === 0) {
-        throw new TrendyolRequestError(`images[${index}]: must not be empty`);
-      }
+    for (const [index, file] of images.entries()) {
       const head =
         file instanceof Blob ? new Uint8Array(await file.slice(0, 12).arrayBuffer()) : file;
       const kind = imageKindOf(head);
-      if (!kind) throw new TrendyolRequestError(`images[${index}]: unsupported image type`);
+      if (!kind) fail(`input.images[${index}]`, "must be a PNG, JPEG, GIF or WebP image");
       const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
       form.append("images", blob, `image-${index + 1}.${kind.ext}`);
     }
@@ -471,17 +463,12 @@ export class ProductsApi {
     options: UpdateAuditsOptions = {},
   ): Promise<TrendyolUpdateAuditPage> {
     const { page, size, status, storefrontCode, acceptLanguage, signal } = options;
-    if (typeof contentId !== "number" || !Number.isSafeInteger(contentId) || contentId < 1) {
-      throw new TrendyolRequestError("`contentId` must be a positive whole number");
-    }
-    for (const [name, value] of [
-      ["page", page],
-      ["size", size],
-    ] as const) {
-      if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
-        throw new TrendyolRequestError(`\`${name}\` must be a non-negative whole number`);
-      }
-    }
+    parseInput(positiveId, contentId, "contentId");
+    parseInput(
+      object({ page: optional(integer({ min: 0 })), size: optional(integer({ min: 0 })) }),
+      { page, size },
+      "options",
+    );
     const headers: Record<string, string> = {};
     if (storefrontCode !== undefined) headers.storefrontcode = storefrontCode;
     if (acceptLanguage !== undefined) headers["Accept-Language"] = acceptLanguage;
@@ -539,12 +526,8 @@ export class ProductsApi {
   ): Promise<TrendyolBatchResult> {
     const intervalMs = options.intervalMs ?? DEFAULT_WAIT_INTERVAL_MS;
     const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
-    if (!Number.isFinite(intervalMs) || intervalMs < 1) {
-      throw new TrendyolRequestError("`intervalMs` must be a number >= 1");
-    }
-    if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
-      throw new TrendyolRequestError("`timeoutMs` must be a number >= 1");
-    }
+    parseInput(finite({ min: 1 }), intervalMs, "intervalMs");
+    parseInput(finite({ min: 1 }), timeoutMs, "timeoutMs");
     const deadline = this.#client.now() + timeoutMs;
     let stalePolls = 0;
     let listed = -1;
@@ -562,15 +545,14 @@ export class ProductsApi {
   }
 
   /**
-   * Buybox position and price for up to 10 unique barcodes (Trendyol answers 400 beyond that). A POST that only reads.
+   * Buybox position and price for up to 10 barcodes (more than 10 is refused locally, as Trendyol answers 400 beyond that; an empty list is accepted). A POST that only reads.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
     options: ProductWriteOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
-    if (!Array.isArray(barcodes)) throw new TrendyolRequestError("`barcodes` must be an array");
-    for (const barcode of barcodes) assertBarcode(barcode);
+    parseInput(list(barcodeRule, { max: BUYBOX_MAX_BARCODES }), barcodes, "barcodes");
     const payload = await this.#client.post(
       buildPath("product/sellers/{sellerId}/products/buybox-information", {
         sellerId: this.#client.sellerId,

@@ -1,5 +1,15 @@
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import {
+  fail,
+  list,
+  nonEmptyString,
+  object,
+  oneOf,
+  optional,
+  parseInput,
+  refine,
+} from "./input.ts";
 import { buildPath } from "./path.ts";
 import { type TrendyolWebhook, TrendyolWebhookList } from "./seller-schemas.ts";
 import { TrendyolWebhookCreated } from "./webhook-schemas.ts";
@@ -52,60 +62,43 @@ const PACING = { group: "webhooks" } as const;
 const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;
 
-function assertOptionalString(value: unknown, name: string): void {
-  if (value !== undefined && (typeof value !== "string" || value === "")) {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-empty string`);
-  }
-}
-
-// A syntactic convenience check, not a security boundary. A userinfo part (`https://user:pass@host`) passes:
-// credentials belong in the credential fields, not in the URL. The url is sent exactly as given.
-function assertHttpsUrl(url: unknown): asserts url is string {
-  if (typeof url !== "string" || url === "") {
-    throw new TrendyolRequestError("`url` must be a non-empty string");
-  }
-  if (UNSAFE_URL_CHARS.test(url) || !HTTPS_URL.test(url) || !URL.canParse(url)) {
-    throw new TrendyolRequestError("`url` must be a valid https URL");
-  }
-}
-
 // Messages name fields only; no value from the input may end up in an error (ADR-0005).
+const nonEmpty = nonEmptyString();
+const webhookRule = object({
+  // A syntactic convenience check, not a security boundary. A userinfo part (`https://user:pass@host`) passes:
+  // credentials belong in the credential fields, not in the URL. The url is sent exactly as given.
+  url: refine(nonEmpty, (url) =>
+    UNSAFE_URL_CHARS.test(url) || !HTTPS_URL.test(url) || !URL.canParse(url)
+      ? "must be a valid https URL"
+      : undefined,
+  ),
+  authenticationType: oneOf(WEBHOOK_AUTHENTICATION_TYPES),
+  username: optional(nonEmpty),
+  password: optional(nonEmpty),
+  apiKey: optional(nonEmpty),
+  subscribedStatuses: optional(list(nonEmpty)),
+});
+
 function webhookBody(input: WebhookInput | WebhookUpdateInput, mode: "create" | "update") {
-  if (typeof input !== "object" || input === null) {
-    throw new TrendyolRequestError("The webhook must be an object");
-  }
-  const { url, authenticationType, username, password, apiKey, subscribedStatuses } = input;
-  assertHttpsUrl(url);
-  if (!WEBHOOK_AUTHENTICATION_TYPES.includes(authenticationType)) {
-    throw new TrendyolRequestError(
-      `\`authenticationType\` must be one of ${WEBHOOK_AUTHENTICATION_TYPES.join(", ")}`,
-    );
-  }
-  assertOptionalString(username, "username");
-  assertOptionalString(password, "password");
-  assertOptionalString(apiKey, "apiKey");
+  const { url, authenticationType, username, password, apiKey, subscribedStatuses } = parseInput(
+    webhookRule,
+    input,
+    "input",
+  );
   if (mode === "create") {
     if (authenticationType === "BASIC_AUTHENTICATION") {
       if (username === undefined || password === undefined) {
-        throw new TrendyolRequestError(
-          "`username` and `password` are required with BASIC_AUTHENTICATION",
-        );
+        fail("input", "needs `username` and `password` with BASIC_AUTHENTICATION");
       }
     } else if (apiKey === undefined) {
-      throw new TrendyolRequestError("`apiKey` is required with API_KEY");
+      fail("input", "needs `apiKey` with API_KEY");
     }
   }
-  if (subscribedStatuses === undefined) {
-    if (mode === "update") {
-      throw new TrendyolRequestError(
-        "`subscribedStatuses` is required on update: omitting it would subscribe to every status; pass [] for that",
-      );
-    }
-  } else if (
-    !Array.isArray(subscribedStatuses) ||
-    subscribedStatuses.some((status) => typeof status !== "string" || status === "")
-  ) {
-    throw new TrendyolRequestError("`subscribedStatuses` must be an array of non-empty strings");
+  if (subscribedStatuses === undefined && mode === "update") {
+    fail(
+      "input.subscribedStatuses",
+      "is required on update: omitting it would subscribe to every status; pass [] for that",
+    );
   }
   return { url, authenticationType, username, password, apiKey, subscribedStatuses };
 }

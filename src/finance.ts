@@ -7,6 +7,16 @@ import {
   TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
 import {
+  nonEmptyString,
+  optional,
+  parseInput,
+  pattern,
+  pipe,
+  refine,
+  string,
+  trimmedId,
+} from "./input.ts";
+import {
   type IterateOptions,
   type PagedListing,
   type PageRequest,
@@ -178,12 +188,13 @@ export class FinanceApi {
     query: FinancialQuery<string> & { transactionSubType?: string },
   ): PagedListing<typeof TrendyolFinancialPage> {
     const { transactionType, startDate, endDate, paymentDate, transactionSubType } = query;
-    if (!transactionType) throw new TrendyolRequestError("`transactionType` is required");
-    const paymentOrderId =
-      query.paymentOrderId === undefined
-        ? undefined
-        : normalizePaymentOrderId(query.paymentOrderId);
-    if (paymentDate !== undefined) assertIsoDate(paymentDate, "paymentDate");
+    parseInput(nonEmptyString(), transactionType, "transactionType");
+    const paymentOrderId = parseInput(
+      optional(paymentOrderIdRule),
+      query.paymentOrderId,
+      "paymentOrderId",
+    );
+    parseInput(optional(isoDate), paymentDate, "paymentDate");
     if (startDate === undefined && endDate === undefined) {
       if (paymentDate === undefined && paymentOrderId === undefined) {
         throw new TrendyolRequestError(
@@ -233,8 +244,7 @@ export class FinanceApi {
   }
 
   #cargoInvoice(invoiceId: string | number): PagedListing<typeof TrendyolCargoInvoicePage> {
-    const id = String(invoiceId).trim();
-    if (!id) throw new TrendyolRequestError("`invoiceId` must not be empty");
+    const id = parseInput(trimmedId, invoiceId, "invoiceId");
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(
@@ -247,19 +257,13 @@ export class FinanceApi {
   }
 }
 
-function normalizePaymentOrderId(value: string | number): string {
-  const id = String(value).trim();
-  if (!/^[1-9]\d*$/.test(id)) {
-    throw new TrendyolRequestError("`paymentOrderId` must be a positive integer id");
-  }
-  return id;
-}
+const paymentOrderIdRule = pipe(trimmedId, pattern(/^[1-9]\d*$/, "a positive integer id"));
 
-function assertIsoDate(value: string, name: string): void {
+const isoDate = refine(string(), (value) => {
   const date = new Date(`${value}T00:00:00Z`);
   const valid =
     /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(date.getTime()) &&
     date.toISOString().startsWith(value);
-  if (!valid) throw new TrendyolRequestError(`\`${name}\` must be a real date as yyyy-MM-dd`);
-}
+  return valid ? undefined : "must be a real date as yyyy-MM-dd";
+});

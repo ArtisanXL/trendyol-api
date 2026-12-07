@@ -1,5 +1,6 @@
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import { optional, parseInput, pattern } from "./input.ts";
 import { TrendyolSellerAddresses, type TrendyolWebhook } from "./seller-schemas.ts";
 
 const STOREFRONT_CODE_PATTERN = /^[A-Z]{2}$/;
@@ -20,9 +21,11 @@ export class SellerApi {
   /** The seller's own shipment, invoice and return addresses, reduced to ids and type flags. */
   async getAddresses(options: SellerAddressesOptions = {}): Promise<TrendyolSellerAddresses> {
     const { storefrontCode } = options;
-    if (storefrontCode !== undefined && !STOREFRONT_CODE_PATTERN.test(storefrontCode)) {
-      throw new TrendyolRequestError("`storefrontCode` must be two uppercase letters, like TR");
-    }
+    parseInput(
+      optional(pattern(STOREFRONT_CODE_PATTERN, "two uppercase letters, like TR")),
+      storefrontCode,
+      "storefrontCode",
+    );
     const payload = await this.#client.get(`sellers/${this.#client.sellerId}/addresses`, {
       ...(storefrontCode !== undefined && { headers: { storeFrontCode: storefrontCode } }),
     });
