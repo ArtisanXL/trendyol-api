@@ -1,4 +1,5 @@
 import type { TrendyolClient } from "./client.ts";
+import { callEndpoint, defineEndpoint, noBody } from "./endpoint.ts";
 import {
   bytes,
   fail,
@@ -11,9 +12,8 @@ import {
   refine,
   string,
 } from "./input.ts";
-import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { type WriteOptions, writeRequestOptions } from "./write-input.ts";
+import type { WriteOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
 export const INVOICE_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -91,6 +91,29 @@ const httpsLink = refine(string(), (value) => {
 });
 const INVALID_LINK = "must be an https:// URL without credentials";
 
+// Trendyol documents no rate limit for the invoice endpoints: the per-endpoint window is intentional.
+const SEND_INVOICE_LINK = defineEndpoint({
+  method: "POST",
+  path: "sellers/{sellerId}/seller-invoice-links",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  response: noBody,
+});
+const DELETE_INVOICE_LINK = defineEndpoint({
+  method: "POST",
+  path: "sellers/{sellerId}/seller-invoice-links/delete",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  response: noBody,
+});
+const UPLOAD_INVOICE_FILE = defineEndpoint({
+  method: "POST",
+  path: "sellers/{sellerId}/seller-invoice-file",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  response: noBody,
+});
+
 /** Invoice uploads. Trendyol documents no rate limit for these endpoints, so the default pacing applies. */
 export class InvoicesApi {
   readonly #client: TrendyolClient;
@@ -115,11 +138,12 @@ export class InvoicesApi {
       input,
       "input",
     );
-    await this.#client.post(this.#path("seller-invoice-links"), {
-      body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber },
-      ...writeRequestOptions(options),
-      pacing: ENDPOINT_PACING,
-    });
+    await callEndpoint(
+      this.#client,
+      SEND_INVOICE_LINK,
+      { body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber } },
+      options,
+    );
   }
 
   /**
@@ -136,15 +160,18 @@ export class InvoicesApi {
       input,
       "input",
     );
-    await this.#client.post(this.#path("seller-invoice-links/delete"), {
-      body: {
-        serviceSourceId: shipmentPackageId,
-        channelId: INVOICE_CHANNEL_ID,
-        customerId,
+    await callEndpoint(
+      this.#client,
+      DELETE_INVOICE_LINK,
+      {
+        body: {
+          serviceSourceId: shipmentPackageId,
+          channelId: INVOICE_CHANNEL_ID,
+          customerId,
+        },
       },
-      ...writeRequestOptions(options),
-      pacing: ENDPOINT_PACING,
-    });
+      options,
+    );
   }
 
   /**
@@ -189,14 +216,6 @@ export class InvoicesApi {
       new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type }),
       kind.name,
     );
-    await this.#client.post(this.#path("seller-invoice-file"), {
-      form,
-      ...writeRequestOptions(options),
-      pacing: ENDPOINT_PACING,
-    });
-  }
-
-  #path(suffix: string): string {
-    return buildPath(`sellers/{sellerId}/${suffix}`, { sellerId: this.#client.sellerId });
+    await callEndpoint(this.#client, UPLOAD_INVOICE_FILE, { form }, options);
   }
 }

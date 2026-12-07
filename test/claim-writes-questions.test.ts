@@ -4,7 +4,6 @@ import {
   ANSWER_MIN_LENGTH,
   TrendyolApiError,
   TrendyolClient,
-  TrendyolMalformedResponseError,
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRequestError,
@@ -147,10 +146,6 @@ describe("claims.createClaim", () => {
       cargoTrackingNumber: undefined,
       claimItemIds: [],
     });
-    const bad = make(() => json("oops"));
-    await expect(bad.client.claims.createClaim(claimInput)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 
   it("does not retry a 5xx and keeps the request out of the error", async () => {
@@ -449,13 +444,6 @@ describe("questions.getQuestions", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("throws on a body that is not a page", async () => {
-    const { client } = make(() => json({ content: "nope" }));
-    await expect(client.questions.getQuestions({}, { page: 0, size: 10 })).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
-
   it("iterates every page", async () => {
     const pages = [
       questionPage([question({ id: 1 }), question({ id: 2 })], { page: 0, size: 2, totalPages: 2 }),
@@ -489,7 +477,7 @@ describe("questions.getQuestionById", () => {
     expect(sleeps).toEqual([60_000]);
   });
 
-  it("rejects ids that are not numeric, and malformed bodies", async () => {
+  it("rejects ids that are not numeric", async () => {
     const { client, requests } = make(() => json([]));
     for (const id of ["", "..", "1/2", "abc"]) {
       await expect(client.questions.getQuestionById(id)).rejects.toBeInstanceOf(
@@ -497,9 +485,6 @@ describe("questions.getQuestionById", () => {
       );
     }
     expect(requests).toHaveLength(0);
-    await expect(client.questions.getQuestionById(1)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 });
 

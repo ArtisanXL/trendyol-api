@@ -1,6 +1,6 @@
 import type { WriteCallOptions } from "./claims.ts";
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError } from "./errors.ts";
+import { callEndpoint, defineEndpoint, json, noBody } from "./endpoint.ts";
 import {
   integer,
   object,
@@ -12,13 +12,12 @@ import {
 } from "./input.ts";
 import {
   type IterateOptions,
-  type PagedListing,
+  type PagedPages,
   type PageRequest,
   type PageResult,
   type PagingRules,
   pagedListing,
 } from "./pagination.ts";
-import { buildPath } from "./path.ts";
 import { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
 
 export const QUESTIONS_MAX_SIZE = 200;
@@ -45,6 +44,30 @@ export interface QuestionsQuery {
   /** `DESC` (default) or `ASC`. */
   orderByDirection?: string;
 }
+
+const GET_QUESTIONS = defineEndpoint({
+  method: "GET",
+  path: "qna/sellers/{sellerId}/questions/filter",
+  kind: "read",
+  pacing: "qna-read",
+  response: json(TrendyolQuestionPage),
+});
+const GET_QUESTION = defineEndpoint({
+  method: "GET",
+  path: "qna/sellers/{sellerId}/questions/{id}",
+  kind: "read",
+  pacing: "qna-read",
+  numeric: ["id"],
+  response: json(TrendyolQuestion),
+});
+const ANSWER_QUESTION = defineEndpoint({
+  method: "POST",
+  path: "qna/sellers/{sellerId}/questions/{id}/answers",
+  kind: "write",
+  pacing: "qna-answer",
+  numeric: ["id"],
+  response: noBody,
+});
 
 const epochMs = optional(integer({ min: 0 }));
 const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
@@ -83,17 +106,7 @@ export class QuestionsApi {
   }
 
   async getQuestionById(questionId: string | number): Promise<TrendyolQuestion> {
-    const payload = await this.#client.get(
-      buildPath(
-        "qna/sellers/{sellerId}/questions/{id}",
-        { sellerId: this.#client.sellerId, id: questionId },
-        ["id"],
-      ),
-      { pacing: { group: "qna-read" } },
-    );
-    const parsed = TrendyolQuestion.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, GET_QUESTION, { params: { id: questionId } });
   }
 
   /**
@@ -107,21 +120,16 @@ export class QuestionsApi {
     text: string,
     options: WriteCallOptions = {},
   ): Promise<void> {
-    const path = buildPath(
-      "qna/sellers/{sellerId}/questions/{id}/answers",
-      { sellerId: this.#client.sellerId, id: questionId },
-      ["id"],
-    );
     parseInput(answerRule, text, "text");
-    await this.#client.post(path, {
-      body: { text },
-      ...(options.signal && { signal: options.signal }),
-      ...(options.retry !== undefined && { retry: options.retry }),
-      pacing: { group: "qna-answer" },
-    });
+    await callEndpoint(
+      this.#client,
+      ANSWER_QUESTION,
+      { params: { id: questionId }, body: { text } },
+      options,
+    );
   }
 
-  #listing(query: QuestionsQuery): PagedListing<typeof TrendyolQuestionPage> {
+  #listing(query: QuestionsQuery): PagedPages<TrendyolQuestionPage> {
     const { barcode, startDate, endDate, status, orderByField, orderByDirection } = parseInput(
       questionsQueryRule,
       query,
@@ -129,25 +137,18 @@ export class QuestionsApi {
     );
     return pagedListing(
       ({ page, size }) =>
-        this.#client.get(
-          buildPath("qna/sellers/{sellerId}/questions/filter", {
-            sellerId: this.#client.sellerId,
-          }),
-          {
-            query: {
-              barcode,
-              startDate,
-              endDate,
-              status,
-              orderByField,
-              orderByDirection,
-              page,
-              size,
-            },
-            pacing: { group: "qna-read" },
+        callEndpoint(this.#client, GET_QUESTIONS, {
+          query: {
+            barcode,
+            startDate,
+            endDate,
+            status,
+            orderByField,
+            orderByDirection,
+            page,
+            size,
           },
-        ),
-      TrendyolQuestionPage,
+        }),
       QUESTIONS_PAGING,
     );
   }

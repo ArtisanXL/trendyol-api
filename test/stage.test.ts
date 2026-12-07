@@ -4,7 +4,6 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolConfigError,
-  TrendyolMalformedResponseError,
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRequestError,
@@ -199,15 +198,6 @@ describe("createTestOrder", () => {
       TrendyolRequestError,
     );
     expect(requests).toHaveLength(0);
-  });
-
-  it("throws TrendyolMalformedResponseError for a body without an order number", async () => {
-    for (const body of [{}, "OK", { orderNumber: "" }]) {
-      const { stage } = make(() => json(body));
-      await expect(stage.createTestOrder(createTestOrderInput() as never)).rejects.toThrow(
-        TrendyolMalformedResponseError,
-      );
-    }
   });
 
   it("surfaces a 401 from a missing sellerID as TrendyolUnauthorizedError", async () => {

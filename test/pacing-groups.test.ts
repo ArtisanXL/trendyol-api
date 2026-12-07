@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { EXECUTE } from "../src/endpoint.ts";
 import {
   ENDPOINT_PACING,
   GROUP_WINDOW_MS,
@@ -199,6 +200,18 @@ async function pacingsOf(call: Call): Promise<unknown[]> {
   const seen: unknown[] = [];
   vi.spyOn(client, "request").mockImplementation(async (_method, _path, options) => {
     seen.push(options?.pacing);
+    throw new Error("stop after capture");
+  });
+  // Declared endpoints reach the client through the executor; record the declaration's pacing.
+  vi.spyOn(client, EXECUTE).mockImplementation(async (endpoint) => {
+    const { pacing } = endpoint;
+    seen.push(
+      pacing === ENDPOINT_PACING
+        ? pacing
+        : Array.isArray(pacing)
+          ? pacing.map((group) => ({ group }))
+          : { group: pacing },
+    );
     throw new Error("stop after capture");
   });
   await call(client, new StageApi(client)).catch(() => {});
