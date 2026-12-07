@@ -1,0 +1,255 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ENDPOINT_PACING,
+  GROUP_WINDOW_MS,
+  PACING_GROUPS,
+  STAGE_BASE_URL,
+  TrendyolClient,
+} from "../src/index.ts";
+import { StageApi } from "../src/stage.ts";
+import { createItem } from "./fixtures/product-create-writes.ts";
+import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
+
+const PDF = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const LINES = [{ lineId: 11, quantity: 2 }];
+const WEBHOOK = {
+  url: "https://hooks.example.invalid/trendyol",
+  authenticationType: "API_KEY",
+  apiKey: "fake-api-key-0001",
+} as const;
+
+type Call = (client: TrendyolClient, stage: StageApi) => Promise<unknown>;
+
+/**
+ * Every call the client paces (or deliberately leaves on the per-endpoint default). The first entry is the
+ * operation name in docs/endpoints.md; one library method can cover several documented operations.
+ */
+const CALLS: readonly (readonly [string, Call])[] = [
+  ["createProducts", (c) => c.products.createProducts([{ ...createItem }])],
+  ["updateUnapprovedProducts", (c) => c.products.updateUnapprovedProducts([{ barcode: "A" }])],
+  ["updateContentBulk", (c) => c.products.updateContentBulk([{ contentId: 1 }])],
+  ["updateVariantBulk", (c) => c.products.updateVariantBulk([{ barcode: "A", stockCode: "S" }])],
+  [
+    "updateDeliveryInfoBulk",
+    (c) =>
+      c.products.updateDeliveryInfoBulk([
+        { barcode: "A", deliveryOptions: { deliveryDuration: 3 } },
+      ]),
+  ],
+  ["deleteProducts", (c) => c.products.deleteProducts([{ barcode: "A" }])],
+  ["archiveProducts", (c) => c.products.archiveProducts([{ barcode: "A", archived: true }])],
+  ["unlockProducts", (c) => c.products.unlockProducts([{ barcode: "A" }])],
+  ["createBrand", (c) => c.products.createBrand({ name: "X", images: [PNG] })],
+  ["getBuyboxInformation", (c) => c.products.getBuyboxInformation(["A"])],
+  [
+    "updatePriceAndInventory",
+    (c) => c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
+  ],
+  ["getBatchRequestResult", (c) => c.products.getBatchRequestResult("b")],
+  ["getUpdateAudits", (c) => c.products.getUpdateAudits(5001)],
+  [
+    "updatePackageStatus",
+    (c) => c.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }),
+  ],
+  [
+    "cancelOrderPackageItem",
+    (c) => c.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId: 500 }),
+  ],
+  ["updateBoxInfo", (c) => c.orders.updateBoxInfo(777, { deci: 2.5, boxQuantity: 3 })],
+  ["changeCargoProvider", (c) => c.orders.changeCargoProvider(777, "ARASMP")],
+  ["updateWarehouse", (c) => c.orders.updateWarehouse(777, 42)],
+  [
+    "updateLaborCosts",
+    (c) => c.orders.updateLaborCosts(777, [{ orderLineId: 5, laborCostPerItem: 1.25 }]),
+  ],
+  ["createCommonLabel", (c) => c.orders.createCommonLabel("7260000000000001")],
+  ["getCommonLabel", (c) => c.orders.getCommonLabel(7260000000000001)],
+  ["splitShipmentPackage", (c) => c.orders.splitPackageByLines(777, [[11, 12]])],
+  ["multiSplitShipmentPackage", (c) => c.orders.splitPackageByLines(777, [[11], [12, 13]])],
+  [
+    "splitShipmentPackageByQuantity",
+    (c) => c.orders.splitPackageByQuantity(777, { packages: [{ lines: LINES }] }),
+  ],
+  [
+    "splitMultiPackagesByQuantity",
+    (c) =>
+      c.orders.splitPackageByQuantity(777, {
+        lineQuantities: [{ lineId: 11, quantities: [1, 1] }],
+      }),
+  ],
+  ["deliveredByService", (c) => c.orders.deliveredByService(777)],
+  [
+    "processAlternativeDelivery",
+    (c) =>
+      c.orders.processAlternativeDelivery(777, { isPhoneNumber: true, trackingInfo: "5550000000" }),
+  ],
+  ["manualDeliverByPackageId", (c) => c.orders.manualDeliverByPackageId(777)],
+  ["manualDeliverByTrackingNumber", (c) => c.orders.manualDeliverByTrackingNumber(1)],
+  ["manualReturnByPackageId", (c) => c.orders.manualReturnByPackageId(777)],
+  ["manualReturnByTrackingNumber", (c) => c.orders.manualReturnByTrackingNumber(1)],
+  [
+    "createClaim",
+    (c) =>
+      c.claims.createClaim({
+        orderNumber: "ORD-1",
+        claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }],
+      }),
+  ],
+  ["approveClaimLineItems", (c) => c.claims.approveClaimLineItems("c-1", ["i-1"])],
+  [
+    "createClaimIssue",
+    (c) =>
+      c.claims.createClaimIssue("c-1", {
+        claimIssueReasonId: 1651,
+        claimItemIds: ["i-1"],
+        description: "Sample",
+      }),
+  ],
+  [
+    "sendInvoiceLink",
+    (c) =>
+      c.invoices.sendInvoiceLink({
+        shipmentPackageId: 777,
+        invoiceLink: "https://example.com/inv/1.pdf",
+      }),
+  ],
+  [
+    "deleteInvoiceLink",
+    (c) => c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 99 }),
+  ],
+  ["uploadInvoiceFile", (c) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF })],
+  ["getQuestions", (c) => c.questions.getQuestions({}, { page: 0, size: 10 })],
+  ["getQuestionById", (c) => c.questions.getQuestionById(1002)],
+  ["answerQuestion", (c) => c.questions.answerQuestion(1, "x".repeat(10))],
+  ["listWebhooks", (c) => c.webhooks.list()],
+  ["createWebhook", (c) => c.webhooks.create(WEBHOOK)],
+  [
+    "updateWebhook",
+    (c) =>
+      c.webhooks.update("11111111-1111-4111-8111-111111111111", {
+        ...WEBHOOK,
+        subscribedStatuses: [],
+      }),
+  ],
+  ["deleteWebhook", (c) => c.webhooks.delete("11111111-1111-4111-8111-111111111111")],
+  ["activateWebhook", (c) => c.webhooks.activate("11111111-1111-4111-8111-111111111111")],
+  ["deactivateWebhook", (c) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111")],
+  ["createTestOrder", (_c, s) => s.createTestOrder(createTestOrderInput() as never)],
+  ["updateTestOrderStatus", (_c, s) => s.updateTestOrderStatus(1, statusInput)],
+  ["updateTestClaimToWaitingInAction", (_c, s) => s.moveTestClaimToWaitingInAction(1)],
+];
+
+/** Operations whose docs table has no group column; the group paragraph documents them instead. */
+// The webhook and stage tables in docs/endpoints.md have no Group column, so their expectations are
+// hardcoded here (the group paragraph documents them); the test below asserts the rows still exist.
+const WEBHOOK_OPS = new Set([
+  "listWebhooks",
+  "createWebhook",
+  "updateWebhook",
+  "deleteWebhook",
+  "activateWebhook",
+  "deactivateWebhook",
+]);
+const STAGE_OPS = new Set([
+  "createTestOrder",
+  "updateTestOrderStatus",
+  "updateTestClaimToWaitingInAction",
+]);
+/** Group column of every docs/endpoints.md table row that has one: operation name -> raw cell. */
+function docGroups(): Map<string, string> {
+  const rows = new Map<string, string>();
+  const lines = readFileSync(new URL("../docs/endpoints.md", import.meta.url), "utf8").split("\n");
+  let groupColumn = -1;
+  for (const line of lines) {
+    if (!line.startsWith("|")) {
+      groupColumn = -1;
+      continue;
+    }
+    const cells = line.split("|").map((cell) => cell.trim());
+    if (cells[1] === "Operation") {
+      groupColumn = cells.indexOf("Group");
+      continue;
+    }
+    const op = /^`(\w+)`/.exec(cells[1] ?? "")?.[1];
+    if (op && groupColumn > 0 && cells[groupColumn]) rows.set(op, cells[groupColumn] as string);
+  }
+  return rows;
+}
+
+function expectedFromDoc(cell: string): string {
+  if (cell.startsWith("unlisted")) return ENDPOINT_PACING;
+  const group = /^`([a-z-]+)`/.exec(cell)?.[1];
+  if (!group) throw new Error(`cannot read a group from docs cell: ${cell}`);
+  return group;
+}
+
+const docs = docGroups();
+
+/** The pacing a call hands to the request layer, one entry per HTTP request it makes. */
+async function pacingsOf(call: Call): Promise<unknown[]> {
+  const client = new TrendyolClient({
+    sellerId: 12345,
+    apiKey: "k",
+    apiSecret: "s",
+    baseUrl: STAGE_BASE_URL,
+    sleep: async () => {},
+  });
+  const seen: unknown[] = [];
+  vi.spyOn(client, "request").mockImplementation(async (_method, _path, options) => {
+    seen.push(options?.pacing);
+    throw new Error("stop after capture");
+  });
+  await call(client, new StageApi(client)).catch(() => {});
+  return seen;
+}
+
+describe("pacing group of every paced method", () => {
+  it("reads the group table from docs/endpoints.md", () => {
+    expect(docs.get("createProducts")).toBe("`product-write`");
+    expect(docs.get("createClaim")).toBe("unlisted");
+  });
+
+  it("still lists every webhook and stage operation in the docs, without a group column", () => {
+    const text = readFileSync(new URL("../docs/endpoints.md", import.meta.url), "utf8");
+    // `listWebhooks` is our own method: the docs document five webhook operations, not a list.
+    for (const op of [...WEBHOOK_OPS, ...STAGE_OPS].filter((name) => name !== "listWebhooks")) {
+      expect(text, op).toMatch(new RegExp(`^\\| \`${op}\``, "m"));
+      expect(docs.has(op), `${op} gained a Group column: derive it from the docs instead`).toBe(
+        false,
+      );
+    }
+  });
+
+  it("names only known groups in the docs, and the docs use every table group but webhooks", () => {
+    const used = new Set([...docs.values()].map(expectedFromDoc));
+    for (const group of used) {
+      if (group !== ENDPOINT_PACING) expect(Object.keys(PACING_GROUPS)).toContain(group);
+    }
+    for (const group of Object.keys(PACING_GROUPS)) {
+      if (group !== "webhooks") expect(used).toContain(group);
+    }
+  });
+
+  it.each(CALLS)("%s", async (op, call) => {
+    const seen = await pacingsOf(call);
+    expect(seen.length).toBeGreaterThan(0);
+    const expected = WEBHOOK_OPS.has(op)
+      ? { group: "webhooks" }
+      : STAGE_OPS.has(op)
+        ? ENDPOINT_PACING
+        : (() => {
+            const cell = docs.get(op);
+            if (cell === undefined) throw new Error(`docs/endpoints.md has no group row for ${op}`);
+            const group = expectedFromDoc(cell);
+            return group === ENDPOINT_PACING ? ENDPOINT_PACING : { group };
+          })();
+    for (const pacing of seen) expect(pacing).toEqual(expected);
+  });
+
+  it("keeps webhooks untiered at 50 per 10 seconds", () => {
+    expect(new Set(Object.values(PACING_GROUPS.webhooks))).toEqual(new Set([50]));
+    expect(GROUP_WINDOW_MS.webhooks).toBe(10_000);
+  });
+});

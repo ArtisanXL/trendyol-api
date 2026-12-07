@@ -1,6 +1,7 @@
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import { buildPath } from "./path.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 /** Documented size limit of an uploaded invoice file. */
@@ -120,6 +121,7 @@ export class InvoicesApi {
     await this.#client.post(this.#path("seller-invoice-links"), {
       body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber },
       ...writeRequestOptions(options),
+      pacing: ENDPOINT_PACING,
     });
   }
 
@@ -144,6 +146,7 @@ export class InvoicesApi {
         customerId: input.customerId,
       },
       ...writeRequestOptions(options),
+      pacing: ENDPOINT_PACING,
     });
   }
 
@@ -191,6 +194,7 @@ export class InvoicesApi {
     await this.#client.post(this.#path("seller-invoice-file"), {
       form,
       ...writeRequestOptions(options),
+      pacing: ENDPOINT_PACING,
     });
   }
 

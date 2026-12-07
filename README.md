@@ -69,13 +69,19 @@ Redirects are never followed, so credentials cannot be sent to another host.
 ### Rate limits and retries
 
 Pacing. A call with no service group is paced to 50 requests per 10 seconds per endpoint (the order stream
-additionally waits 5 seconds between calls). A call that belongs to one of Trendyol's service groups (the
-product, order, claim and Q&A writes with a documented limit, plus batch results, update audits and the Q&A
-reads) is paced per group instead, in requests per minute, using the 50k listing tier unless you pass
-`pacing: { tier }` or `pacing: { groups: { "product-write": { limit: 100 } } }` (`windowMs` of an override
-defaults to one minute; `false` turns one group off). The six webhook methods share a group of our own,
-`webhooks`, at 50 per 10 seconds. The group table is in `docs/endpoints.md` (ADR-0007). `rateLimit: false`
-disables all pacing.
+additionally waits 5 seconds between calls); the client marks those calls with `pacing: ENDPOINT_PACING`, so
+the choice is visible in the code. A call that belongs to one of Trendyol's service groups (the product,
+order, claim and Q&A writes with a documented limit, plus batch results, update audits and the Q&A reads) is
+paced per group instead, in requests per minute, using the 50k listing tier unless you pass
+`pacing: { tier }` or `pacing: { groups: { "product-write": { limit: 100 } } }` (`false` turns one group
+off). The `windowMs` of an override defaults to the group's own window: one minute, or 10 seconds for
+`webhooks`. The six webhook methods share a group of our own, `webhooks`, at 50 per 10 seconds. Group names
+are typed (`PacingGroup`); an unknown name throws `TrendyolConfigError`, in `pacing.groups` at construction
+and in a call's `pacing` at request time, even with `rateLimit: false`. The group table is in
+`docs/endpoints.md` (ADR-0007). `rateLimit: false` disables all pacing.
+
+Behaviour change (#46): a `webhooks` override without `windowMs` now uses 10 seconds, where it used to fall
+back to one minute. Pass `windowMs: 60_000` to keep the old window.
 
 Retries. A `429` is retried up to `maxRetries` times, waiting for `Retry-After` when present and using
 exponential backoff with jitter otherwise (capped at 30 seconds). When retries run out,

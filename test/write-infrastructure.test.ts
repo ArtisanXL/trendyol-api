@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ENDPOINT_PACING,
   PACING_GROUPS,
   STAGE_BASE_URL,
   TrendyolApiError,
@@ -161,12 +162,12 @@ describe("write retries", () => {
 describe("group pacing", () => {
   it("shares one window across endpoints of a group", async () => {
     const { client, sleeps } = make(undefined, {
-      pacing: { groups: { g: { limit: 2, windowMs: 1000 } } },
+      pacing: { groups: { "product-write": { limit: 2, windowMs: 1000 } } },
     });
-    await client.post("/a", { pacing: { group: "g" } });
-    await client.post("/b", { pacing: { group: "g" } });
+    await client.post("/a", { pacing: { group: "product-write" } });
+    await client.post("/b", { pacing: { group: "product-write" } });
     expect(sleeps).toEqual([]);
-    await client.post("/c", { pacing: { group: "g" } });
+    await client.post("/c", { pacing: { group: "product-write" } });
     expect(sleeps).toEqual([1000]);
   });
 
@@ -183,15 +184,75 @@ describe("group pacing", () => {
     expect(c.sleeps).toEqual([60_000]);
   });
 
-  it("honours a second window per call and keys it by name, not path", async () => {
-    const { client, sleeps } = make();
-    const pacing = [
-      { group: "inventory-price-write" },
-      { group: "inventory-price-write:barcode", limit: 1, windowMs: 500 },
-    ];
+  it("paces a call by every group it names", async () => {
+    const { client, sleeps } = make(undefined, {
+      pacing: { groups: { "claims-issue": { limit: 1, windowMs: 500 } } },
+    });
+    const pacing = [{ group: "product-write" }, { group: "claims-issue" }] as const;
     await client.post("/a/1", { pacing });
     await client.post("/a/2", { pacing });
     expect(sleeps).toEqual([500]);
+  });
+
+  it("throws on a group missing from the table instead of leaving the call unpaced", async () => {
+    const { client, requests } = make();
+    await expect(client.post("/a", { pacing: { group: "typo" as never } })).rejects.toThrow(
+      TrendyolConfigError,
+    );
+    expect(requests).toEqual([]);
+  });
+
+  it("rejects an unknown group even when pacing is off", async () => {
+    const { client, requests } = make(undefined, { rateLimit: false });
+    await expect(client.post("/a", { pacing: { group: "typo" as never } })).rejects.toThrow(
+      TrendyolConfigError,
+    );
+    await expect(client.post("/a", { pacing: [{ group: "typo" as never }] })).rejects.toThrow(
+      TrendyolConfigError,
+    );
+    expect(requests).toEqual([]);
+  });
+
+  it("rejects a null pacing, or a null entry, from a JS caller with TrendyolConfigError", async () => {
+    const { client, requests } = make(undefined, { rateLimit: false });
+    await expect(client.post("/a", { pacing: null as never })).rejects.toThrow(TrendyolConfigError);
+    await expect(client.post("/a", { pacing: [null] as never })).rejects.toThrow(
+      TrendyolConfigError,
+    );
+    expect(requests).toEqual([]);
+  });
+
+  it("fails to compile on a misspelled group, per call and per override", () => {
+    // Type-level only: never called, `tsc` checks the directives (an unused one is an error).
+    const typeOnly = () => {
+      const { client } = make();
+      // @ts-expect-error "typo" is not a PacingGroup
+      void client.post("/a", { pacing: { group: "typo" } });
+      // @ts-expect-error "typo" is not a PacingGroup
+      make(undefined, { pacing: { groups: { typo: { limit: 1 } } } });
+    };
+    expect(typeOnly).toBeTypeOf("function");
+  });
+
+  it("paces the per-endpoint marker by the default window, keyed by pacingKey", async () => {
+    const { client, sleeps } = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
+    await client.post("/o/1", { pacing: ENDPOINT_PACING, pacingKey: "POST /o" });
+    await client.post("/o/2", { pacing: ENDPOINT_PACING, pacingKey: "POST /o" });
+    expect(sleeps).toEqual([1000]);
+  });
+
+  it("gives webhooks an untiered 50 per 10 s default and a 10 s override window", async () => {
+    for (const tier of ["50k", "unlimited"] as const) {
+      const { client, sleeps } = make(undefined, { pacing: { tier } });
+      for (let i = 0; i < 51; i++) await client.get("/w", { pacing: { group: "webhooks" } });
+      expect(sleeps).toEqual([10_000]);
+    }
+    const { client, sleeps } = make(undefined, {
+      pacing: { groups: { webhooks: { limit: 1 } } },
+    });
+    await client.get("/w", { pacing: { group: "webhooks" } });
+    await client.get("/w", { pacing: { group: "webhooks" } });
+    expect(sleeps).toEqual([10_000]);
   });
 
   it("is off when rateLimit is false, and a group override of false skips the group", async () => {
@@ -213,7 +274,10 @@ describe("group pacing", () => {
 
   it("rejects bad pacing options", () => {
     expect(() => make(undefined, { pacing: { tier: "1k" as never } })).toThrow(TrendyolConfigError);
-    expect(() => make(undefined, { pacing: { groups: { g: { limit: 0, windowMs: 1 } } } })).toThrow(
+    expect(() =>
+      make(undefined, { pacing: { groups: { "qna-read": { limit: 0, windowMs: 1 } } } }),
+    ).toThrow(TrendyolConfigError);
+    expect(() => make(undefined, { pacing: { groups: { g: { limit: 1 } } as never } })).toThrow(
       TrendyolConfigError,
     );
   });
