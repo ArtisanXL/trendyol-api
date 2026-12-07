@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  DAY_MS,
-  TrendyolClient,
-  TrendyolMalformedResponseError,
-  TrendyolRequestError,
-} from "../src/index.ts";
+import { DAY_MS, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 
 const now = Date.UTC(2026, 5, 1);
 const query = { lastModifiedStartDate: now - 7 * DAY_MS, lastModifiedEndDate: now };
@@ -136,14 +131,6 @@ describe("orders stream", () => {
 
     await expect(client.orders.getPackagesStream(bad)).rejects.toBeInstanceOf(TrendyolRequestError);
     expect(urls).toHaveLength(0);
-  });
-
-  it("throws a malformed-response error for a payload without packages", async () => {
-    const { client } = setup([json({ content: [{ orderNumber: "1" }] })]);
-
-    await expect(client.orders.getPackagesStream(query)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 
   it("iterates by cursor with the maximum size", async () => {

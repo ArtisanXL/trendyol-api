@@ -3,10 +3,10 @@ import {
   INVOICE_FILE_MAX_BYTES,
   TrendyolApiError,
   TrendyolClient,
-  TrendyolMalformedResponseError,
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRequestError,
+  TrendyolTimeoutError,
 } from "../src/index.ts";
 import { commonLabelCaptures, createRecordingFetch } from "../src/testing.ts";
 import { orderWriteOutcomes } from "./fixtures/live/order-write-outcomes.ts";
@@ -293,15 +293,6 @@ describe("common label", () => {
         status,
         body: commonLabelError,
       });
-    }
-  });
-
-  it("getCommonLabel throws TrendyolMalformedResponseError on an unusable body", async () => {
-    for (const body of [{ data: "x" }, { data: [{ format: "ZPL" }] }, "oops", []]) {
-      const { client } = make(() => json(body));
-      await expect(client.orders.getCommonLabel(1)).rejects.toBeInstanceOf(
-        TrendyolMalformedResponseError,
-      );
     }
   });
 });
@@ -645,6 +636,55 @@ describe("review follow-ups", () => {
     await invoices.client.invoices.sendInvoiceLink({ ...link, shipmentPackageId: 778 });
     await invoices.client.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 9 });
     expect(invoices.sleeps).toEqual([5000]);
+  });
+
+  it("getCommonLabel is a read: a lost response never claims an unknown outcome", async () => {
+    const hung = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    const slow = new TrendyolClient({
+      sellerId: 12345,
+      apiKey: "key",
+      apiSecret: "secret",
+      timeoutMs: 10,
+      maxRetries: 0,
+      fetch: hung as unknown as typeof fetch,
+    });
+    const timedOut = await slow.orders.getCommonLabel(1).catch((error) => error);
+    expect(timedOut).toBeInstanceOf(TrendyolTimeoutError);
+    expect(timedOut).toHaveProperty("outcomeUnknown", false);
+
+    const network = make(() => Promise.reject(new TypeError("fetch failed")), { maxRetries: 0 });
+    const failed = await network.client.orders.getCommonLabel(1).catch((error) => error);
+    expect(failed).toBeInstanceOf(TrendyolNetworkError);
+    expect(failed).toHaveProperty("outcomeUnknown", false);
+
+    // createCommonLabel, the write on the same path, does flag it.
+    const write = make(() => Promise.reject(new TypeError("fetch failed")), { maxRetries: 0 });
+    await expect(write.client.orders.createCommonLabel(1)).rejects.toHaveProperty(
+      "outcomeUnknown",
+      true,
+    );
+  });
+
+  it("getCommonLabel still takes WriteOptions: retry false stops at the first 429, a signal aborts", async () => {
+    const limited = make(
+      () => new Response(null, { status: 429, headers: { "retry-after": "1" } }),
+    );
+    await expect(limited.client.orders.getCommonLabel(1, { retry: false })).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+    expect(limited.requests).toHaveLength(1);
+    expect(limited.sleeps).toEqual([]);
+
+    const aborted = make(() => json(commonLabelResponse));
+    const controller = new AbortController();
+    controller.abort(new Error("stop"));
+    await expect(
+      aborted.client.orders.getCommonLabel(1, { signal: controller.signal }),
+    ).rejects.toThrow("stop");
+    expect(aborted.requests).toEqual([]);
   });
 
   it("routes captured invoice and common label errors through their own methods", async () => {

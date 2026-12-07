@@ -7,7 +7,7 @@ import {
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
-import { TrendyolMalformedResponseError } from "./errors.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   blob,
   boolean,
@@ -28,15 +28,13 @@ import {
 import { TrendyolClaimPage } from "./order-schemas.ts";
 import {
   type IterateOptions,
-  type PagedListing,
+  type PagedPages,
   type PageRequest,
   type PageResult,
   type PagingRules,
   pagedListing,
 } from "./pagination.ts";
-import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { signalOption, type WriteOptions } from "./write-input.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 
@@ -94,12 +92,57 @@ export interface WriteCallOptions extends WriteOptions {
   retry?: boolean;
 }
 
-function callOptions(options: WriteCallOptions): { signal?: AbortSignal; retry?: boolean } {
-  return {
-    ...signalOption(options.signal),
-    ...(options.retry !== undefined && { retry: options.retry }),
-  };
-}
+const GET_CLAIMS = defineEndpoint({
+  method: "GET",
+  path: "order/sellers/{sellerId}/claims",
+  kind: "read",
+  // Trendyol documents no service group for the claims listing: the per-endpoint window is intentional.
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolClaimPage),
+});
+const GET_CLAIM_ITEM_AUDITS = defineEndpoint({
+  method: "GET",
+  path: "order/sellers/{sellerId}/claims/items/{claimItemId}/audit",
+  kind: "read",
+  // The key is the template, so every claim item id shares one window.
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolClaimItemAudits),
+});
+const GET_CLAIM_ISSUE_REASONS = defineEndpoint({
+  method: "GET",
+  path: "order/claim-issue-reasons",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolClaimIssueReasons),
+});
+const GET_COMPENSATION_TICKETS = defineEndpoint({
+  method: "GET",
+  path: "tex/compensation/sellers/{sellerId}/tickets",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolCompensationTicketPage),
+});
+const CREATE_CLAIM = defineEndpoint({
+  method: "POST",
+  path: "order/sellers/{sellerId}/claims/create",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolCreatedClaim),
+});
+const APPROVE_CLAIM_ITEMS = defineEndpoint({
+  method: "PUT",
+  path: "order/sellers/{sellerId}/claims/{claimId}/items/approve",
+  kind: "write",
+  pacing: "claims-approve",
+  response: noBody,
+});
+const CREATE_CLAIM_ISSUE = defineEndpoint({
+  method: "POST",
+  path: "order/sellers/{sellerId}/claims/{claimId}/issue",
+  kind: "write",
+  pacing: "claims-issue",
+  response: noBody,
+});
 
 const claimIdRule = text();
 
@@ -211,21 +254,12 @@ export class ClaimsApi {
   /** The status history of one claim item: the `id` of an entry in a claim's `claimItems`. */
   async getClaimItemAudits(claimItemId: string | number): Promise<TrendyolClaimItemAudit[]> {
     const segment = parseInput(plainIdRule, claimItemId, "claimItemId");
-    const body = await this.#client.get(
-      `order/sellers/${this.#client.sellerId}/claims/items/${encodeURIComponent(segment)}/audit`,
-    );
-    const parsed = TrendyolClaimItemAudits.safeParse(body);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, GET_CLAIM_ITEM_AUDITS, { params: { claimItemId: segment } });
   }
 
   /** Reasons a seller can give when disputing a claim. */
   async getClaimIssueReasons(): Promise<TrendyolClaimIssueReason[]> {
-    const parsed = TrendyolClaimIssueReasons.safeParse(
-      await this.#client.get("order/claim-issue-reasons"),
-    );
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, GET_CLAIM_ISSUE_REASONS, {});
   }
 
   /** Trendyol Express compensation tickets. Dates are optional; no window limit was found live. */
@@ -253,13 +287,7 @@ export class ClaimsApi {
     options: WriteCallOptions = {},
   ): Promise<TrendyolCreatedClaim> {
     const body = parseInput(claimBodyRule, input, "input");
-    const payload = await this.#client.post(
-      buildPath("order/sellers/{sellerId}/claims/create", { sellerId: this.#client.sellerId }),
-      { body, ...callOptions(options), pacing: ENDPOINT_PACING },
-    );
-    const parsed = TrendyolCreatedClaim.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, CREATE_CLAIM, { body }, options);
   }
 
   /**
@@ -281,16 +309,11 @@ export class ClaimsApi {
       "claimLineItemIds",
     );
     parseInput(stringMap, params, "params");
-    await this.#client.put(
-      buildPath("order/sellers/{sellerId}/claims/{claimId}/items/approve", {
-        sellerId: this.#client.sellerId,
-        claimId: segment,
-      }),
-      {
-        body: { claimLineItemIdList, params },
-        ...callOptions(options),
-        pacing: { group: "claims-approve" },
-      },
+    await callEndpoint(
+      this.#client,
+      APPROVE_CLAIM_ITEMS,
+      { params: { claimId: segment }, body: { claimLineItemIdList, params } },
+      options,
     );
   }
 
@@ -322,30 +345,28 @@ export class ClaimsApi {
       // Stage accepts the part named `files` and answers 400 for `files[]` (docs/endpoints.md, Claims).
       form.append("files", file, file instanceof File ? file.name : "file");
     }
-    await this.#client.post(
-      buildPath("order/sellers/{sellerId}/claims/{claimId}/issue", {
-        sellerId: this.#client.sellerId,
-        claimId: segment,
-      }),
-      { form, ...callOptions(options), pacing: { group: "claims-issue" } },
+    await callEndpoint(
+      this.#client,
+      CREATE_CLAIM_ISSUE,
+      { params: { claimId: segment }, form },
+      options,
     );
   }
 
   #compensationListing(
     query: CompensationTicketsQuery,
-  ): PagedListing<typeof TrendyolCompensationTicketPage> {
+  ): PagedPages<TrendyolCompensationTicketPage> {
     const { startDate, endDate } = parseInput(compensationQueryRule, query, "query");
     return pagedListing(
       ({ page, size }) =>
-        this.#client.get(`tex/compensation/sellers/${this.#client.sellerId}/tickets`, {
+        callEndpoint(this.#client, GET_COMPENSATION_TICKETS, {
           query: { startDate, endDate, page, size },
         }),
-      TrendyolCompensationTicketPage,
       COMPENSATION_TICKETS_PAGING,
     );
   }
 
-  #listing(query: ClaimsQuery): PagedListing<typeof TrendyolClaimPage> {
+  #listing(query: ClaimsQuery): PagedPages<TrendyolClaimPage> {
     const { startDate, endDate, claimItemStatus } = parseInput(claimsQueryRule, query, "query");
     if (startDate !== undefined && endDate !== undefined) {
       assertWindow(
@@ -355,10 +376,9 @@ export class ClaimsApi {
     }
     return pagedListing(
       ({ page, size }) =>
-        this.#client.get(`order/sellers/${this.#client.sellerId}/claims`, {
+        callEndpoint(this.#client, GET_CLAIMS, {
           query: { startDate, endDate, claimItemStatus, page, size },
         }),
-      TrendyolClaimPage,
       CLAIMS_PAGING,
     );
   }

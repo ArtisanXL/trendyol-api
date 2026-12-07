@@ -3,7 +3,8 @@
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
 import { TrendyolClient } from "./client.ts";
-import { TrendyolConfigError, TrendyolMalformedResponseError } from "./errors.ts";
+import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
+import { TrendyolConfigError } from "./errors.ts";
 import {
   boolean,
   finite,
@@ -17,10 +18,8 @@ import {
   stringMap,
   text,
 } from "./input.ts";
-import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
-import { type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
@@ -181,6 +180,36 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
   };
 }
 
+// Stage-only endpoints: Trendyol documents no service group, so the per-endpoint window is intentional.
+// Stage wants the seller id again in a `sellerID` header.
+const sellerIdHeader = ({ sellerId }: { sellerId: string }) => ({ sellerID: sellerId });
+
+const CREATE_TEST_ORDER = defineEndpoint({
+  method: "POST",
+  path: "test/order/orders/core",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  headers: sellerIdHeader,
+  response: json(TrendyolTestOrderCreated),
+});
+const UPDATE_TEST_ORDER_STATUS = defineEndpoint({
+  method: "PUT",
+  path: "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  numeric: ["packageId"],
+  headers: sellerIdHeader,
+  response: noBody,
+});
+const MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION = defineEndpoint({
+  method: "PUT",
+  path: "test/order/sellers/{sellerId}/claims/waiting-in-action",
+  kind: "write",
+  pacing: ENDPOINT_PACING,
+  headers: sellerIdHeader,
+  response: noBody,
+});
+
 const statusRule = object({
   status: oneOf(TEST_ORDER_STATUSES),
   lines: list(object({ lineId: looseId, quantity: positiveId }), { min: 1 }),
@@ -225,15 +254,7 @@ export class StageApi {
     options: WriteOptions = {},
   ): Promise<TrendyolTestOrderCreated> {
     const body = createTestOrderBody(input, this.#client.sellerId);
-    const payload = await this.#client.post("test/order/orders/core", {
-      body,
-      headers: { sellerID: this.#client.sellerId },
-      ...writeRequestOptions(options),
-      pacing: ENDPOINT_PACING,
-    });
-    const parsed = TrendyolTestOrderCreated.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
-    return parsed.data;
+    return callEndpoint(this.#client, CREATE_TEST_ORDER, { body }, options);
   }
 
   /**
@@ -250,18 +271,11 @@ export class StageApi {
   ): Promise<void> {
     const packageIdNumber = parseInput(looseId, packageId, "packageId");
     const body = statusBody(input);
-    await this.#client.put(
-      buildPath(
-        "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
-        { sellerId: this.#client.sellerId, packageId: packageIdNumber },
-        ["packageId"],
-      ),
-      {
-        body,
-        headers: { sellerID: this.#client.sellerId },
-        ...writeRequestOptions(options),
-        pacing: ENDPOINT_PACING,
-      },
+    await callEndpoint(
+      this.#client,
+      UPDATE_TEST_ORDER_STATUS,
+      { params: { packageId: packageIdNumber }, body },
+      options,
     );
   }
 
@@ -277,16 +291,11 @@ export class StageApi {
     options: WriteOptions = {},
   ): Promise<void> {
     const packageNumber = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
-    await this.#client.put(
-      buildPath("test/order/sellers/{sellerId}/claims/waiting-in-action", {
-        sellerId: this.#client.sellerId,
-      }),
-      {
-        body: { shipmentPackageId: packageNumber },
-        headers: { sellerID: this.#client.sellerId },
-        ...writeRequestOptions(options),
-        pacing: ENDPOINT_PACING,
-      },
+    await callEndpoint(
+      this.#client,
+      MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION,
+      { body: { shipmentPackageId: packageNumber } },
+      options,
     );
   }
 }

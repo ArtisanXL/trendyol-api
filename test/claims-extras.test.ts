@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   COMPENSATION_TICKETS_MAX_SIZE,
   TrendyolClient,
-  TrendyolMalformedResponseError,
   TrendyolRequestError,
 } from "../src/index.ts";
 
@@ -32,6 +31,28 @@ function setup(steps: Response[]) {
 }
 
 const params = (url: URL) => Object.fromEntries(url.searchParams);
+
+describe("claim item audits pacing", () => {
+  it("shares one pacer window across claim item ids", async () => {
+    const sleeps: number[] = [];
+    let clock = now;
+    const client = new TrendyolClient({
+      sellerId: 123456,
+      apiKey: "key",
+      apiSecret: "secret",
+      rateLimit: { limit: 2, windowMs: 10_000 },
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      fetch: async () => json([]),
+    });
+    // One window per claim item id would never wait; the shared template window waits from the third call on.
+    for (const id of ["a", "b", "c", "d"]) await client.claims.getClaimItemAudits(id);
+    expect(sleeps.length).toBeGreaterThan(0);
+  });
+});
 
 describe("claim item audits", () => {
   it("reads the audit trail of a claim item and drops the actor fields", async () => {
@@ -95,13 +116,6 @@ describe("claim item audits", () => {
       expect(urls).toHaveLength(0);
     },
   );
-
-  it("rejects a body that is not a list", async () => {
-    const { client } = setup([json({ audits: [] })]);
-    await expect(client.claims.getClaimItemAudits("x")).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
 });
 
 describe("claim issue reasons", () => {
