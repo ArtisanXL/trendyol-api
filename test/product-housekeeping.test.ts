@@ -287,7 +287,7 @@ describe("archiveProducts input", () => {
     for (const archived of [undefined, null, "true", 1, 0]) {
       await expect(
         client.products.archiveProducts([{ barcode: "A", archived } as never]),
-      ).rejects.toThrow(/items\[0\]: `archived` must be a boolean/);
+      ).rejects.toThrow(/`items\[0\].archived` must be a boolean/);
     }
     expect(requests).toHaveLength(0);
     await client.products.archiveProducts([{ barcode: "A", archived: false }]);
@@ -390,7 +390,7 @@ describe("products.createBrand", () => {
     const html = new Blob(["<html></html>"], { type: "image/png" });
     for (const file of [html, Uint8Array.from([1, 2, 3])]) {
       await expect(client.products.createBrand({ name: "X", images: [PNG, file] })).rejects.toThrow(
-        "images[1]: unsupported image type",
+        "`input.images[1]` must be a PNG, JPEG, GIF or WebP image",
       );
     }
     expect(requests).toHaveLength(1);
@@ -400,7 +400,7 @@ describe("products.createBrand", () => {
     const { client, requests } = make();
     for (const file of [new Uint8Array(0), new Blob([])]) {
       await expect(client.products.createBrand({ name: "X", images: [file] })).rejects.toThrow(
-        "images[0]: must not be empty",
+        "`input.images[0]` must not be empty",
       );
     }
     expect(requests).toHaveLength(0);

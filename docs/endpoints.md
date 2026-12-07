@@ -13,6 +13,16 @@ Reference page URL pattern: `https://developers.trendyol.com/reference/<name>.md
 - `{sellerId}` is an int64 path parameter on every seller-scoped path.
 - Documented 400 body on product endpoints: `{ errors: [{ key, message, errorCode }] }`. Order endpoints: `{ error, message }` where documented.
 
+## Input validation
+
+All request input is checked by one module, `src/input.ts` (ADR-0003): combinators such as `object`, `list({ min, max })`, `text({ max })`, `id` and `optional`. An error names the failing field and list index as a path (`` `input.lines[1].quantity` must be a positive whole number ``) and never contains the offending value (ADR-0005). Only documented limits are enforced, with these exceptions, each also named in the method's JSDoc:
+
+- `deleteProducts`: at most 100 items, our own conservative cap (the docs state none).
+- `unlockProducts`: at most 1000 items, our own cap (the docs state none).
+- `updateBoxInfo`: `deci` and `boxQuantity` must be positive, and at least one is required (stage's refusals; the docs mark neither required). `deci` of `createCommonLabel` and `processAlternativeDelivery` only needs to be non-negative.
+- `updatePriceAndInventory`: `listPrice` must not be below `salePrice` (our own rule, questioned by #43). The page states no item cap or minimum, so none is enforced locally: an empty list and more than 1000 items go to Trendyol.
+- `getBuyboxInformation`: at most 10 barcodes (documented); an empty list is not refused (no documented minimum).
+
 ## Rate-limit groups
 
 Limits are shared per group, not per endpoint (ADR-0007). Two regimes exist: the old per-service one, valid until 14 Sept 2026 (already past), and the group one from that date; the library implements the group one. Values are requests per minute, 50k listing tier first (default), then 75k / 150k / 500k / unlimited.

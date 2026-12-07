@@ -1,13 +1,28 @@
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import {
+  boolean,
+  finite,
+  id,
+  integer,
+  list,
+  object,
+  oneOf,
+  optional,
+  parseInput,
+  pattern,
+  refine,
+  string,
+  text,
+} from "./input.ts";
 import { TrendyolOrderStreamPage } from "./order-schemas.ts";
 import { parseSplitResult, type TrendyolSplitResult } from "./order-split-schemas.ts";
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
+import { type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
 export const ORDER_STREAM_MAX_WINDOW_DAYS = 14;
@@ -121,29 +136,11 @@ export interface AlternativeDeliveryInput {
   digitalCode?: string;
 }
 
-function assertNonNegativeNumber(value: unknown, name: string): asserts value is number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-negative finite number`);
-  }
-}
-
-function assertObject(value: unknown, name: string): asserts value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TrendyolRequestError(`\`${name}\` must be an object`);
-  }
-}
-
-function lineBody(lines: unknown, name: string): PackageLineQuantity[] {
-  if (!Array.isArray(lines) || lines.length === 0) {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-empty array`);
-  }
-  return lines.map((line: unknown) => {
-    assertObject(line, `${name}[]`);
-    assertPositiveId(line.lineId, "lineId");
-    assertPositiveId(line.quantity, "quantity");
-    return { lineId: line.lineId, quantity: line.quantity };
-  });
-}
+const nonNegative = finite({ min: 0 });
+const commaFreeText = refine(text({ blank: true }), (value) =>
+  value.includes(",") ? "must not contain a comma" : undefined,
+);
+const packageLines = list(object({ lineId: id, quantity: id }), { min: 1 });
 
 /**
  * Order packages through the cursor-based stream endpoint. The paged v2 endpoint stops at 10,000
@@ -169,18 +166,15 @@ export class OrdersApi {
         now: this.#client.now(),
       },
     );
-    if (
-      size !== undefined &&
-      (!Number.isInteger(size) || size < 1 || size > ORDER_STREAM_MAX_SIZE)
-    ) {
-      throw new TrendyolRequestError(
-        `\`size\` must be an integer from 1 to ${ORDER_STREAM_MAX_SIZE}`,
-      );
-    }
-    if (nextCursor === "") throw new TrendyolRequestError("`nextCursor` must not be empty");
-    if (packageItemStatuses?.some((status) => status === "" || status.includes(","))) {
-      throw new TrendyolRequestError("`packageItemStatuses` entries must be non-empty, comma-free");
-    }
+    parseInput(
+      object({
+        size: optional(integer({ min: 1, max: ORDER_STREAM_MAX_SIZE })),
+        nextCursor: optional(text({ blank: true })),
+        packageItemStatuses: optional(list(commaFreeText)),
+      }),
+      { size, nextCursor, packageItemStatuses },
+      "query",
+    );
 
     const payload = await this.#client.get(`order/sellers/${this.#client.sellerId}/orders/stream`, {
       query: {
@@ -222,23 +216,25 @@ export class OrdersApi {
     input: UpdatePackageStatusInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertObject(input, "input");
-    const { status, lines, invoiceNumber } = input;
-    if (status !== "Picking" && status !== "Invoiced") {
-      throw new TrendyolRequestError("`status` must be `Picking` or `Invoiced`");
-    }
-    if (invoiceNumber !== undefined) {
-      if (status !== "Invoiced") {
-        throw new TrendyolRequestError("`invoiceNumber` is only allowed with status `Invoiced`");
-      }
-      if (typeof invoiceNumber !== "string" || invoiceNumber.trim() === "") {
-        throw new TrendyolRequestError("`invoiceNumber` must be a non-empty string");
-      }
-    }
+    const { status, lines, invoiceNumber } = parseInput(
+      refine(
+        object({
+          status: oneOf(["Picking", "Invoiced"]),
+          lines: packageLines,
+          invoiceNumber: optional(text()),
+        }),
+        ({ status, invoiceNumber }) =>
+          invoiceNumber !== undefined && status !== "Invoiced"
+            ? "has `invoiceNumber`, which is only allowed with status `Invoiced`"
+            : undefined,
+      ),
+      input,
+      "input",
+    );
     await this.#client.put(this.#packagePath(packageId), {
       body: {
         status,
-        lines: lineBody(lines, "lines"),
+        lines,
         params: invoiceNumber === undefined ? {} : { invoiceNumber },
       },
       ...writeRequestOptions(options),
@@ -256,11 +252,13 @@ export class OrdersApi {
     input: CancelPackageItemInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertObject(input, "input");
-    const { lines, reasonId } = input;
-    assertPositiveId(reasonId, "reasonId");
+    const { lines, reasonId } = parseInput(
+      object({ lines: packageLines, reasonId: id }),
+      input,
+      "input",
+    );
     await this.#client.put(this.#packagePath(packageId, "/items/unsupplied"), {
-      body: { lines: lineBody(lines, "lines"), reasonId },
+      body: { lines, reasonId },
       ...writeRequestOptions(options),
       pacing: { group: "order-split" },
     });
@@ -278,15 +276,17 @@ export class OrdersApi {
     input: BoxInfoInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertObject(input, "input");
-    const { deci, boxQuantity } = input;
-    if (deci === undefined && boxQuantity === undefined) {
-      throw new TrendyolRequestError("Pass `deci`, `boxQuantity` or both");
-    }
-    if (deci !== undefined && (typeof deci !== "number" || !Number.isFinite(deci) || deci <= 0)) {
-      throw new TrendyolRequestError("`deci` must be a positive finite number");
-    }
-    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
+    const { deci, boxQuantity } = parseInput(
+      refine(
+        object({ deci: optional(finite({ positive: true })), boxQuantity: optional(id) }),
+        ({ deci, boxQuantity }) =>
+          deci === undefined && boxQuantity === undefined
+            ? "needs `deci`, `boxQuantity` or both"
+            : undefined,
+      ),
+      input,
+      "input",
+    );
     await this.#client.put(this.#packagePath(packageId, "/box-info"), {
       body: { deci, boxQuantity },
       ...writeRequestOptions(options),
@@ -304,9 +304,11 @@ export class OrdersApi {
     cargoProvider: OpenCargoProvider,
     options: WriteOptions = {},
   ): Promise<void> {
-    if (typeof cargoProvider !== "string" || !CARGO_PROVIDER_PATTERN.test(cargoProvider)) {
-      throw new TrendyolRequestError("`cargoProvider` must be an upper-case provider code");
-    }
+    parseInput(
+      pattern(CARGO_PROVIDER_PATTERN, "an upper-case provider code"),
+      cargoProvider,
+      "cargoProvider",
+    );
     await this.#client.put(this.#packagePath(packageId, "/cargo-providers"), {
       body: { cargoProvider },
       ...writeRequestOptions(options),
@@ -323,7 +325,7 @@ export class OrdersApi {
     warehouseId: number,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertPositiveId(warehouseId, "warehouseId");
+    parseInput(id, warehouseId, "warehouseId");
     await this.#client.put(this.#packagePath(packageId, "/warehouse"), {
       body: { warehouseId },
       ...writeRequestOptions(options),
@@ -342,15 +344,11 @@ export class OrdersApi {
     costs: readonly LaborCost[],
     options: WriteOptions = {},
   ): Promise<void> {
-    if (!Array.isArray(costs) || costs.length === 0) {
-      throw new TrendyolRequestError("`costs` must be a non-empty array");
-    }
-    const body = costs.map((cost: unknown) => {
-      assertObject(cost, "costs[]");
-      assertPositiveId(cost.orderLineId, "orderLineId");
-      assertNonNegativeNumber(cost.laborCostPerItem, "laborCostPerItem");
-      return { orderLineId: cost.orderLineId, laborCostPerItem: cost.laborCostPerItem };
-    });
+    const body = parseInput(
+      list(object({ orderLineId: id, laborCostPerItem: nonNegative }), { min: 1 }),
+      costs,
+      "costs",
+    );
     await this.#client.put(this.#packagePath(packageId, "/labor-costs"), {
       body,
       ...writeRequestOptions(options),
@@ -369,12 +367,19 @@ export class OrdersApi {
     input: CreateCommonLabelInput = {},
     options: WriteOptions = {},
   ): Promise<void> {
-    assertObject(input, "input");
-    const { format = "ZPL", boxQuantity, volumetricHeight } = input;
-    if (format !== "ZPL") throw new TrendyolRequestError("`format` must be `ZPL`");
-    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
-    if (volumetricHeight !== undefined)
-      assertNonNegativeNumber(volumetricHeight, "volumetricHeight");
+    const {
+      format = "ZPL",
+      boxQuantity,
+      volumetricHeight,
+    } = parseInput(
+      object({
+        format: optional(oneOf(["ZPL"])),
+        boxQuantity: optional(id),
+        volumetricHeight: optional(nonNegative),
+      }),
+      input,
+      "input",
+    );
     await this.#client.post(this.#labelPath(cargoTrackingNumber), {
       body: { format, boxQuantity, volumetricHeight },
       ...writeRequestOptions(options),
@@ -420,18 +425,7 @@ export class OrdersApi {
     groups: readonly (readonly number[])[],
     options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
-    if (!Array.isArray(groups) || groups.length === 0) {
-      throw new TrendyolRequestError("`groups` must be a non-empty array");
-    }
-    const lineIdGroups = groups.map((group: unknown) => {
-      if (!Array.isArray(group) || group.length === 0) {
-        throw new TrendyolRequestError("`groups[]` must be a non-empty array of line ids");
-      }
-      return group.map((lineId: unknown) => {
-        assertPositiveId(lineId, "lineId");
-        return lineId;
-      });
-    });
+    const lineIdGroups = parseInput(list(list(id, { min: 1 }), { min: 1 }), groups, "groups");
     const [only, ...rest] = lineIdGroups;
     const payload =
       rest.length === 0
@@ -461,24 +455,29 @@ export class OrdersApi {
     input: SplitByQuantityInput,
     options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
-    assertObject(input, "input");
-    const { packages, lineQuantities } = input;
-    if ((packages === undefined) === (lineQuantities === undefined)) {
-      throw new TrendyolRequestError("Pass exactly one of `packages` and `lineQuantities`");
-    }
+    const { packages, lineQuantities } = parseInput(
+      refine(
+        object({
+          packages: optional(list(object({ lines: packageLines }), { min: 1 })),
+          lineQuantities: optional(
+            list(object({ lineId: id, quantities: list(id, { min: 1 }) }), { min: 1 }),
+          ),
+        }),
+        ({ packages, lineQuantities }) =>
+          (packages === undefined) === (lineQuantities === undefined)
+            ? "needs exactly one of `packages` and `lineQuantities`"
+            : undefined,
+      ),
+      input,
+      "input",
+    );
     if (packages !== undefined) {
-      if (!Array.isArray(packages) || packages.length === 0) {
-        throw new TrendyolRequestError("`packages` must be a non-empty array");
-      }
-      const splitPackages = packages.map((pkg: unknown) => {
-        assertObject(pkg, "packages[]");
-        return {
-          packageDetails: lineBody(pkg.lines, "packages[].lines").map(({ lineId, quantity }) => ({
-            orderLineId: lineId,
-            quantities: quantity,
-          })),
-        };
-      });
+      const splitPackages = packages.map((pkg) => ({
+        packageDetails: pkg.lines.map(({ lineId, quantity }) => ({
+          orderLineId: lineId,
+          quantities: quantity,
+        })),
+      }));
       const payload = await this.#client.post(this.#packagePath(packageId, "/split-packages"), {
         body: { splitPackages },
         ...writeRequestOptions(options),
@@ -486,21 +485,10 @@ export class OrdersApi {
       });
       return parseSplitResult(payload);
     }
-    if (!Array.isArray(lineQuantities) || lineQuantities.length === 0) {
-      throw new TrendyolRequestError("`lineQuantities` must be a non-empty array");
-    }
-    const quantitySplit = lineQuantities.map((entry: unknown) => {
-      assertObject(entry, "lineQuantities[]");
-      assertPositiveId(entry.lineId, "lineId");
-      if (!Array.isArray(entry.quantities) || entry.quantities.length === 0) {
-        throw new TrendyolRequestError("`quantities` must be a non-empty array");
-      }
-      const quantities = entry.quantities.map((quantity: unknown) => {
-        assertPositiveId(quantity, "quantity");
-        return quantity;
-      });
-      return { orderLineId: entry.lineId, quantities };
-    });
+    const quantitySplit = (lineQuantities ?? []).map((entry) => ({
+      orderLineId: entry.lineId,
+      quantities: entry.quantities,
+    }));
     const payload = await this.#client.post(this.#packagePath(packageId, "/quantity-split"), {
       body: { quantitySplit },
       ...writeRequestOptions(options),
@@ -537,30 +525,25 @@ export class OrdersApi {
     input: AlternativeDeliveryInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertObject(input, "input");
-    const { isPhoneNumber, trackingInfo, boxQuantity, deci, digitalCode } = input;
-    if (typeof isPhoneNumber !== "boolean") {
-      throw new TrendyolRequestError("`isPhoneNumber` must be a boolean");
-    }
-    if (typeof trackingInfo !== "string" || trackingInfo.trim() === "") {
-      throw new TrendyolRequestError("`trackingInfo` must be a non-empty string");
-    }
-    if (boxQuantity !== undefined) assertPositiveId(boxQuantity, "boxQuantity");
-    if (deci !== undefined) assertNonNegativeNumber(deci, "deci");
-    if (digitalCode !== undefined) {
-      if (
-        typeof digitalCode !== "string" ||
-        digitalCode.length < DIGITAL_CODE_MIN_LENGTH ||
-        digitalCode.length > DIGITAL_CODE_MAX_LENGTH
-      ) {
-        throw new TrendyolRequestError(
-          `\`digitalCode\` must be ${DIGITAL_CODE_MIN_LENGTH} to ${DIGITAL_CODE_MAX_LENGTH} characters`,
-        );
-      }
-      if (!isPhoneNumber) {
-        throw new TrendyolRequestError("`digitalCode` needs `isPhoneNumber: true`");
-      }
-    }
+    const { isPhoneNumber, trackingInfo, boxQuantity, deci, digitalCode } = parseInput(
+      refine(
+        object({
+          isPhoneNumber: boolean,
+          trackingInfo: text(),
+          boxQuantity: optional(id),
+          deci: optional(nonNegative),
+          digitalCode: optional(
+            string({ min: DIGITAL_CODE_MIN_LENGTH, max: DIGITAL_CODE_MAX_LENGTH }),
+          ),
+        }),
+        ({ isPhoneNumber, digitalCode }) =>
+          digitalCode !== undefined && !isPhoneNumber
+            ? "has `digitalCode`, which needs `isPhoneNumber: true`"
+            : undefined,
+      ),
+      input,
+      "input",
+    );
     await this.#client.put(this.#packagePath(packageId, "/alternative-delivery"), {
       body: {
         isPhoneNumber,
@@ -639,10 +622,8 @@ export class OrdersApi {
   }
 
   #trackingPath(action: string, cargoTrackingNumber: number | string): string {
-    if (typeof cargoTrackingNumber === "number" && !Number.isSafeInteger(cargoTrackingNumber)) {
-      throw new TrendyolRequestError(
-        "`cargoTrackingNumber` must be a safe integer; pass it as a string",
-      );
+    if (typeof cargoTrackingNumber === "number") {
+      parseInput(integer(), cargoTrackingNumber, "cargoTrackingNumber");
     }
     return buildPath(
       `order/sellers/{sellerId}/${action}/{cargoTrackingNumber}`,

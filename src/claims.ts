@@ -7,7 +7,23 @@ import {
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import {
+  blob,
+  boolean,
+  fail,
+  id,
+  integer,
+  list,
+  object,
+  optional,
+  parseInput,
+  type Rule,
+  refine,
+  string,
+  stringMap,
+  text,
+} from "./input.ts";
 import { TrendyolClaimPage } from "./order-schemas.ts";
 import {
   type IterateOptions,
@@ -19,7 +35,7 @@ import {
 } from "./pagination.ts";
 import { buildPath } from "./path.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
+import { signalOption, type WriteOptions } from "./write-input.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 
@@ -84,89 +100,76 @@ function callOptions(options: WriteCallOptions): { signal?: AbortSignal; retry?:
   };
 }
 
-function assertString(value: unknown, name: string): asserts value is string {
-  if (typeof value !== "string") throw new TrendyolRequestError(`\`${name}\` must be a string`);
-}
+const claimIdRule = text();
 
-function assertText(value: unknown, name: string): asserts value is string {
-  if (typeof value !== "string" || value.trim() === "") {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-empty string`);
+/** Any id for a path segment: trimmed, never empty, `NaN`, `.` or `..`. */
+const plainId: Rule<string> = (value, path) => {
+  const id = String(value).trim();
+  if (id === "" || id === "NaN" || id === "." || id === "..") fail(path, "must be a plain id");
+  return id;
+};
+
+/** A claim item id: a whole number or a non-empty string; both travel as strings. */
+const claimItemId: Rule<string> = (value, path) =>
+  typeof value === "number" ? String(integer()(value, path)) : text()(value, path);
+
+/** Epoch milliseconds, given both or neither, the end not before the start. */
+const datePair = {
+  startDate: optional(integer()),
+  endDate: optional(integer()),
+};
+const checkDatePair = ({
+  startDate,
+  endDate,
+}: {
+  startDate: number | undefined;
+  endDate: number | undefined;
+}) => {
+  if ((startDate === undefined) !== (endDate === undefined)) {
+    return "needs `startDate` and `endDate` together";
   }
-}
+  return startDate !== undefined && endDate !== undefined && endDate < startDate
+    ? "has an `endDate` before its `startDate`"
+    : undefined;
+};
+const compensationQueryRule = refine(object(datePair), checkDatePair);
+const claimsQueryRule = refine(
+  object({ ...datePair, claimItemStatus: optional(text({ blank: true })) }),
+  checkDatePair,
+);
 
-function assertInteger(value: unknown, name: string): asserts value is number {
-  if (!Number.isSafeInteger(value)) {
-    throw new TrendyolRequestError(`\`${name}\` must be a whole number`);
-  }
-}
-
-function assertOptional(
-  value: unknown,
-  name: string,
-  check: (value: unknown, name: string) => void,
-): void {
-  if (value !== undefined) check(value, name);
-}
-
-function assertBoolean(value: unknown, name: string): void {
-  if (typeof value !== "boolean") throw new TrendyolRequestError(`\`${name}\` must be a boolean`);
-}
-
-function claimIdSegment(claimId: unknown): string {
-  assertText(claimId, "claimId");
-  return claimId;
-}
-
-function claimBody(input: CreateClaimInput) {
-  if (typeof input !== "object" || input === null) {
-    throw new TrendyolRequestError("`input` must be an object");
-  }
-  const { orderNumber, claimItems, customerId, excludeListing, forcePackageCreation } = input;
-  assertString(orderNumber, "orderNumber");
-  if (!Array.isArray(claimItems) || claimItems.length === 0) {
-    throw new TrendyolRequestError("`claimItems` must be a non-empty array");
-  }
-  assertOptional(customerId, "customerId", assertInteger);
-  assertOptional(excludeListing, "excludeListing", assertBoolean);
-  assertOptional(forcePackageCreation, "forcePackageCreation", assertBoolean);
-  assertOptional(input.shipmentCompanyId, "shipmentCompanyId", assertInteger);
-  return {
-    orderNumber,
-    claimItems: claimItems.map((item) => {
-      if (typeof item !== "object" || item === null) {
-        throw new TrendyolRequestError("Each claim item must be an object");
-      }
-      assertString(item.barcode, "barcode");
-      assertPositiveId(item.quantity, "quantity");
-      assertInteger(item.reasonId, "reasonId");
-      assertOptional(item.customerNote, "customerNote", assertString);
-      return {
-        barcode: item.barcode,
-        quantity: item.quantity,
-        reasonId: item.reasonId,
-        customerNote: item.customerNote,
-      };
+const claimBodyRule = object({
+  orderNumber: string(),
+  claimItems: list(
+    object({
+      barcode: string(),
+      quantity: id,
+      reasonId: integer(),
+      customerNote: optional(string()),
     }),
-    customerId,
-    excludeListing,
-    forcePackageCreation,
-    shipmentCompanyId: input.shipmentCompanyId,
-  };
-}
+    { min: 1 },
+  ),
+  customerId: optional(integer()),
+  excludeListing: optional(boolean),
+  forcePackageCreation: optional(boolean),
+  shipmentCompanyId: optional(integer()),
+});
 
-function claimItemIdList(ids: unknown, name: string): string[] {
-  if (!Array.isArray(ids) || ids.length === 0) {
-    throw new TrendyolRequestError(`\`${name}\` must be a non-empty array`);
-  }
-  return ids.map((value) => {
-    if (typeof value === "number") {
-      assertInteger(value, name);
-      return String(value);
-    }
-    assertText(value, name);
-    return value;
-  });
-}
+const claimIssueRule = object({
+  claimIssueReasonId: integer(),
+  claimItemIds: list(
+    refine(claimItemId, (value) => (value.includes(",") ? "must not contain a comma" : undefined)),
+    { min: 1 },
+  ),
+  description: string({ max: CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH }),
+  files: optional(
+    list(
+      refine(blob, (file) =>
+        file.size > CLAIM_ISSUE_FILE_MAX_BYTES ? "must be at most 5 MB" : undefined,
+      ),
+    ),
+  ),
+});
 
 export interface CompensationTicketsQuery {
   /** Epoch milliseconds; give both or neither. */
@@ -206,10 +209,7 @@ export class ClaimsApi {
 
   /** The status history of one claim item: the `id` of an entry in a claim's `claimItems`. */
   async getClaimItemAudits(claimItemId: string | number): Promise<TrendyolClaimItemAudit[]> {
-    const id = String(claimItemId).trim();
-    if (id === "" || id === "NaN" || id === "." || id === "..") {
-      throw new TrendyolRequestError("`claimItemId` must be a plain id");
-    }
+    const id = parseInput(plainId, claimItemId, "claimItemId");
     const body = await this.#client.get(
       `order/sellers/${this.#client.sellerId}/claims/items/${encodeURIComponent(id)}/audit`,
     );
@@ -251,7 +251,7 @@ export class ClaimsApi {
     input: CreateClaimInput,
     options: WriteCallOptions = {},
   ): Promise<TrendyolCreatedClaim> {
-    const body = claimBody(input);
+    const body = parseInput(claimBodyRule, input, "input");
     const payload = await this.#client.post(
       buildPath("order/sellers/{sellerId}/claims/create", { sellerId: this.#client.sellerId }),
       { body, ...callOptions(options), pacing: ENDPOINT_PACING },
@@ -273,16 +273,13 @@ export class ClaimsApi {
     params: Record<string, string> = {},
     options: WriteCallOptions = {},
   ): Promise<void> {
-    const segment = claimIdSegment(claimId);
-    const claimLineItemIdList = claimItemIdList(claimLineItemIds, "claimLineItemIds");
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
-      throw new TrendyolRequestError("`params` must be an object");
-    }
-    for (const value of Object.values(params)) {
-      if (typeof value !== "string") {
-        throw new TrendyolRequestError("`params` values must be strings");
-      }
-    }
+    const segment = parseInput(claimIdRule, claimId, "claimId");
+    const claimLineItemIdList = parseInput(
+      list(claimItemId, { min: 1 }),
+      claimLineItemIds,
+      "claimLineItemIds",
+    );
+    parseInput(stringMap, params, "params");
     await this.#client.put(
       buildPath("order/sellers/{sellerId}/claims/{claimId}/items/approve", {
         sellerId: this.#client.sellerId,
@@ -309,32 +306,18 @@ export class ClaimsApi {
     input: CreateClaimIssueInput,
     options: WriteCallOptions = {},
   ): Promise<void> {
-    const segment = claimIdSegment(claimId);
-    if (typeof input !== "object" || input === null) {
-      throw new TrendyolRequestError("`input` must be an object");
-    }
-    const { claimIssueReasonId, description, files = [] } = input;
-    assertInteger(claimIssueReasonId, "claimIssueReasonId");
-    const ids = claimItemIdList(input.claimItemIds, "claimItemIds");
-    if (ids.some((value) => value.includes(","))) {
-      throw new TrendyolRequestError("`claimItemIds` entries must not contain a comma");
-    }
-    assertString(description, "description");
-    if (description.length > CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH) {
-      throw new TrendyolRequestError(
-        `\`description\` must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters (UTF-16 units)`,
-      );
-    }
-    if (!Array.isArray(files)) throw new TrendyolRequestError("`files` must be an array");
+    const segment = parseInput(claimIdRule, claimId, "claimId");
+    const {
+      claimIssueReasonId,
+      claimItemIds: ids,
+      description,
+      files = [],
+    } = parseInput(claimIssueRule, input, "input");
     const form = new FormData();
     form.append("claimIssueReasonId", String(claimIssueReasonId));
     form.append("claimItemIdList", ids.join(","));
     form.append("description", description);
     for (const file of files) {
-      if (!(file instanceof Blob)) throw new TrendyolRequestError("`files` must hold File or Blob");
-      if (file.size > CLAIM_ISSUE_FILE_MAX_BYTES) {
-        throw new TrendyolRequestError("Each file must be at most 5 MB");
-      }
       // Stage accepts the part named `files` and answers 400 for `files[]` (docs/endpoints.md, Claims).
       form.append("files", file, file instanceof File ? file.name : "file");
     }
@@ -350,18 +333,7 @@ export class ClaimsApi {
   #compensationListing(
     query: CompensationTicketsQuery,
   ): PagedListing<typeof TrendyolCompensationTicketPage> {
-    const { startDate, endDate } = query;
-    if ((startDate === undefined) !== (endDate === undefined)) {
-      throw new TrendyolRequestError("`startDate` and `endDate` must be given together");
-    }
-    if (startDate !== undefined && endDate !== undefined) {
-      if (!Number.isSafeInteger(startDate) || !Number.isSafeInteger(endDate)) {
-        throw new TrendyolRequestError("`startDate` and `endDate` must be epoch milliseconds");
-      }
-      if (endDate < startDate) {
-        throw new TrendyolRequestError("`endDate` must not be before `startDate`");
-      }
-    }
+    const { startDate, endDate } = parseInput(compensationQueryRule, query, "query");
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(`tex/compensation/sellers/${this.#client.sellerId}/tickets`, {
@@ -373,19 +345,13 @@ export class ClaimsApi {
   }
 
   #listing(query: ClaimsQuery): PagedListing<typeof TrendyolClaimPage> {
-    const { startDate, endDate, claimItemStatus } = query;
-    if ((startDate === undefined) !== (endDate === undefined)) {
-      throw new TrendyolRequestError("`startDate` and `endDate` must be given together");
-    }
+    const { startDate, endDate, claimItemStatus } = parseInput(claimsQueryRule, query, "query");
     if (startDate !== undefined && endDate !== undefined) {
       assertWindow(
         { startDate, endDate },
         { maxLookbackDays: this.#client.maxLookbackDays, now: this.#client.now() },
       );
     }
-    if (claimItemStatus === "")
-      throw new TrendyolRequestError("`claimItemStatus` must not be empty");
-
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(`order/sellers/${this.#client.sellerId}/claims`, {

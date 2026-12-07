@@ -9,7 +9,8 @@ import {
   TrendyolCategoryTree,
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "./errors.ts";
+import { TrendyolMalformedResponseError } from "./errors.ts";
+import { id, optional, parseInput, refine, text } from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -36,7 +37,9 @@ const ATTRIBUTE_VALUE_PAGING: PagingRules = {
   pageTokens: false,
 };
 
-const HEADER_VALUE = /^[A-Za-z0-9 ,;=.*_-]+$/;
+const headerValue = refine(text(), (value) =>
+  /^[A-Za-z0-9 ,;=.*_-]+$/.test(value) ? undefined : "must be a plain header value",
+);
 
 /** Storefront and language of the response. Sent as the `storefrontcode` and `Accept-Language` headers. */
 export interface CatalogOptions {
@@ -64,18 +67,9 @@ function headersOf(options: CatalogOptions = {}): Record<string, string> {
   ] as const;
   for (const [header, option, value] of entries) {
     if (value === undefined) continue;
-    if (value.trim() === "" || !HEADER_VALUE.test(value)) {
-      throw new TrendyolRequestError(`\`${option}\` must be a non-empty plain header value`);
-    }
-    headers[header] = value;
+    headers[header] = parseInput(headerValue, value, option);
   }
   return headers;
-}
-
-function assertId(value: number, label: string): void {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new TrendyolRequestError(`\`${label}\` must be a positive integer`);
-  }
 }
 
 function parse<S extends z.ZodMiniType>(schema: S, payload: unknown): z.output<S> {
@@ -116,18 +110,14 @@ export class CatalogApi {
 
   /** Brands matching a name (observed: case-insensitive, contains, at most 20 results). */
   async getBrandsByName(name: string): Promise<TrendyolBrand[]> {
-    if (typeof name !== "string" || name.trim() === "") {
-      throw new TrendyolRequestError("`name` must not be empty");
-    }
+    parseInput(text(), name, "name");
     const payload = await this.#client.get("product/brands/by-name", { query: { name } });
     return parse(TrendyolBrandList, payload);
   }
 
   /** The category tree. The unfiltered tree is about 275 KB. */
   async getCategoryTree(options: CategoryTreeOptions = {}): Promise<TrendyolCategory[]> {
-    if (options.name !== undefined && options.name.trim() === "") {
-      throw new TrendyolRequestError("`name` must not be empty");
-    }
+    parseInput(optional(text()), options.name, "name");
     const headers = headersOf(options);
     const payload = await this.#client.get("product/product-categories", {
       query: { name: options.name },
@@ -140,7 +130,7 @@ export class CatalogApi {
     categoryId: number,
     options: CategoryAttributesOptions = {},
   ): Promise<TrendyolCategoryAttributes> {
-    assertId(categoryId, "categoryId");
+    parseInput(id, categoryId, "categoryId");
     const headers = headersOf(options);
     const payload = await this.#client.get(`product/categories/${categoryId}/attributes`, {
       query: { required: options.required },
@@ -182,8 +172,8 @@ export class CatalogApi {
     attributeId: number,
     options: CatalogOptions = {},
   ): PagedListing<typeof TrendyolAttributeValuePage> {
-    assertId(categoryId, "categoryId");
-    assertId(attributeId, "attributeId");
+    parseInput(id, categoryId, "categoryId");
+    parseInput(id, attributeId, "attributeId");
     const headers = headersOf(options);
     return pagedListing(
       ({ page, size }: PageRequest) =>

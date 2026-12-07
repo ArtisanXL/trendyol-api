@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { TrendyolRequestError } from "./errors.ts";
+import { boolean, list, object, parseInput, text } from "./input.ts";
 import { PRODUCT_BARCODE_MAX_LENGTH, PRODUCT_WRITE_MAX_ITEMS } from "./product-create-schemas.ts";
 import { anyId } from "./schemas.ts";
 
@@ -21,61 +21,22 @@ export interface ArchiveItem {
   archived: boolean;
 }
 
-function itemsOf(items: unknown, max: number): unknown[] {
-  if (!Array.isArray(items)) throw new TrendyolRequestError("`items` must be an array");
-  if (items.length === 0) throw new TrendyolRequestError("`items` must not be empty");
-  if (items.length > max) {
-    throw new TrendyolRequestError(`\`items\` must hold at most ${max} entries`);
-  }
-  return items;
-}
-
-function indexed<T>(index: number, build: () => T): T {
-  try {
-    return build();
-  } catch (error) {
-    if (error instanceof TrendyolRequestError) {
-      throw new TrendyolRequestError(`items[${index}]: ${error.message}`);
-    }
-    throw error;
-  }
-}
-
-function barcodeOf(raw: unknown): string {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new TrendyolRequestError("Each item must be an object");
-  }
-  const { barcode } = raw as Record<string, unknown>;
-  if (typeof barcode !== "string" || barcode.trim() === "") {
-    throw new TrendyolRequestError("`barcode` must be a non-empty string");
-  }
-  if (barcode.length > PRODUCT_BARCODE_MAX_LENGTH) {
-    throw new TrendyolRequestError(
-      `\`barcode\` must be at most ${PRODUCT_BARCODE_MAX_LENGTH} characters`,
-    );
-  }
-  return barcode;
-}
+const barcodeItem = object({ barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }) });
+const archiveItem = object({
+  barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }),
+  archived: boolean,
+});
 
 export function barcodeItemsBody(items: unknown, max: number) {
-  return {
-    items: itemsOf(items, max).map((raw, index) =>
-      indexed(index, () => ({ barcode: barcodeOf(raw) })),
-    ),
-  };
+  return { items: parseInput(list(barcodeItem, { min: 1, max }), items, "items") };
 }
 
 export function archiveBody(items: unknown) {
   return {
-    items: itemsOf(items, ARCHIVE_PRODUCTS_MAX_ITEMS).map((raw, index) =>
-      indexed(index, () => {
-        const barcode = barcodeOf(raw);
-        const { archived } = raw as Record<string, unknown>;
-        if (typeof archived !== "boolean") {
-          throw new TrendyolRequestError("`archived` must be a boolean");
-        }
-        return { barcode, archived };
-      }),
+    items: parseInput(
+      list(archiveItem, { min: 1, max: ARCHIVE_PRODUCTS_MAX_ITEMS }),
+      items,
+      "items",
     ),
   };
 }
