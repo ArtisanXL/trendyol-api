@@ -1,6 +1,15 @@
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError } from "./errors.ts";
-import { fail, list, object, oneOf, optional, parseInput, refine, text } from "./input.ts";
+import {
+  fail,
+  list,
+  nonEmptyString,
+  object,
+  oneOf,
+  optional,
+  parseInput,
+  refine,
+} from "./input.ts";
 import { buildPath } from "./path.ts";
 import { type TrendyolWebhook, TrendyolWebhookList } from "./seller-schemas.ts";
 import { TrendyolWebhookCreated } from "./webhook-schemas.ts";
@@ -54,7 +63,7 @@ const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;
 
 // Messages name fields only; no value from the input may end up in an error (ADR-0005).
-const nonEmpty = text({ blank: true });
+const nonEmpty = nonEmptyString();
 const webhookRule = object({
   // A syntactic convenience check, not a security boundary. A userinfo part (`https://user:pass@host`) passes:
   // credentials belong in the credential fields, not in the URL. The url is sent exactly as given.

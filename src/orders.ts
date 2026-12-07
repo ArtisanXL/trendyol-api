@@ -3,15 +3,18 @@ import { assertWindow } from "./dates.ts";
 import { TrendyolMalformedResponseError } from "./errors.ts";
 import {
   boolean,
+  fail,
   finite,
-  id,
   integer,
   list,
+  nonEmptyString,
+  nullish,
   object,
   oneOf,
   optional,
   parseInput,
   pattern,
+  positiveId,
   refine,
   string,
   text,
@@ -137,10 +140,10 @@ export interface AlternativeDeliveryInput {
 }
 
 const nonNegative = finite({ min: 0 });
-const commaFreeText = refine(text({ blank: true }), (value) =>
+const commaFreeText = refine(nonEmptyString(), (value) =>
   value.includes(",") ? "must not contain a comma" : undefined,
 );
-const packageLines = list(object({ lineId: id, quantity: id }), { min: 1 });
+const packageLines = list(object({ lineId: positiveId, quantity: positiveId }), { min: 1 });
 
 /**
  * Order packages through the cursor-based stream endpoint. The paged v2 endpoint stops at 10,000
@@ -169,8 +172,8 @@ export class OrdersApi {
     parseInput(
       object({
         size: optional(integer({ min: 1, max: ORDER_STREAM_MAX_SIZE })),
-        nextCursor: optional(text({ blank: true })),
-        packageItemStatuses: optional(list(commaFreeText)),
+        nextCursor: nullish(nonEmptyString()),
+        packageItemStatuses: nullish(list(commaFreeText)),
       }),
       { size, nextCursor, packageItemStatuses },
       "query",
@@ -253,7 +256,7 @@ export class OrdersApi {
     options: WriteOptions = {},
   ): Promise<void> {
     const { lines, reasonId } = parseInput(
-      object({ lines: packageLines, reasonId: id }),
+      object({ lines: packageLines, reasonId: positiveId }),
       input,
       "input",
     );
@@ -278,7 +281,7 @@ export class OrdersApi {
   ): Promise<void> {
     const { deci, boxQuantity } = parseInput(
       refine(
-        object({ deci: optional(finite({ positive: true })), boxQuantity: optional(id) }),
+        object({ deci: optional(finite({ positive: true })), boxQuantity: optional(positiveId) }),
         ({ deci, boxQuantity }) =>
           deci === undefined && boxQuantity === undefined
             ? "needs `deci`, `boxQuantity` or both"
@@ -325,7 +328,7 @@ export class OrdersApi {
     warehouseId: number,
     options: WriteOptions = {},
   ): Promise<void> {
-    parseInput(id, warehouseId, "warehouseId");
+    parseInput(positiveId, warehouseId, "warehouseId");
     await this.#client.put(this.#packagePath(packageId, "/warehouse"), {
       body: { warehouseId },
       ...writeRequestOptions(options),
@@ -345,7 +348,7 @@ export class OrdersApi {
     options: WriteOptions = {},
   ): Promise<void> {
     const body = parseInput(
-      list(object({ orderLineId: id, laborCostPerItem: nonNegative }), { min: 1 }),
+      list(object({ orderLineId: positiveId, laborCostPerItem: nonNegative }), { min: 1 }),
       costs,
       "costs",
     );
@@ -374,7 +377,7 @@ export class OrdersApi {
     } = parseInput(
       object({
         format: optional(oneOf(["ZPL"])),
-        boxQuantity: optional(id),
+        boxQuantity: optional(positiveId),
         volumetricHeight: optional(nonNegative),
       }),
       input,
@@ -425,7 +428,11 @@ export class OrdersApi {
     groups: readonly (readonly number[])[],
     options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
-    const lineIdGroups = parseInput(list(list(id, { min: 1 }), { min: 1 }), groups, "groups");
+    const lineIdGroups = parseInput(
+      list(list(positiveId, { min: 1 }), { min: 1 }),
+      groups,
+      "groups",
+    );
     const [only, ...rest] = lineIdGroups;
     const payload =
       rest.length === 0
@@ -460,7 +467,9 @@ export class OrdersApi {
         object({
           packages: optional(list(object({ lines: packageLines }), { min: 1 })),
           lineQuantities: optional(
-            list(object({ lineId: id, quantities: list(id, { min: 1 }) }), { min: 1 }),
+            list(object({ lineId: positiveId, quantities: list(positiveId, { min: 1 }) }), {
+              min: 1,
+            }),
           ),
         }),
         ({ packages, lineQuantities }) =>
@@ -530,7 +539,7 @@ export class OrdersApi {
         object({
           isPhoneNumber: boolean,
           trackingInfo: text(),
-          boxQuantity: optional(id),
+          boxQuantity: optional(positiveId),
           deci: optional(nonNegative),
           digitalCode: optional(
             string({ min: DIGITAL_CODE_MIN_LENGTH, max: DIGITAL_CODE_MAX_LENGTH }),
@@ -622,8 +631,11 @@ export class OrdersApi {
   }
 
   #trackingPath(action: string, cargoTrackingNumber: number | string): string {
-    if (typeof cargoTrackingNumber === "number") {
-      parseInput(integer(), cargoTrackingNumber, "cargoTrackingNumber");
+    if (typeof cargoTrackingNumber === "number" && !Number.isSafeInteger(cargoTrackingNumber)) {
+      fail(
+        "cargoTrackingNumber",
+        "must be a whole number within the safe range; pass larger values as a string",
+      );
     }
     return buildPath(
       `order/sellers/{sellerId}/${action}/{cargoTrackingNumber}`,

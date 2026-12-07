@@ -10,7 +10,7 @@ import {
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError } from "./errors.ts";
-import { id, optional, parseInput, refine, text } from "./input.ts";
+import { optional, parseInput, positiveId, refine, text } from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -130,7 +130,7 @@ export class CatalogApi {
     categoryId: number,
     options: CategoryAttributesOptions = {},
   ): Promise<TrendyolCategoryAttributes> {
-    parseInput(id, categoryId, "categoryId");
+    parseInput(positiveId, categoryId, "categoryId");
     const headers = headersOf(options);
     const payload = await this.#client.get(`product/categories/${categoryId}/attributes`, {
       query: { required: options.required },
@@ -172,8 +172,8 @@ export class CatalogApi {
     attributeId: number,
     options: CatalogOptions = {},
   ): PagedListing<typeof TrendyolAttributeValuePage> {
-    parseInput(id, categoryId, "categoryId");
-    parseInput(id, attributeId, "attributeId");
+    parseInput(positiveId, categoryId, "categoryId");
+    parseInput(positiveId, attributeId, "attributeId");
     const headers = headersOf(options);
     return pagedListing(
       ({ page, size }: PageRequest) =>

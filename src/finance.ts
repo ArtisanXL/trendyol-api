@@ -6,7 +6,16 @@ import {
   TrendyolFinancialPage,
   TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
-import { optional, parseInput, pattern, type Rule, refine, string, text } from "./input.ts";
+import {
+  nonEmptyString,
+  optional,
+  parseInput,
+  pattern,
+  pipe,
+  refine,
+  string,
+  trimmedId,
+} from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -179,7 +188,7 @@ export class FinanceApi {
     query: FinancialQuery<string> & { transactionSubType?: string },
   ): PagedListing<typeof TrendyolFinancialPage> {
     const { transactionType, startDate, endDate, paymentDate, transactionSubType } = query;
-    parseInput(text({ blank: true }), transactionType, "transactionType");
+    parseInput(nonEmptyString(), transactionType, "transactionType");
     const paymentOrderId = parseInput(
       optional(paymentOrderIdRule),
       query.paymentOrderId,
@@ -235,7 +244,7 @@ export class FinanceApi {
   }
 
   #cargoInvoice(invoiceId: string | number): PagedListing<typeof TrendyolCargoInvoicePage> {
-    const id = parseInput(trimmedText, invoiceId, "invoiceId");
+    const id = parseInput(trimmedId, invoiceId, "invoiceId");
     return pagedListing(
       ({ page, size }) =>
         this.#client.get(
@@ -248,11 +257,7 @@ export class FinanceApi {
   }
 }
 
-/** An id given as a number or a string; compared and sent as a trimmed string. */
-const trimmedText: Rule<string> = (value, path) => text()(String(value).trim(), path);
-
-const paymentOrderIdRule: Rule<string> = (value, path) =>
-  pattern(/^[1-9]\d*$/, "a positive integer id")(String(value).trim(), path);
+const paymentOrderIdRule = pipe(trimmedId, pattern(/^[1-9]\d*$/, "a positive integer id"));
 
 const isoDate = refine(string(), (value) => {
   const date = new Date(`${value}T00:00:00Z`);

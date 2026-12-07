@@ -4,13 +4,13 @@ import {
   bytes,
   fail,
   finite,
-  id,
   integer,
   list,
   object,
   optional,
   parseInput,
   pattern,
+  positiveId,
   refine,
   text,
 } from "./input.ts";
@@ -25,6 +25,7 @@ import { buildPath } from "./path.ts";
 import {
   type CreateProductItem,
   createProductsBody,
+  PRODUCT_WRITE_MAX_ITEMS,
   TrendyolUpdateAuditPage,
   type UpdateContentItem,
   type UpdateDeliveryInfoItem,
@@ -175,13 +176,10 @@ const priceAndInventoryRule = list(
     salePrice: optional(finite()),
     listPrice: optional(finite()),
   }),
-  {},
+  { max: PRODUCT_WRITE_MAX_ITEMS },
 );
 
-/**
- * No list bounds: the price and stock page states no item cap or minimum (docs/endpoints.md), so Trendyol
- * decides, as for an empty list. Only the per-item rules run.
- */
+/** At most 1000 items (the endpoint page states it); an empty list is accepted, as no minimum is documented. */
 function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
   const parsed = parseInput(priceAndInventoryRule, items, "items");
   parsed.forEach(({ salePrice, listPrice }, index) => {
@@ -227,7 +225,7 @@ export class ProductsApi {
   }
 
   /**
-   * Changes stock and/or prices for many barcodes in one asynchronous batch (no item cap or minimum is checked locally: the page states none). Resolves with the batch id;
+   * Changes stock and/or prices for many barcodes in one asynchronous batch (more than 1000 is refused locally). Resolves with the batch id;
    * read the outcome with {@link getBatchRequestResult} or {@link waitForBatch}. Trendyol rejects an identical
    * request repeated within 15 minutes and caps price changes at 30 per minute per barcode (reported as item
    * failures in the batch result). `listPrice` below `salePrice` is refused locally, a rule the docs do not state.
@@ -465,7 +463,7 @@ export class ProductsApi {
     options: UpdateAuditsOptions = {},
   ): Promise<TrendyolUpdateAuditPage> {
     const { page, size, status, storefrontCode, acceptLanguage, signal } = options;
-    parseInput(id, contentId, "contentId");
+    parseInput(positiveId, contentId, "contentId");
     parseInput(
       object({ page: optional(integer({ min: 0 })), size: optional(integer({ min: 0 })) }),
       { page, size },
@@ -547,7 +545,7 @@ export class ProductsApi {
   }
 
   /**
-   * Buybox position and price for up to 10 unique barcodes (more than 10 is refused locally, as Trendyol answers 400 beyond that). A POST that only reads.
+   * Buybox position and price for up to 10 barcodes (more than 10 is refused locally, as Trendyol answers 400 beyond that; an empty list is accepted). A POST that only reads.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async getBuyboxInformation(

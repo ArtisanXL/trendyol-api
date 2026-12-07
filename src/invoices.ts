@@ -2,12 +2,12 @@ import type { TrendyolClient } from "./client.ts";
 import {
   bytes,
   fail,
-  id,
   integer,
   object,
   optional,
   parseInput,
   pattern,
+  positiveId,
   refine,
   string,
 } from "./input.ts";
@@ -108,7 +108,7 @@ export class InvoicesApi {
   async sendInvoiceLink(input: SendInvoiceLinkInput, options: WriteOptions = {}): Promise<void> {
     const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = parseInput(
       object({
-        shipmentPackageId: id,
+        shipmentPackageId: positiveId,
         invoiceLink: httpsLink,
         ...invoiceFields(this.#client.now(), false),
       }),
@@ -132,7 +132,7 @@ export class InvoicesApi {
     options: WriteOptions = {},
   ): Promise<void> {
     const { shipmentPackageId, customerId } = parseInput(
-      object({ shipmentPackageId: id, customerId: id }),
+      object({ shipmentPackageId: positiveId, customerId: positiveId }),
       input,
       "input",
     );
@@ -160,12 +160,14 @@ export class InvoicesApi {
   ): Promise<void> {
     const { shipmentPackageId, file, invoiceDateTime, invoiceNumber } = parseInput(
       object({
-        shipmentPackageId: id,
+        shipmentPackageId: positiveId,
         ...invoiceFields(this.#client.now(), true),
         file: refine(bytes, (value) => {
           const size = value instanceof Blob ? value.size : value.byteLength;
           if (size === 0) return "must not be empty";
-          return size > INVOICE_FILE_MAX_BYTES ? "must be at most 10 MB" : undefined;
+          return size > INVOICE_FILE_MAX_BYTES
+            ? `must be at most ${INVOICE_FILE_MAX_BYTES / (1024 * 1024)} MB`
+            : undefined;
         }),
       }),
       input,

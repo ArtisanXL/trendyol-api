@@ -11,18 +11,19 @@ import { TrendyolMalformedResponseError } from "./errors.ts";
 import {
   blob,
   boolean,
-  fail,
-  id,
   integer,
   list,
+  nonEmptyString,
+  nullish,
   object,
   optional,
   parseInput,
-  type Rule,
+  positiveId,
   refine,
   string,
   stringMap,
   text,
+  trimmedId,
 } from "./input.ts";
 import { TrendyolClaimPage } from "./order-schemas.ts";
 import {
@@ -102,16 +103,10 @@ function callOptions(options: WriteCallOptions): { signal?: AbortSignal; retry?:
 
 const claimIdRule = text();
 
-/** Any id for a path segment: trimmed, never empty, `NaN`, `.` or `..`. */
-const plainId: Rule<string> = (value, path) => {
-  const id = String(value).trim();
-  if (id === "" || id === "NaN" || id === "." || id === "..") fail(path, "must be a plain id");
-  return id;
-};
-
-/** A claim item id: a whole number or a non-empty string; both travel as strings. */
-const claimItemId: Rule<string> = (value, path) =>
-  typeof value === "number" ? String(integer()(value, path)) : text()(value, path);
+/** A claim item id used as a path segment: not `.` or `..`. */
+const plainIdRule = refine(trimmedId, (value) =>
+  value === "." || value === ".." ? "must be a plain id" : undefined,
+);
 
 /** Epoch milliseconds, given both or neither, the end not before the start. */
 const datePair = {
@@ -134,7 +129,7 @@ const checkDatePair = ({
 };
 const compensationQueryRule = refine(object(datePair), checkDatePair);
 const claimsQueryRule = refine(
-  object({ ...datePair, claimItemStatus: optional(text({ blank: true })) }),
+  object({ ...datePair, claimItemStatus: nullish(nonEmptyString()) }),
   checkDatePair,
 );
 
@@ -143,7 +138,7 @@ const claimBodyRule = object({
   claimItems: list(
     object({
       barcode: string(),
-      quantity: id,
+      quantity: positiveId,
       reasonId: integer(),
       customerNote: optional(string()),
     }),
@@ -158,14 +153,20 @@ const claimBodyRule = object({
 const claimIssueRule = object({
   claimIssueReasonId: integer(),
   claimItemIds: list(
-    refine(claimItemId, (value) => (value.includes(",") ? "must not contain a comma" : undefined)),
+    refine(trimmedId, (value) => (value.includes(",") ? "must not contain a comma" : undefined)),
     { min: 1 },
   ),
-  description: string({ max: CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH }),
+  description: refine(string(), (value) =>
+    value.length > CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH
+      ? `must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters (UTF-16 units)`
+      : undefined,
+  ),
   files: optional(
     list(
       refine(blob, (file) =>
-        file.size > CLAIM_ISSUE_FILE_MAX_BYTES ? "must be at most 5 MB" : undefined,
+        file.size > CLAIM_ISSUE_FILE_MAX_BYTES
+          ? `must be at most ${CLAIM_ISSUE_FILE_MAX_BYTES / (1024 * 1024)} MB`
+          : undefined,
       ),
     ),
   ),
@@ -209,9 +210,9 @@ export class ClaimsApi {
 
   /** The status history of one claim item: the `id` of an entry in a claim's `claimItems`. */
   async getClaimItemAudits(claimItemId: string | number): Promise<TrendyolClaimItemAudit[]> {
-    const id = parseInput(plainId, claimItemId, "claimItemId");
+    const segment = parseInput(plainIdRule, claimItemId, "claimItemId");
     const body = await this.#client.get(
-      `order/sellers/${this.#client.sellerId}/claims/items/${encodeURIComponent(id)}/audit`,
+      `order/sellers/${this.#client.sellerId}/claims/items/${encodeURIComponent(segment)}/audit`,
     );
     const parsed = TrendyolClaimItemAudits.safeParse(body);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -275,7 +276,7 @@ export class ClaimsApi {
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const claimLineItemIdList = parseInput(
-      list(claimItemId, { min: 1 }),
+      list(trimmedId, { min: 1 }),
       claimLineItemIds,
       "claimLineItemIds",
     );

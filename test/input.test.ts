@@ -5,20 +5,23 @@ import {
   boolean,
   bytes,
   finite,
-  id,
   integer,
   list,
   looseId,
+  nonEmptyString,
   nullish,
   object,
   oneOf,
   optional,
   parseInput,
   pattern,
+  pipe,
+  positiveId,
   refine,
   string,
   stringMap,
   text,
+  trimmedId,
 } from "../src/input.ts";
 import { createRecordingFetch } from "../src/testing.ts";
 
@@ -34,7 +37,7 @@ function messageOf(run: () => unknown): string {
 
 describe("input rules: error format", () => {
   it("names the path in backticks and says what is expected", () => {
-    expect(messageOf(() => parseInput(id, 0, "warehouseId"))).toBe(
+    expect(messageOf(() => parseInput(positiveId, 0, "warehouseId"))).toBe(
       "`warehouseId` must be a positive whole number",
     );
     expect(messageOf(() => parseInput(text(), " ", "name"))).toBe(
@@ -45,7 +48,7 @@ describe("input rules: error format", () => {
 
   it("prefixes object fields with a dot and list entries with an index", () => {
     const rule = object({
-      lines: list(object({ lineId: id, quantity: id }), { min: 1 }),
+      lines: list(object({ lineId: positiveId, quantity: positiveId }), { min: 1 }),
     });
     const input = {
       lines: [
@@ -62,27 +65,29 @@ describe("input rules: error format", () => {
   });
 
   it("nests list paths: groups[1][0]", () => {
-    expect(messageOf(() => parseInput(list(list(id)), [[1], ["x"]], "groups"))).toBe(
+    expect(messageOf(() => parseInput(list(list(positiveId)), [[1], ["x"]], "groups"))).toBe(
       "`groups[1][0]` must be a positive whole number",
     );
   });
 
   it("enforces list min and max with the same wording everywhere", () => {
-    expect(messageOf(() => parseInput(list(id, { min: 1 }), [], "ids"))).toBe(
+    expect(messageOf(() => parseInput(list(positiveId, { min: 1 }), [], "ids"))).toBe(
       "`ids` must not be empty",
     );
-    expect(messageOf(() => parseInput(list(id, { min: 2 }), [1], "ids"))).toBe(
+    expect(messageOf(() => parseInput(list(positiveId, { min: 2 }), [1], "ids"))).toBe(
       "`ids` must hold at least 2 entries",
     );
-    expect(messageOf(() => parseInput(list(id, { max: 2 }), [1, 2, 3], "ids"))).toBe(
+    expect(messageOf(() => parseInput(list(positiveId, { max: 2 }), [1, 2, 3], "ids"))).toBe(
       "`ids` must hold at most 2 entries",
     );
-    expect(messageOf(() => parseInput(list(id), "x", "ids"))).toBe("`ids` must be an array");
-    expect(parseInput(list(id, { min: 1, max: 2 }), [1, 2], "ids")).toEqual([1, 2]);
+    expect(messageOf(() => parseInput(list(positiveId), "x", "ids"))).toBe(
+      "`ids` must be an array",
+    );
+    expect(parseInput(list(positiveId, { min: 1, max: 2 }), [1, 2], "ids")).toEqual([1, 2]);
   });
 
   it("reports the first failing field in declaration order", () => {
-    const rule = object({ a: id, b: id });
+    const rule = object({ a: positiveId, b: positiveId });
     expect(messageOf(() => parseInput(rule, { a: 0, b: 0 }, "input"))).toContain("`input.a`");
   });
 
@@ -103,12 +108,42 @@ describe("input rules: error format", () => {
   });
 });
 
+describe("input rules: strings and ids", () => {
+  it("text refuses whitespace-only, nonEmptyString only the empty string", () => {
+    expect(() => parseInput(text(), "  ", "x")).toThrow(TrendyolRequestError);
+    expect(() => parseInput(nonEmptyString(), "", "x")).toThrow(TrendyolRequestError);
+    expect(parseInput(nonEmptyString(), "  ", "x")).toBe("  ");
+  });
+
+  it("checks the minimum length before the maximum", () => {
+    expect(messageOf(() => parseInput(string({ min: 5, max: 3 }), "abcd", "s"))).toBe(
+      "`s` must be at least 5 characters",
+    );
+  });
+
+  it("trimmedId trims strings, stringifies whole numbers and refuses the rest", () => {
+    expect(parseInput(trimmedId, " 42 ", "x")).toBe("42");
+    expect(parseInput(trimmedId, 42, "x")).toBe("42");
+    for (const value of ["", "  ", Number.NaN, 1.5, 2 ** 60, null, undefined, {}, true]) {
+      expect(messageOf(() => parseInput(trimmedId, value, "x"))).toBe(
+        "`x` must be a non-empty string or a whole number",
+      );
+    }
+  });
+
+  it("pipe feeds the first result to the next rule under one path", () => {
+    const rule = pipe(trimmedId, pattern(/^[1-9]\d*$/, "a positive integer id"));
+    expect(parseInput(rule, " 7 ", "x")).toBe("7");
+    expect(messageOf(() => parseInput(rule, "0", "x"))).toBe("`x` must be a positive integer id");
+  });
+});
+
 describe("input rules: behaviour", () => {
   it("accepts valid values and returns them", () => {
-    expect(parseInput(id, 5, "x")).toBe(5);
+    expect(parseInput(positiveId, 5, "x")).toBe(5);
     expect(parseInput(looseId, "42", "x")).toBe(42);
     expect(parseInput(text(), "a", "x")).toBe("a");
-    expect(parseInput(text({ blank: true }), "  ", "x")).toBe("  ");
+    expect(parseInput(nonEmptyString(), "  ", "x")).toBe("  ");
     expect(parseInput(string(), "", "x")).toBe("");
     expect(parseInput(boolean, false, "x")).toBe(false);
     expect(parseInput(pattern(/^A$/, "A"), "A", "x")).toBe("A");
@@ -119,7 +154,7 @@ describe("input rules: behaviour", () => {
 
   it("rejects what is not a plain value", () => {
     for (const value of [0, -1, 1.5, Number.NaN, "1", null, undefined, 2 ** 60]) {
-      expect(() => parseInput(id, value, "x")).toThrow(TrendyolRequestError);
+      expect(() => parseInput(positiveId, value, "x")).toThrow(TrendyolRequestError);
     }
     expect(() => parseInput(looseId, "12345678901234567", "x")).toThrow(TrendyolRequestError);
     expect(() => parseInput(looseId, "1e3", "x")).toThrow(TrendyolRequestError);
@@ -129,13 +164,13 @@ describe("input rules: behaviour", () => {
   });
 
   it("optional passes undefined only, nullish also null", () => {
-    expect(parseInput(optional(id), undefined, "x")).toBeUndefined();
-    expect(() => parseInput(optional(id), null, "x")).toThrow(TrendyolRequestError);
-    expect(parseInput(nullish(id), null, "x")).toBeNull();
+    expect(parseInput(optional(positiveId), undefined, "x")).toBeUndefined();
+    expect(() => parseInput(optional(positiveId), null, "x")).toThrow(TrendyolRequestError);
+    expect(parseInput(nullish(positiveId), null, "x")).toBeNull();
   });
 
   it("object drops unknown keys and undefined results, or keeps unknown keys on request", () => {
-    const shape = { a: id, b: optional(id) };
+    const shape = { a: positiveId, b: optional(positiveId) };
     expect(parseInput(object(shape), { a: 1, extra: true }, "o")).toEqual({ a: 1 });
     expect(Object.keys(parseInput(object(shape), { a: 1, b: undefined }, "o"))).toEqual(["a"]);
     expect(parseInput(object(shape, { keep: true }), { a: 1, extra: true }, "o")).toEqual({
@@ -145,7 +180,7 @@ describe("input rules: behaviour", () => {
   });
 
   it("refine runs after the rule and names the path", () => {
-    const rule = refine(object({ a: id, b: id }), ({ a, b }) =>
+    const rule = refine(object({ a: positiveId, b: positiveId }), ({ a, b }) =>
       b < a ? "has `b` below `a`" : undefined,
     );
     expect(parseInput(rule, { a: 1, b: 2 }, "o")).toEqual({ a: 1, b: 2 });
@@ -159,8 +194,8 @@ describe("input rules never put input values in messages (ADR-0005)", () => {
     ["text", () => parseInput(text({ max: 3 }), SECRET, "x")],
     ["text, wrong type", () => parseInput(text(), { SECRET }, "x")],
     ["string", () => parseInput(string({ max: 3 }), SECRET, "x")],
-    ["id", () => parseInput(id, SECRET, "x")],
-    ["id, number", () => parseInput(id, -987654321, "x")],
+    ["id", () => parseInput(positiveId, SECRET, "x")],
+    ["id, number", () => parseInput(positiveId, -987654321, "x")],
     ["looseId", () => parseInput(looseId, SECRET, "x")],
     ["integer", () => parseInput(integer({ max: 1 }), 987654321, "x")],
     ["finite", () => parseInput(finite({ max: 1 }), 987654.321, "x")],
@@ -170,9 +205,9 @@ describe("input rules never put input values in messages (ADR-0005)", () => {
     ["bytes", () => parseInput(bytes, SECRET, "x")],
     ["blob", () => parseInput(blob, SECRET, "x")],
     ["object", () => parseInput(object({}), SECRET, "x")],
-    ["list", () => parseInput(list(id), SECRET, "x")],
+    ["list", () => parseInput(list(positiveId), SECRET, "x")],
     ["list entry", () => parseInput(list(text({ max: 2 })), ["ok", SECRET], "x")],
-    ["object field", () => parseInput(object({ a: id }), { a: SECRET }, "x")],
+    ["object field", () => parseInput(object({ a: positiveId }), { a: SECRET }, "x")],
     ["stringMap", () => parseInput(stringMap, { [SECRET]: 12345, other: SECRET }, "x")],
     [
       "refine",
@@ -263,5 +298,46 @@ describe("domain modules use the input module for lists and items", () => {
         client.orders.updateLaborCosts(1, [{ orderLineId: 1, laborCostPerItem: -1 }]),
       ),
     ).toBe("`costs[0].laborCostPerItem` must be at least 0");
+  });
+
+  it("keeps null valid where it passed before, and the old hints", async () => {
+    const { client, requests } = make(() => new Response(JSON.stringify({ content: [] })));
+    const to = Date.now();
+    await expect(
+      client.orders.getPackagesStream({
+        lastModifiedStartDate: to - 1000,
+        lastModifiedEndDate: to,
+        nextCursor: null as never,
+        packageItemStatuses: null as never,
+      }),
+    ).resolves.toBeDefined();
+    expect(requests).toHaveLength(1);
+    await expect(
+      client.claims.getClaims({ claimItemStatus: null as never }, { page: 0, size: 10 }),
+    ).resolves.toBeDefined();
+
+    expect(await messageFrom(client.orders.manualDeliverByTrackingNumber(2 ** 60))).toBe(
+      "`cargoTrackingNumber` must be a whole number within the safe range; pass larger values as a string",
+    );
+    const description = "x".repeat(501);
+    expect(
+      await messageFrom(
+        client.claims.createClaimIssue("1", {
+          claimIssueReasonId: 1,
+          claimItemIds: ["a"],
+          description,
+        }),
+      ),
+    ).toBe("`input.description` must be at most 500 characters (UTF-16 units)");
+    expect(
+      await messageFrom(
+        client.claims.createClaimIssue("1", {
+          claimIssueReasonId: 1,
+          claimItemIds: ["a"],
+          description: "d",
+          files: [new Blob([new Uint8Array(5 * 1024 * 1024 + 1)])],
+        }),
+      ),
+    ).toBe("`input.files[0]` must be at most 5 MB");
   });
 });

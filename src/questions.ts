@@ -1,7 +1,15 @@
 import type { WriteCallOptions } from "./claims.ts";
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError } from "./errors.ts";
-import { integer, object, optional, parseInput, refine, string, text } from "./input.ts";
+import {
+  integer,
+  object,
+  optional,
+  parseInput,
+  refine,
+  string,
+  text as textRule,
+} from "./input.ts";
 import {
   type IterateOptions,
   type PagedListing,
@@ -42,12 +50,12 @@ const epochMs = optional(integer({ min: 0 }));
 const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
 const questionsQueryRule = refine(
   object({
-    barcode: optional(text()),
+    barcode: optional(textRule()),
     startDate: epochMs,
     endDate: epochMs,
-    status: optional(text()),
-    orderByField: optional(text()),
-    orderByDirection: optional(text()),
+    status: optional(textRule()),
+    orderByField: optional(textRule()),
+    orderByDirection: optional(textRule()),
   }),
   ({ startDate, endDate }) =>
     startDate !== undefined && endDate !== undefined && endDate < startDate

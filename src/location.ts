@@ -1,7 +1,7 @@
 import type * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
 import { TrendyolMalformedResponseError } from "./errors.ts";
-import { id, parseInput, pattern } from "./input.ts";
+import { parseInput, pattern, positiveId } from "./input.ts";
 import {
   type TrendyolCountry,
   TrendyolCountryList,
@@ -15,7 +15,7 @@ import {
 
 const COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/;
 
-const countryCode = pattern(COUNTRY_CODE_PATTERN, "two uppercase letters, like AE");
+const countryCodeRule = pattern(COUNTRY_CODE_PATTERN, "two uppercase letters, like AE");
 
 /** Address reference data (countries, cities, districts, neighborhoods). Public data, no seller specifics. */
 export class LocationApi {
@@ -35,7 +35,7 @@ export class LocationApi {
 
   /** `cityCode` is the `id` of an entry from `getTurkeyCities`. */
   async getTurkeyDistricts(cityCode: number): Promise<TrendyolLocation[]> {
-    parseInput(id, cityCode, "cityCode");
+    parseInput(positiveId, cityCode, "cityCode");
     return this.#list(
       `member/countries/domestic/TR/cities/${cityCode}/districts`,
       TrendyolLocationList,
@@ -47,8 +47,8 @@ export class LocationApi {
     cityCode: number,
     districtCode: number,
   ): Promise<TrendyolNeighborhood[]> {
-    parseInput(id, cityCode, "cityCode");
-    parseInput(id, districtCode, "districtCode");
+    parseInput(positiveId, cityCode, "cityCode");
+    parseInput(positiveId, districtCode, "districtCode");
     return this.#list(
       `member/countries/domestic/TR/cities/${cityCode}/districts/${districtCode}/neighborhoods`,
       TrendyolNeighborhoodList,
@@ -56,19 +56,19 @@ export class LocationApi {
   }
 
   /** Cities of a GULF or CEE country; `countryCode` is the `code` of an entry from `getCountries`. */
-  async getCitiesByCountry(countryCodeInput: string): Promise<TrendyolLocalizedLocation[]> {
-    parseInput(countryCode, countryCodeInput, "countryCode");
-    return this.#list(`member/countries/${countryCodeInput}/cities`, TrendyolLocalizedLocationList);
+  async getCitiesByCountry(countryCode: string): Promise<TrendyolLocalizedLocation[]> {
+    parseInput(countryCodeRule, countryCode, "countryCode");
+    return this.#list(`member/countries/${countryCode}/cities`, TrendyolLocalizedLocationList);
   }
 
   async getDistrictsByCity(
-    countryCodeInput: string,
+    countryCode: string,
     cityId: number,
   ): Promise<TrendyolLocalizedLocation[]> {
-    parseInput(countryCode, countryCodeInput, "countryCode");
-    parseInput(id, cityId, "cityId");
+    parseInput(countryCodeRule, countryCode, "countryCode");
+    parseInput(positiveId, cityId, "cityId");
     return this.#list(
-      `member/countries/${countryCodeInput}/cities/${cityId}/districts`,
+      `member/countries/${countryCode}/cities/${cityId}/districts`,
       TrendyolLocalizedLocationList,
     );
   }
@@ -78,7 +78,7 @@ export class LocationApi {
   }
 
   async getAzerbaijanDistricts(cityCode: number): Promise<TrendyolLocation[]> {
-    parseInput(id, cityCode, "cityCode");
+    parseInput(positiveId, cityCode, "cityCode");
     return this.#list(
       `member/countries/domestic/AZ/cities/${cityCode}/districts`,
       TrendyolLocationList,

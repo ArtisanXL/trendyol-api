@@ -7,13 +7,13 @@ import { TrendyolConfigError, TrendyolMalformedResponseError } from "./errors.ts
 import {
   boolean,
   finite,
-  id,
   list,
   looseId,
   object,
   oneOf,
   optional,
   parseInput,
+  positiveId,
   stringMap,
   text,
 } from "./input.ts";
@@ -150,7 +150,7 @@ const testOrderRule = object({
   lines: list(
     object({
       barcode: text(),
-      quantity: id,
+      quantity: positiveId,
       discountPercentage: optional(finite({ min: 0, max: 100 })),
     }),
     { min: 1 },
@@ -183,7 +183,7 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
 
 const statusRule = object({
   status: oneOf(TEST_ORDER_STATUSES),
-  lines: list(object({ lineId: looseId, quantity: id }), { min: 1 }),
+  lines: list(object({ lineId: looseId, quantity: positiveId }), { min: 1 }),
   params: optional(stringMap),
 });
 
@@ -248,12 +248,12 @@ export class StageApi {
     input: UpdateTestOrderStatusInput,
     options: WriteOptions = {},
   ): Promise<void> {
-    const id = parseInput(looseId, packageId, "packageId");
+    const packageIdNumber = parseInput(looseId, packageId, "packageId");
     const body = statusBody(input);
     await this.#client.put(
       buildPath(
         "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
-        { sellerId: this.#client.sellerId, packageId: id },
+        { sellerId: this.#client.sellerId, packageId: packageIdNumber },
         ["packageId"],
       ),
       {
@@ -276,13 +276,13 @@ export class StageApi {
     shipmentPackageId: string | number,
     options: WriteOptions = {},
   ): Promise<void> {
-    const id = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
+    const packageNumber = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
     await this.#client.put(
       buildPath("test/order/sellers/{sellerId}/claims/waiting-in-action", {
         sellerId: this.#client.sellerId,
       }),
       {
-        body: { shipmentPackageId: id },
+        body: { shipmentPackageId: packageNumber },
         headers: { sellerID: this.#client.sellerId },
         ...writeRequestOptions(options),
         pacing: ENDPOINT_PACING,

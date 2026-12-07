@@ -15,12 +15,12 @@ Reference page URL pattern: `https://developers.trendyol.com/reference/<name>.md
 
 ## Input validation
 
-All request input is checked by one module, `src/input.ts` (ADR-0003): combinators such as `object`, `list({ min, max })`, `text({ max })`, `id` and `optional`. An error names the failing field and list index as a path (`` `input.lines[1].quantity` must be a positive whole number ``) and never contains the offending value (ADR-0005). Only documented limits are enforced, with these exceptions, each also named in the method's JSDoc:
+All request input is checked by one module, `src/input.ts` (ADR-0003): combinators such as `object`, `list({ min, max })`, `text({ max })`, `id` and `optional`. An error names the failing field and list index as a path (`` `input.lines[1].quantity` must be a positive whole number ``) and never contains the offending value (ADR-0005). Whole numbers must lie within the safe integer range (a stage quantity above 2^53 is refused, which was accepted before). Only documented limits are enforced, with these exceptions, each also named in the method's JSDoc:
 
 - `deleteProducts`: at most 100 items, our own conservative cap (the docs state none).
 - `unlockProducts`: at most 1000 items, our own cap (the docs state none).
 - `updateBoxInfo`: `deci` and `boxQuantity` must be positive, and at least one is required (stage's refusals; the docs mark neither required). `deci` of `createCommonLabel` and `processAlternativeDelivery` only needs to be non-negative.
-- `updatePriceAndInventory`: `listPrice` must not be below `salePrice` (our own rule, questioned by #43). The page states no item cap or minimum, so none is enforced locally: an empty list and more than 1000 items go to Trendyol.
+- `updatePriceAndInventory`: `listPrice` must not be below `salePrice` (our own rule, questioned by #43). The documented cap of 1000 items applies; an empty list is accepted (no documented minimum).
 - `getBuyboxInformation`: at most 10 barcodes (documented); an empty list is not refused (no documented minimum).
 
 ## Rate-limit groups
@@ -182,7 +182,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 ### Rate limits
 
 - Servis Limitleri has two regimes (before and after 14 Sept 2026). The README's "50 per 10 s per endpoint" matches neither.
-- Create, update, delete and price pages state no limit themselves. `deleteProducts` has no item cap. `updatePriceAndInventory` rejects an identical body repeated within 15 minutes (the HTTP status is not documented). Price changes are capped at 30 per minute per barcode, reported as an item error in the batch result rather than a rejected request.
+- Create, update and delete pages state no item limit themselves; the price and stock page states a maximum of 1000 items (the section's general 1000-item rule). `deleteProducts` has no item cap. `updatePriceAndInventory` rejects an identical body repeated within 15 minutes (the HTTP status is not documented). Price changes are capped at 30 per minute per barcode, reported as an item error in the batch result rather than a rejected request.
 - Nothing documents 429 behaviour or rate-limit headers.
 
 ### Batches and products

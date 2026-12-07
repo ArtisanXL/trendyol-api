@@ -33,8 +33,8 @@ function lengthBounds(
   min: number | undefined,
   max: number | undefined,
 ) {
-  if (max !== undefined && length > max) fail(path, `must be at most ${max} characters`);
   if (min !== undefined && length < min) fail(path, `must be at least ${min} characters`);
+  if (max !== undefined && length > max) fail(path, `must be at most ${max} characters`);
 }
 
 /** Any string, including an empty one. `max` and `min` count UTF-16 code units. */
@@ -46,18 +46,40 @@ export const string =
     return value;
   };
 
-/**
- * A non-empty string. Whitespace-only is refused too unless `blank: true`, which refuses only the empty string.
- */
+/** A non-empty string; a whitespace-only one is refused too. `max` and `min` count UTF-16 code units. */
 export const text =
-  (limits: { min?: number; max?: number; blank?: boolean } = {}): Rule<string> =>
+  (limits: { min?: number; max?: number } = {}): Rule<string> =>
   (value, path) => {
-    if (typeof value !== "string" || (limits.blank ? value === "" : value.trim() === "")) {
-      fail(path, "must be a non-empty string");
-    }
+    if (typeof value !== "string" || value.trim() === "") fail(path, "must be a non-empty string");
     lengthBounds(path, value.length, limits.min, limits.max);
     return value;
   };
+
+/** A string that is not empty; whitespace-only passes (for values where only "" is known to be refused). */
+export const nonEmptyString =
+  (limits: { min?: number; max?: number } = {}): Rule<string> =>
+  (value, path) => {
+    if (typeof value !== "string" || value === "") fail(path, "must be a non-empty string");
+    lengthBounds(path, value.length, limits.min, limits.max);
+    return value;
+  };
+
+/**
+ * An id given as a string or a whole number (safe integer range), returned as a trimmed, non-empty string.
+ * Whitespace-only strings are refused.
+ */
+export const trimmedId: Rule<string> = (value, path) => {
+  const trimmed =
+    typeof value === "string" ? value.trim() : Number.isSafeInteger(value) ? String(value) : "";
+  if (trimmed === "") fail(path, "must be a non-empty string or a whole number");
+  return trimmed;
+};
+
+/** Runs `first`, then `next` on its result; errors keep the same path. */
+export const pipe =
+  <A, B>(first: Rule<A>, next: Rule<B>): Rule<B> =>
+  (value, path) =>
+    next(first(value, path), path);
 
 /** A whole number within the safe integer range, optionally bounded. */
 export const integer =
@@ -71,16 +93,19 @@ export const integer =
   };
 
 /** A positive whole number within the safe integer range (ids, quantities, counts). */
-export const id: Rule<number> = (value, path) => {
+export const positiveId: Rule<number> = (value, path) => {
   if (!Number.isSafeInteger(value) || (value as number) < 1) {
     fail(path, "must be a positive whole number");
   }
   return value as number;
 };
 
-/** An `id` that may also be given as a digit string of up to 16 digits; always returns the number. */
+/** A `positiveId` that may also be given as a digit string of up to 16 digits; always returns the number. */
 export const looseId: Rule<number> = (value, path) =>
-  id(typeof value === "string" && /^[0-9]{1,16}$/.test(value) ? Number(value) : value, path);
+  positiveId(
+    typeof value === "string" && /^[0-9]{1,16}$/.test(value) ? Number(value) : value,
+    path,
+  );
 
 /** A finite number; `positive` demands > 0, `min` demands >= `min`, `max` demands <= `max`. */
 export const finite =

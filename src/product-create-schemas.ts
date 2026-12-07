@@ -1,11 +1,11 @@
 import * as z from "zod/mini";
 import {
-  id,
   list,
   nullish,
   object,
   optional,
   parseInput,
+  positiveId,
   type Rule,
   string,
   text,
@@ -207,7 +207,7 @@ const variantShape = {
   lotNumber: optionalString(LOT_NUMBER_MAX_LENGTH),
 };
 const contentShape = {
-  contentId: id,
+  contentId: positiveId,
   title: optionalString(PRODUCT_TITLE_MAX_LENGTH),
   description: optionalString(DESCRIPTION_MAX_LENGTH),
   images: optionalArray(PRODUCT_IMAGES_MAX),
