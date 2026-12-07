@@ -21,7 +21,7 @@ All request input is checked by one module, `src/input.ts` (ADR-0003): combinato
 - `deleteProducts`: at most 100 items, our own conservative cap (the docs state none).
 - `unlockProducts`: at most 1000 items, our own cap (the docs state none).
 - `updateBoxInfo`: `deci` and `boxQuantity` must be positive, and at least one is required (stage's refusals; the docs mark neither required). `deci` of `createCommonLabel` and `processAlternativeDelivery` only needs to be non-negative.
-- `updatePriceAndInventory`: `listPrice` must not be below `salePrice` (our own rule, questioned by #43). The documented cap of 1000 items applies; an empty list is accepted (no documented minimum).
+- `updatePriceAndInventory`: no local price check (`listPrice` below `salePrice` is sent as is, #43). The documented cap of 1000 items applies; an empty list is accepted (no documented minimum).
 - `getBuyboxInformation`: at most 10 barcodes (documented); an empty list is not refused (no documented minimum).
 
 ## Rate-limit groups
@@ -194,7 +194,7 @@ Implementers should not rediscover these. Where a choice is needed, prefer the r
 - `updateUnapprovedProducts`: the reference requires only `barcode`, the guide says the body must carry every field mandatory for creation.
 - `updateVariantBulk`: the reference says partial update is unsupported, the guide says to send only the fields to change.
 - The delivery key is `deliveryOption` in create and unapproved update but `deliveryOptions` in `updateDeliveryInfoBulk`. From August 2026 `fastDeliveryType` is ignored and `deliveryDuration` 0 means ships today, 1 means by tomorrow. The valid range of `deliveryDuration` is not documented.
-- Stock/price: after an update, check item-level status because no batch-level status is returned. Behaviour of omitted fields, currency and price constraints are not documented; the client's refusal of `listPrice` below `salePrice` is our own rule (ADR-0003), as is rejecting a non-integer `quantity`.
+- Stock/price: after an update, check item-level status because no batch-level status is returned. Behaviour of omitted fields, currency and price constraints are not documented; the client does not check `listPrice` against `salePrice`; rejecting a non-integer `quantity` is our own rule (ADR-0003).
 
 Stage observations for the create and update writes (2026-12-03, one barcode or content per batch unless noted):
 

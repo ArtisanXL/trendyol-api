@@ -171,11 +171,6 @@ describe.each(writes)("products.%s", (method, path, item) => {
     expect(requests).toHaveLength(0);
   });
 
-  it("throws a malformed-response error when the answer has no batch id", async () => {
-    const { client } = make(() => json({ ok: true }));
-    await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
-  });
-
   it("surfaces a 400 with Trendyol's error body", async () => {
     const { client } = make(() => json(stageBusinessError, 400));
     const error = await call(client, [item]).catch((e: unknown) => e);

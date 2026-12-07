@@ -159,13 +159,6 @@ describe("webhooks.create", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("fails on an answer without an id", async () => {
-    const { client } = make(() => json({}, 201));
-    await expect(client.webhooks.create(apiKey)).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
-  });
-
   it("surfaces Trendyol's 400 without credentials in the error", async () => {
     const { client } = make(() =>
       json(webhookErrorCaptures.limitReached.body, webhookErrorCaptures.limitReached.status),

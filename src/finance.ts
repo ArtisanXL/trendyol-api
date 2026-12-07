@@ -1,5 +1,6 @@
 import type { TrendyolClient } from "./client.ts";
 import { assertWindow } from "./dates.ts";
+import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import {
   TrendyolCargoInvoicePage,
@@ -18,12 +19,13 @@ import {
 } from "./input.ts";
 import {
   type IterateOptions,
-  type PagedListing,
+  type PagedPages,
   type PageRequest,
   type PageResult,
   type PagingRules,
   pagedListing,
 } from "./pagination.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 
 export const FINANCE_MAX_WINDOW_DAYS = 15;
 
@@ -44,6 +46,38 @@ const PAYMENT_ORDER_PAGING: PagingRules = {
   maxSize: 10, // larger sizes are silently clamped to 10, which would break short-page detection
   pageTokens: false,
 };
+
+/** Trendyol documents no service group for the finance reads: the per-endpoint window is intentional. */
+const FINANCIAL_ENDPOINTS = {
+  settlements: defineEndpoint({
+    method: "GET",
+    path: "finance/che/sellers/{sellerId}/settlements",
+    kind: "read",
+    pacing: ENDPOINT_PACING,
+    response: json(TrendyolFinancialPage),
+  }),
+  otherfinancials: defineEndpoint({
+    method: "GET",
+    path: "finance/che/sellers/{sellerId}/otherfinancials",
+    kind: "read",
+    pacing: ENDPOINT_PACING,
+    response: json(TrendyolFinancialPage),
+  }),
+} as const;
+const GET_PAYMENT_ORDERS = defineEndpoint({
+  method: "GET",
+  path: "finance/che/sellers/{sellerId}/payment-order",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolPaymentOrderPage),
+});
+const GET_CARGO_INVOICE_ITEMS = defineEndpoint({
+  method: "GET",
+  path: "finance/che/sellers/{sellerId}/cargo-invoice/{invoiceId}/items",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolCargoInvoicePage),
+});
 
 export type SettlementTransactionType =
   | "Sale"
@@ -172,13 +206,9 @@ export class FinanceApi {
     yield* this.#cargoInvoice(invoiceId).iterate(options);
   }
 
-  #paymentOrders(): PagedListing<typeof TrendyolPaymentOrderPage> {
+  #paymentOrders(): PagedPages<TrendyolPaymentOrderPage> {
     return pagedListing(
-      ({ page, size }) =>
-        this.#client.get(`finance/che/sellers/${this.#client.sellerId}/payment-order`, {
-          query: { page, size },
-        }),
-      TrendyolPaymentOrderPage,
+      ({ page, size }) => callEndpoint(this.#client, GET_PAYMENT_ORDERS, { query: { page, size } }),
       PAYMENT_ORDER_PAGING,
     );
   }
@@ -186,7 +216,7 @@ export class FinanceApi {
   #financial(
     endpoint: "settlements" | "otherfinancials",
     query: FinancialQuery<string> & { transactionSubType?: string },
-  ): PagedListing<typeof TrendyolFinancialPage> {
+  ): PagedPages<TrendyolFinancialPage> {
     const { transactionType, startDate, endDate, paymentDate, transactionSubType } = query;
     parseInput(nonEmptyString(), transactionType, "transactionType");
     const paymentOrderId = parseInput(
@@ -226,7 +256,7 @@ export class FinanceApi {
     }
     return pagedListing(
       ({ page, size }) =>
-        this.#client.get(`finance/che/sellers/${this.#client.sellerId}/${endpoint}`, {
+        callEndpoint(this.#client, FINANCIAL_ENDPOINTS[endpoint], {
           query: {
             transactionType,
             transactionSubType,
@@ -238,20 +268,18 @@ export class FinanceApi {
             size,
           },
         }),
-      TrendyolFinancialPage,
       FINANCE_PAGING,
     );
   }
 
-  #cargoInvoice(invoiceId: string | number): PagedListing<typeof TrendyolCargoInvoicePage> {
+  #cargoInvoice(invoiceId: string | number): PagedPages<TrendyolCargoInvoicePage> {
     const id = parseInput(trimmedId, invoiceId, "invoiceId");
     return pagedListing(
       ({ page, size }) =>
-        this.#client.get(
-          `finance/che/sellers/${this.#client.sellerId}/cargo-invoice/${encodeURIComponent(id)}/items`,
-          { query: { page, size } },
-        ),
-      TrendyolCargoInvoicePage,
+        callEndpoint(this.#client, GET_CARGO_INVOICE_ITEMS, {
+          params: { invoiceId: id },
+          query: { page, size },
+        }),
       CARGO_INVOICE_PAGING,
     );
   }
