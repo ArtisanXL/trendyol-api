@@ -132,6 +132,13 @@ describe("seller addresses", () => {
     expect(second).toEqual({ supplierAddresses: [] });
   });
 
+  it("reads an empty body, a null body and an empty object as an empty result", async () => {
+    for (const response of [new Response(""), json(null), json({})]) {
+      const { client } = setup([response]);
+      await expect(client.seller.getAddresses()).resolves.toEqual({ supplierAddresses: [] });
+    }
+  });
+
   it("fails on an address without an id", async () => {
     const { client } = setup([json({ supplierAddresses: [{ addressType: "Shipment" }] })]);
 

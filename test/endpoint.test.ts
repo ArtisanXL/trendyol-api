@@ -1,12 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import * as z from "zod/mini";
-import { callEndpoint, defineEndpoint, json, noBody, raw } from "../src/endpoint.ts";
+import {
+  type CallOptions,
+  callEndpoint,
+  defineEndpoint,
+  json,
+  noBody,
+  raw,
+} from "../src/endpoint.ts";
 import {
   ENDPOINT_PACING,
   TrendyolClient,
   TrendyolConfigError,
   TrendyolMalformedResponseError,
   TrendyolNetworkError,
+  TrendyolRateLimitError,
   TrendyolRequestError,
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
@@ -115,13 +123,16 @@ describe("path and call input", () => {
   });
 
   it("types the path params from the template", () => {
-    const { client } = setup();
-    // @ts-expect-error `itemId` is missing
-    void callEndpoint(client, READ, { params: {} }).catch(() => undefined);
-    // @ts-expect-error `bogus` is not a template param
-    void callEndpoint(client, READ, { params: { itemId: 1, bogus: 2 } }).catch(() => undefined);
-    // @ts-expect-error `sellerId` comes from the client
-    void callEndpoint(client, READ, { params: { itemId: 1, sellerId: 2 } }).catch(() => undefined);
+    // Never invoked: it only has to compile, so the wrong calls below send nothing.
+    const typeChecks = (client: TrendyolClient) => {
+      // @ts-expect-error `itemId` is missing
+      callEndpoint(client, READ, { params: {} });
+      // @ts-expect-error `bogus` is not a template param
+      callEndpoint(client, READ, { params: { itemId: 1, bogus: 2 } });
+      // @ts-expect-error `sellerId` comes from the client
+      callEndpoint(client, READ, { params: { itemId: 1, sellerId: 2 } });
+    };
+    expect(typeChecks).toBeTypeOf("function");
   });
 
   it("sends a JSON body with its content type, and refuses body plus form", async () => {
@@ -146,6 +157,24 @@ describe("path and call input", () => {
     await expect(
       callEndpoint(client, HEADERS, { headers: { Authorization: "x" } }),
     ).rejects.toBeInstanceOf(TrendyolRequestError);
+  });
+
+  it("rejects an empty pacing list and freezes a copy of the groups", () => {
+    const empty = { method: "GET", path: "x", kind: "read", pacing: [], response: noBody } as const;
+    expect(() => defineEndpoint(empty as never)).toThrow(TrendyolConfigError);
+
+    const groups: ["claims-approve"] = ["claims-approve"];
+    const endpoint = defineEndpoint({
+      method: "POST",
+      path: "y",
+      kind: "write",
+      pacing: groups,
+      response: noBody,
+    });
+    groups.push("claims-approve");
+    expect(endpoint.pacing).toEqual(["claims-approve"]);
+    expect(Object.isFrozen(endpoint.pacing)).toBe(true);
+    expect(Object.isFrozen(endpoint)).toBe(true);
   });
 
   it("rejects an unknown pacing group when the endpoint is declared", () => {
@@ -205,6 +234,15 @@ describe("response modes", () => {
   });
 });
 
+/** A fetch that never answers and rejects with the signal's reason once the signal aborts. */
+const hangUntilAborted: typeof globalThis.fetch = (_input, init) =>
+  new Promise<Response>((_resolve, reject) => {
+    const signal = init?.signal as AbortSignal;
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+const oversized = () => new Response("{}", { status: 200, headers: { "content-length": "5000" } });
+
 describe("kind policy", () => {
   async function failureOf(endpoint: "read" | "write" | "post-read") {
     const { client } = setup(() => Promise.reject(new TypeError("fetch failed")));
@@ -229,13 +267,8 @@ describe("kind policy", () => {
   });
 
   it("a timeout flags outcomeUnknown only for write endpoints", async () => {
-    const hang = (request: RecordedRequest) =>
-      new Promise<Response>((_resolve, reject) => {
-        void request;
-        setTimeout(() => reject(new DOMException("timed out", "TimeoutError")), 20);
-      });
     const slow = (endpoint: typeof WRITE | typeof POST_READ) => {
-      const { client } = setup(hang, { timeoutMs: 5 });
+      const { client } = setup(undefined, { timeoutMs: 5, fetch: hangUntilAborted });
       return callEndpoint(client, endpoint, {}).catch((e: unknown) => e);
     };
     const write = await slow(WRITE);
@@ -284,6 +317,40 @@ describe("kind policy", () => {
     expect(readError).toHaveProperty("outcomeUnknown", false);
   });
 
+  it("#43: an oversized 2xx POST through the raw front door sets the flag (verb rule)", async () => {
+    const { client } = setup(oversized, { maxResponseBytes: 1000 });
+    await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
+  });
+
+  it("#43: an oversized 429 or 4xx write response surfaces the API error, not outcomeUnknown", async () => {
+    const big = (status: number) => () =>
+      new Response("{}", { status, headers: { "content-length": "5000" } });
+
+    const limited = setup(big(429), { maxResponseBytes: 1000 });
+    const rateLimit = await callEndpoint(limited.client, WRITE, {}, { retry: false }).catch(
+      (e: unknown) => e,
+    );
+    // The declared length is checked before the status is mapped, so the cap error wins but is not "unknown".
+    expect(rateLimit).toBeInstanceOf(TrendyolResponseTooLargeError);
+    expect(rateLimit).toHaveProperty("outcomeUnknown", false);
+
+    const rejected = setup(big(400), { maxResponseBytes: 1000 });
+    const apiError = await callEndpoint(rejected.client, WRITE, {}).catch((e: unknown) => e);
+    expect(apiError).toHaveProperty("outcomeUnknown", false);
+  });
+
+  it("#43: a 429 with a large body is still retried on a write", async () => {
+    const { client, requests } = setup(
+      (_r, i) =>
+        i === 0
+          ? new Response("{}", { status: 429, headers: { "content-length": "5000" } })
+          : ok({ id: 1 }),
+      { maxResponseBytes: 1000, sleep: async () => undefined },
+    );
+    await expect(callEndpoint(client, WRITE, {})).resolves.toEqual({ id: 1 });
+    expect(requests).toHaveLength(2);
+  });
+
   it("#43: an oversized GET through the raw front door stays false", async () => {
     const { client } = setup(
       () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
@@ -294,20 +361,130 @@ describe("kind policy", () => {
 });
 
 describe("retry options", () => {
-  it("retry: false throws on the first 429; anything else keeps retrying", async () => {
-    const sleeps: number[] = [];
-    const limited = () => new Response("{}", { status: 429 });
-    const noRetry = setup(limited, { sleep: async (ms) => void sleeps.push(ms) });
-    await expect(callEndpoint(noRetry.client, WRITE, {}, { retry: false })).rejects.toMatchObject({
-      name: "TrendyolRateLimitError",
-    });
-    expect(noRetry.requests).toHaveLength(1);
+  const limited = () => new Response("{}", { status: 429 });
+  const noSleep = { sleep: async () => undefined };
 
-    const retried = setup((_r, i) => (i === 0 ? limited() : ok({ id: 1 })), {
-      sleep: async (ms) => void sleeps.push(ms),
+  it("retry: false throws on the first 429, for writes and reads", async () => {
+    const write = setup(limited, noSleep);
+    await expect(callEndpoint(write.client, WRITE, {}, { retry: false })).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+    expect(write.requests).toHaveLength(1);
+
+    const read = setup(limited, noSleep);
+    await expect(
+      callEndpoint(read.client, READ, { params: { itemId: 1 } }, { retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(read.requests).toHaveLength(1);
+  });
+
+  it("default, undefined and retry: true all retry a 429", async () => {
+    for (const options of [
+      undefined,
+      {},
+      { retry: undefined } as unknown as CallOptions,
+      { retry: true },
+    ]) {
+      const { client, requests } = setup((_r, i) => (i === 0 ? limited() : ok({ id: 1 })), noSleep);
+      await callEndpoint(client, WRITE, {}, options);
+      expect(requests).toHaveLength(2);
+    }
+  });
+
+  it("throws TrendyolRateLimitError once the retries are exhausted", async () => {
+    const { client, requests } = setup(limited, { ...noSleep, maxRetries: 2 });
+    await expect(callEndpoint(client, WRITE, {})).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(requests).toHaveLength(3);
+  });
+});
+
+describe("abort signal", () => {
+  const abortReason = new Error("caller gave up");
+
+  it("a pre-aborted signal throws and sends nothing", async () => {
+    const { client, requests } = setup();
+    const controller = new AbortController();
+    controller.abort(abortReason);
+
+    await expect(callEndpoint(client, WRITE, {}, { signal: controller.signal })).rejects.toBe(
+      abortReason,
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it("an abort mid-flight rejects with the original reason, not a wrapped outcomeUnknown error", async () => {
+    const controller = new AbortController();
+    const { client } = setup(undefined, { fetch: hangUntilAborted });
+
+    const pending = callEndpoint(client, WRITE, {}, { signal: controller.signal }).catch(
+      (e: unknown) => e,
+    );
+    controller.abort(abortReason);
+
+    // The caller aborted on purpose: the error is theirs, unwrapped, even for a write.
+    const error = await pending;
+    expect(error).toBe(abortReason);
+    expect(error).not.toBeInstanceOf(TrendyolNetworkError);
+    expect(error).not.toBeInstanceOf(TrendyolTimeoutError);
+  });
+
+  it("an abort during the 429 backoff stops before the next attempt", async () => {
+    const controller = new AbortController();
+    const { client, requests } = setup(() => new Response("{}", { status: 429 }), {
+      sleep: async () => controller.abort(abortReason),
     });
-    await callEndpoint(retried.client, WRITE, {}, { retry: true });
-    expect(retried.requests).toHaveLength(2);
+
+    await expect(callEndpoint(client, WRITE, {}, { signal: controller.signal })).rejects.toBe(
+      abortReason,
+    );
+    expect(requests).toHaveLength(1);
+  });
+});
+
+describe("json() output typing", () => {
+  it("keeps the schema output type, including defaults and transforms", () => {
+    const Shaped = z.object({
+      count: z._default(z.number(), 0),
+      label: z.pipe(
+        z.string(),
+        z.transform((value) => value.length),
+      ),
+      note: z.optional(z.string()),
+    });
+    const endpoint = defineEndpoint({
+      method: "GET",
+      path: "typed/{sellerId}",
+      kind: "read",
+      pacing: ENDPOINT_PACING,
+      response: json(Shaped),
+    });
+    const typeChecks = (client: TrendyolClient) => callEndpoint(client, endpoint, {});
+
+    expectTypeOf<ReturnType<typeof typeChecks>>().resolves.toEqualTypeOf<z.output<typeof Shaped>>();
+    expectTypeOf<ReturnType<typeof typeChecks>>().resolves.toEqualTypeOf<{
+      count: number;
+      label: number;
+      note?: string | undefined;
+    }>();
+  });
+
+  it("applies the default and the transform at runtime", async () => {
+    const Shaped = z.object({
+      count: z._default(z.number(), 7),
+      label: z.pipe(
+        z.string(),
+        z.transform((value) => value.length),
+      ),
+    });
+    const endpoint = defineEndpoint({
+      method: "GET",
+      path: "typed",
+      kind: "read",
+      pacing: ENDPOINT_PACING,
+      response: json(Shaped),
+    });
+    const { client } = setup(() => ok({ label: "abc" }));
+    await expect(callEndpoint(client, endpoint, {})).resolves.toEqual({ count: 7, label: 3 });
   });
 });
 

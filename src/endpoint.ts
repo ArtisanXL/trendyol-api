@@ -71,7 +71,7 @@ export interface EndpointSpec<P extends string, Out> {
   /** Decides `outcomeUnknown` and nothing else today (retry stays 429-only for both kinds, ADR-0002). */
   kind: EndpointKind;
   /** A service group, several groups, or `ENDPOINT_PACING` to choose the per-endpoint window on purpose. */
-  pacing: PacingGroup | readonly PacingGroup[] | EndpointPacing;
+  pacing: PacingGroup | readonly [PacingGroup, ...PacingGroup[]] | EndpointPacing;
   response: ResponseMode<Out>;
   /** Path params that must also be digits-only. */
   numeric?: readonly CallerParamNames<P>[];
@@ -92,15 +92,22 @@ export interface Endpoint<P extends string, Out> extends Readonly<EndpointSpec<P
 export function defineEndpoint<const P extends string, Out>(
   spec: EndpointSpec<P, Out>,
 ): Endpoint<P, Out> {
-  if (spec.pacing !== ENDPOINT_PACING) {
-    const groups: readonly unknown[] = Array.isArray(spec.pacing) ? spec.pacing : [spec.pacing];
+  let pacing = spec.pacing;
+  if (pacing !== ENDPOINT_PACING) {
+    const groups: readonly unknown[] = Array.isArray(pacing) ? pacing : [pacing];
+    // An empty list would leave the endpoint unpaced; `ENDPOINT_PACING` is the way to choose that default.
+    if (groups.length === 0) {
+      throw new TrendyolConfigError("`pacing` needs at least one group or `ENDPOINT_PACING`");
+    }
     for (const group of groups) {
       if (!isPacingGroup(group)) {
         throw new TrendyolConfigError(`Unknown pacing group \`${String(group)}\``);
       }
     }
+    // Copy, so the caller's array cannot change the declaration after validation.
+    if (Array.isArray(pacing)) pacing = Object.freeze([...pacing]) as typeof pacing;
   }
-  return Object.freeze({ ...spec }) as Endpoint<P, Out>;
+  return Object.freeze({ ...spec, pacing }) as Endpoint<P, Out>;
 }
 
 // --- call -------------------------------------------------------------------

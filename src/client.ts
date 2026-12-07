@@ -303,7 +303,10 @@ export class TrendyolClient {
     return payload as T;
   }
 
-  /** Executor behind `callEndpoint`. Symbol-keyed so it stays out of the public API. */
+  /**
+   * Executor behind `callEndpoint`. Symbol-keyed so it stays out of the public API.
+   * @internal
+   */
   async [EXECUTE]<P extends string, Out>(
     endpoint: Endpoint<P, Out>,
     input: CallInput<P>,
@@ -424,7 +427,8 @@ export class TrendyolClient {
 
       let payload: unknown;
       try {
-        payload = await this.#readBody(response, isWrite);
+        // Only a 2xx write may already have happened; a refused 429 or 4xx proves the write did not apply.
+        payload = await this.#readBody(response, isWrite && response.ok);
       } catch (error) {
         throw error instanceof TrendyolResponseTooLargeError ? error : failure(error);
       }
@@ -513,11 +517,11 @@ export class TrendyolClient {
     );
   }
 
-  async #readBody(response: Response, isWrite: boolean): Promise<unknown> {
+  async #readBody(response: Response, outcomeUnknown: boolean): Promise<unknown> {
     const declared = Number(response.headers.get("content-length"));
     if (declared > this.#maxResponseBytes) {
       await discard(response);
-      throw new TrendyolResponseTooLargeError(this.#maxResponseBytes, { outcomeUnknown: isWrite });
+      throw new TrendyolResponseTooLargeError(this.#maxResponseBytes, { outcomeUnknown });
     }
     const reader = response.body?.getReader();
     if (!reader) return undefined;
@@ -531,7 +535,7 @@ export class TrendyolClient {
       if (total > this.#maxResponseBytes) {
         await reader.cancel().catch(() => undefined);
         throw new TrendyolResponseTooLargeError(this.#maxResponseBytes, {
-          outcomeUnknown: isWrite,
+          outcomeUnknown,
         });
       }
       chunks.push(value);

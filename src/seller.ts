@@ -13,8 +13,13 @@ const GET_ADDRESSES = defineEndpoint({
   kind: "read",
   // Trendyol documents no service group for this read: the per-endpoint window is intentional.
   pacing: ENDPOINT_PACING,
-  // An empty body (no addresses) reads as an empty result, not as a malformed response.
-  response: json(z.prefault(TrendyolSellerAddresses, {})),
+  // An empty or `null` body (no addresses) reads as an empty result, not as a malformed response.
+  response: json(
+    z.pipe(
+      z.transform((payload) => payload ?? undefined),
+      z.prefault(TrendyolSellerAddresses, {}),
+    ),
+  ),
 });
 
 export interface SellerAddressesOptions {

@@ -12,3 +12,4 @@ Before, every `*Api` method re-assembled these facts around an untyped `request`
 - The raw `client.get/post/...` front door stays with the verb rule and a resolved-path default key. `RequestOptions.pacingKey` and `minIntervalMs` are deprecated and go away once all modules are declared.
 - `CallOptions` (`signal`, `retry`) is the same for reads and writes and is exported as `WriteOptions`.
 - Rejected: extra `RequestOptions` fields (the template is written twice), and a callable endpoint with a `SendPlan` (the same "pass the right key and kind" burden moves to an internal interface).
+- `[EXECUTE]` is marked `@internal` and `tsconfig.json` sets `stripInternal`, so it does not appear in the built `.d.ts`; `tsc` and `pnpm build` both pass with it.
