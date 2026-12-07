@@ -342,8 +342,8 @@ export class ClaimsApi {
    * Stage (2026-12-07): a file is required for reasons 51, 151, 201, 401, 1801, 1851, 1901, 1951, 2051 and
    * 3000 and optional for 451, 2101, 2077, 2078 and 2079 (2079 only tested without a file; the docs name 1651, 451 and 2101 as the file-optional
    * ones). Reason 1651 ("İade paketi tarafıma teslim edilmedi") is never accepted: always 400 with the body
-   * `{ exception: "Request Failed", errors: null }` (no message), with or without a file, for any carrier
-   * for the 30 carriers tried and claims of 1 to 6 items; unknown reason ids answer 404. 1651 is a known reason that stage refuses on a
+   * `{ exception: "Request Failed", errors: null }` (no message), with or without a file, for
+   * the 30 carriers tried and claims of 1 to 6 items; unknown reason ids answer 404. 1651 is a known reason that stage refuses on a
    * condition it does not show (probably the return cargo state). Disputing one item of a multi-item claim
    * works and only that item becomes `Unresolved`. Nothing about files is checked locally.
    * @experimental The 1651 success path is unverified on stage as of 2026-12-07 (ADR-0008, #39).

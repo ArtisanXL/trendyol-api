@@ -424,7 +424,7 @@ own choice) and 1000 for archive (documented). Same retry rules as the other pro
 keep only their documented keys: unknown keys, including `extra`, are dropped on purpose. Stage answers 400
 `batchRequest.recurring.product.delete.not.allowed` for a barcode set that was already sent in an earlier
 delete request (2026-12-07: an exact-set repeat, not a timing rule). `createBrand` accepts only PNG, JPEG, GIF and WebP (recognised by their bytes,
-not by a declared type), refuses empty files, and checks no size limit (the docs state none; unverified).
+not by a declared type), refuses empty files, and checks no size limit (the docs state none; stage accepted images up to 11 MB on 2026-12-07 and a 31 MB upload timed out).
 
 ```ts
 await client.products.archiveProducts([{ barcode: "ABC-1", archived: true }]);
@@ -527,7 +527,7 @@ await client.orders.manualReturnByTrackingNumber(cargoTrackingNumber);
 
 The four split endpoints are two methods (lines, quantities); the two `processAlternativeDelivery`
 variants are one method. The reference paths `alternative-delivery-digital` and `manual-invoice-delivery*`
-answered 401 on stage, so the guide's paths are used; they are proven on stage only, production behaviour
+answered an empty 401 on stage, the same as an invented path (no such route), so the guide's paths are used; they are proven on stage only, production behaviour
 of either path family is unchecked. Pass cargo tracking numbers as strings (digits only).
 
 ### Claim writes and customer questions
