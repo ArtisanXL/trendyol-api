@@ -213,6 +213,15 @@ describe("group pacing", () => {
     expect(requests).toEqual([]);
   });
 
+  it("rejects a null pacing, or a null entry, from a JS caller with TrendyolConfigError", async () => {
+    const { client, requests } = make(undefined, { rateLimit: false });
+    await expect(client.post("/a", { pacing: null as never })).rejects.toThrow(TrendyolConfigError);
+    await expect(client.post("/a", { pacing: [null] as never })).rejects.toThrow(
+      TrendyolConfigError,
+    );
+    expect(requests).toEqual([]);
+  });
+
   it("fails to compile on a misspelled group, per call and per override", () => {
     // Type-level only: never called, `tsc` checks the directives (an unused one is an error).
     const typeOnly = () => {

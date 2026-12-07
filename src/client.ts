@@ -137,11 +137,11 @@ export interface RequestOptions {
 /** Rejects an unknown group up front, so it fails even when pacing is switched off (`rateLimit: false`). */
 function assertKnownPacingGroups(pacing: RequestOptions["pacing"]): void {
   if (pacing === undefined || pacing === ENDPOINT_PACING) return;
+  // A JS caller can pass `null` (or `null` entries); treat it like any other unknown group.
   for (const spec of Array.isArray(pacing) ? pacing : [pacing]) {
-    if (!isPacingGroup((spec as PacingSpec).group)) {
-      throw new TrendyolConfigError(
-        `Unknown pacing group \`${String((spec as PacingSpec).group)}\``,
-      );
+    const group: unknown = (spec as PacingSpec | null)?.group;
+    if (!isPacingGroup(group)) {
+      throw new TrendyolConfigError(`Unknown pacing group \`${String(group)}\``);
     }
   }
 }
