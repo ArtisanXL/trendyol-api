@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
+  ORDER_STREAM_MIN_INTERVAL_MS,
   TrendyolApiError,
   TrendyolClient,
   type TrendyolClientOptions,
@@ -19,6 +20,8 @@ type Step = Response | Error | ((init: RequestInit | undefined) => Response | Pr
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers });
 }
+
+const streamPage = () => json({ content: [], hasMore: false });
 
 function setup(steps: Step[], overrides: Partial<TrendyolClientOptions> = {}) {
   const queue = [...steps];
@@ -300,17 +303,20 @@ describe("pacing", () => {
     expect(sleeps).toEqual([1000, 9000]);
   });
 
-  it("spaces calls by minIntervalMs per endpoint", async () => {
-    const { client, sleeps, advance } = setup([ok(), ok(), ok(), ok()]);
+  it("spaces order-stream calls by the declared minimum interval", async () => {
+    const { client, sleeps, advance } = setup([streamPage(), streamPage(), streamPage()]);
+    const query = {
+      lastModifiedStartDate: 1_000_000 - 60_000,
+      lastModifiedEndDate: 1_000_000,
+    };
 
-    await client.get("a", { minIntervalMs: 5000 });
+    await client.orders.getPackagesStream(query);
     advance(2000);
-    await client.get("a", { minIntervalMs: 5000 });
-    await client.get("b", { minIntervalMs: 5000 });
-    advance(5000);
-    await client.get("a", { minIntervalMs: 5000 });
+    await client.orders.getPackagesStream(query);
+    advance(ORDER_STREAM_MIN_INTERVAL_MS);
+    await client.orders.getPackagesStream(query);
 
-    expect(sleeps).toEqual([3000]);
+    expect(sleeps).toEqual([ORDER_STREAM_MIN_INTERVAL_MS - 2000]);
   });
 
   it("can be disabled", async () => {

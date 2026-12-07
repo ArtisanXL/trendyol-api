@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { WriteOptions } from "../src/endpoint.ts";
 import {
   DEFAULT_BASE_URL,
   TrendyolApiError,
@@ -12,7 +13,6 @@ import {
 } from "../src/index.ts";
 import { StageApi, TEST_ORDER_STATUSES } from "../src/stage.ts";
 import { createRecordingFetch, stageTestOrderCaptures } from "../src/testing.ts";
-import type { WriteOptions } from "../src/write-input.ts";
 import {
   createTestOrderInput,
   missingSellerError,

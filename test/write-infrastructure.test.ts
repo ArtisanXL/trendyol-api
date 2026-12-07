@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ENDPOINT_PACING,
   PACING_GROUPS,
   STAGE_BASE_URL,
   TrendyolApiError,
@@ -234,10 +233,12 @@ describe("group pacing", () => {
     expect(typeOnly).toBeTypeOf("function");
   });
 
-  it("paces the per-endpoint marker by the default window, keyed by pacingKey", async () => {
-    const { client, sleeps } = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
-    await client.post("/o/1", { pacing: ENDPOINT_PACING, pacingKey: "POST /o" });
-    await client.post("/o/2", { pacing: ENDPOINT_PACING, pacingKey: "POST /o" });
+  it("paces the per-endpoint marker by the default window, through a declared endpoint", async () => {
+    const { client, sleeps } = make(() => Response.json([]), {
+      rateLimit: { limit: 1, windowMs: 1000 },
+    });
+    await client.claims.getClaimIssueReasons();
+    await client.claims.getClaimIssueReasons();
     expect(sleeps).toEqual([1000]);
   });
 
@@ -265,10 +266,12 @@ describe("group pacing", () => {
     expect(skip.sleeps).toEqual([]);
   });
 
-  it("keys the default window by pacingKey so per-id paths share it", async () => {
-    const { client, sleeps } = make(undefined, { rateLimit: { limit: 1, windowMs: 1000 } });
-    await client.get("/o/1", { pacingKey: "GET /o/{id}" });
-    await client.get("/o/2", { pacingKey: "GET /o/{id}" });
+  it("keys the default window by the declared template so per-id paths share it", async () => {
+    const { client, sleeps } = make(() => Response.json([]), {
+      rateLimit: { limit: 1, windowMs: 1000 },
+    });
+    await client.claims.getClaimItemAudits("ci-1");
+    await client.claims.getClaimItemAudits("ci-2");
     expect(sleeps).toEqual([1000]);
   });
 

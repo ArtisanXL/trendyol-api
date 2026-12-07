@@ -88,7 +88,7 @@ export interface UpdateAuditsOptions {
   signal?: AbortSignal;
 }
 
-/** Options of every product write call. */
+/** @deprecated Use {@link WriteOptions}. */
 export type ProductWriteOptions = WriteOptions;
 
 export interface CreateBrandInput {

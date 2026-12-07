@@ -121,21 +121,11 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   /**
-   * Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`.
-   * @deprecated Declare it on the endpoint (`defineEndpoint`). Removed with the endpoint migration.
-   */
-  minIntervalMs?: number;
-  /**
    * Service-group pacing; when set, it replaces the default per-endpoint window. Pass
    * `ENDPOINT_PACING` (`"per-endpoint"`) to choose the per-endpoint default on purpose, for calls Trendyol
    * documents no group for.
    */
   pacing?: PacingSpec | readonly PacingSpec[] | EndpointPacing;
-  /**
-   * Key of the default per-endpoint window. Defaults to the resolved path.
-   * @deprecated Declared endpoints key the window by their path template. Removed with the endpoint migration.
-   */
-  pacingKey?: string;
   /** `false` disables the 429 retry for this call, so the first 429 throws `TrendyolRateLimitError`. */
   retry?: boolean;
 }
@@ -288,14 +278,14 @@ export class TrendyolClient {
     const url = this.#buildUrl(path, options.query);
     this.#assertCallInput(options.headers, options.body, options.form);
     assertKnownPacingGroups(options.pacing);
-    const pacingKey = options.pacingKey ?? `${method} ${new URL(url).pathname}`;
+    const pacingKey = `${method} ${new URL(url).pathname}`;
     const payload = await this.#send({
       method,
       url,
       headers: options.headers,
       body: options.body,
       form: options.form,
-      windows: this.#windowsFor(pacingKey, options.pacing, options.minIntervalMs),
+      windows: this.#windowsFor(pacingKey, options.pacing, undefined),
       isWrite: method !== "GET",
       ...(options.signal && { signal: options.signal }),
       maxRetries: options.retry === false ? 0 : this.#maxRetries,

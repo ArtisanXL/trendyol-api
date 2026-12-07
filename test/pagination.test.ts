@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import * as z from "zod/mini";
 import { TrendyolMalformedResponseError, TrendyolRequestError } from "../src/index.ts";
-import { iterateStream, type PageRequest, pagedListing } from "../src/pagination.ts";
-import { pagedOf } from "../src/schemas.ts";
-
-const schema = pagedOf(z.object({ id: z.int() }));
+import {
+  iterateStream,
+  type PagedContent,
+  type PageRequest,
+  pagedListing,
+} from "../src/pagination.ts";
 
 type Envelope = { totalPages?: number; size?: number; nextPageToken?: string };
 
@@ -12,14 +13,14 @@ function items(count: number, from = 0) {
   return Array.from({ length: count }, (_, i) => ({ id: from + i }));
 }
 
-function setup(pages: unknown[]) {
+function setup(pages: PagedContent[]) {
   const queue = [...pages];
   const requests: PageRequest[] = [];
   const listing = pagedListing(async (request) => {
     requests.push(request);
     if (queue.length === 0) throw new Error("load ran out of scripted pages");
-    return queue.shift();
-  }, schema);
+    return queue.shift() as PagedContent;
+  });
   return { listing, requests };
 }
 
@@ -30,13 +31,13 @@ async function collect<T>(generator: AsyncGenerator<T>): Promise<T[]> {
 }
 
 describe("pagedListing.get", () => {
-  it("validates, loads and parses one page", async () => {
-    const { listing, requests } = setup([{ content: items(2), extra: "dropped" }]);
+  it("validates and loads one page", async () => {
+    const { listing, requests } = setup([{ content: items(2) }]);
 
     const page = await listing.get({ page: 3, size: 20 });
 
     expect(requests).toEqual([{ page: 3, size: 20 }]);
-    expect(page).toEqual({ content: [{ id: 0 }, { id: 1 }] });
+    expect(page).toEqual({ content: items(2) });
   });
 
   it("rejects an invalid request before loading", async () => {
@@ -44,14 +45,6 @@ describe("pagedListing.get", () => {
 
     await expect(listing.get({ page: 0, size: 101 })).rejects.toBeInstanceOf(TrendyolRequestError);
     expect(requests).toHaveLength(0);
-  });
-
-  it("throws a malformed-response error when the payload does not match the schema", async () => {
-    const { listing } = setup([{ content: [{ id: "x" }] }]);
-
-    await expect(listing.get({ page: 0, size: 2 })).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
   });
 
   it("does not apply the cross-page checks that iterate applies", async () => {
@@ -150,7 +143,7 @@ describe("pagedListing paging rules", () => {
   const rules = { maxSize: 1000, allowedSizes: [500, 1000], pageTokens: false, defaultSize: 500 };
 
   it("accepts only the allowed sizes", async () => {
-    const listing = pagedListing(async () => ({ content: [] }), schema, rules);
+    const listing = pagedListing(async () => ({ content: [] }), rules);
 
     await expect(listing.get({ page: 0, size: 250 })).rejects.toBeInstanceOf(TrendyolRequestError);
     await expect(listing.get({ page: 0, size: 2000 })).rejects.toBeInstanceOf(TrendyolRequestError);
@@ -158,31 +151,26 @@ describe("pagedListing paging rules", () => {
   });
 
   it("needs no page token however deep the page is", async () => {
-    const listing = pagedListing(async () => ({ content: [] }), schema, rules);
+    const listing = pagedListing(async () => ({ content: [] }), rules);
 
     await expect(listing.get({ page: 50, size: 500 })).resolves.toEqual({ content: [] });
   });
 
   it("does not compare the response size when it is not an echo", async () => {
-    const listing = pagedListing(
-      async () => ({ content: items(1), size: 1, totalPages: 1 }),
-      schema,
-      { ...rules, echoesSize: false },
-    );
+    const listing = pagedListing(async () => ({ content: items(1), size: 1, totalPages: 1 }), {
+      ...rules,
+      echoesSize: false,
+    });
 
     await expect(collect(listing.iterate())).resolves.toHaveLength(1);
   });
 
   it("iterates with the default size and no tokens", async () => {
     const requests: PageRequest[] = [];
-    const listing = pagedListing(
-      async (request) => {
-        requests.push(request);
-        return { content: items(1), totalPages: 2 };
-      },
-      schema,
-      rules,
-    );
+    const listing = pagedListing(async (request) => {
+      requests.push(request);
+      return { content: items(1), totalPages: 2 };
+    }, rules);
 
     await collect(listing.iterate());
 
