@@ -6,6 +6,7 @@ import { parseSplitResult, type TrendyolSplitResult } from "./order-split-schema
 import { type TrendyolCommonLabel, TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import { iterateStream, type StreamIterateOptions, type StreamResult } from "./pagination.ts";
 import { buildPath } from "./path.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
 export const ORDER_STREAM_MAX_SIZE = 200;
@@ -353,6 +354,7 @@ export class OrdersApi {
     await this.#client.put(this.#packagePath(packageId, "/labor-costs"), {
       body,
       ...writeRequestOptions(options),
+      pacing: ENDPOINT_PACING,
       pacingKey: `PUT ${PACKAGE_PATH}/labor-costs`,
     });
   }

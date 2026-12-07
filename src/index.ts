@@ -202,8 +202,20 @@ export {
   QUESTIONS_MAX_SIZE,
   QuestionsApi,
 } from "./questions.ts";
-export type { PacingOptions, PacingSpec, PacingTier, RateLimit } from "./rate-limit.ts";
-export { DEFAULT_RATE_LIMIT, PACING_GROUPS } from "./rate-limit.ts";
+export type {
+  EndpointPacing,
+  PacingGroup,
+  PacingOptions,
+  PacingSpec,
+  PacingTier,
+  RateLimit,
+} from "./rate-limit.ts";
+export {
+  DEFAULT_RATE_LIMIT,
+  ENDPOINT_PACING,
+  GROUP_WINDOW_MS,
+  PACING_GROUPS,
+} from "./rate-limit.ts";
 export type {
   TrendyolContent,
   TrendyolContentPage,

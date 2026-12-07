@@ -18,6 +18,7 @@ import {
   pagedListing,
 } from "./pagination.ts";
 import { buildPath } from "./path.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { assertPositiveId, signalOption, type WriteOptions } from "./write-input.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
@@ -253,7 +254,7 @@ export class ClaimsApi {
     const body = claimBody(input);
     const payload = await this.#client.post(
       buildPath("order/sellers/{sellerId}/claims/create", { sellerId: this.#client.sellerId }),
-      { body, ...callOptions(options) },
+      { body, ...callOptions(options), pacing: ENDPOINT_PACING },
     );
     const parsed = TrendyolCreatedClaim.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();

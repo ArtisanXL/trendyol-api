@@ -47,8 +47,7 @@ export type WebhookUpdateInput = WebhookInput & {
 };
 
 const WEBHOOKS = "webhook/sellers/{sellerId}/webhooks";
-// Webhook limits are undocumented; one shared group, defaulting to the documented per-endpoint rate.
-const PACING = { group: "webhooks", limit: 50, windowMs: 10_000 } as const;
+const PACING = { group: "webhooks" } as const;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected on purpose
 const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;

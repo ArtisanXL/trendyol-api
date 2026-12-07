@@ -41,6 +41,7 @@ import {
   TrendyolBatchResult,
   TrendyolBuyboxResponse,
 } from "./product-write-schemas.ts";
+import type { PacingGroup } from "./rate-limit.ts";
 import {
   TrendyolContentPage,
   TrendyolInventoryPage,
@@ -240,7 +241,7 @@ export class ProductsApi {
   async #postProductBatch(
     template: string,
     body: unknown,
-    group: string,
+    group: PacingGroup,
     options: ProductWriteOptions,
     method: "post" | "put" | "delete" = "post",
   ): Promise<TrendyolBatchAccepted> {

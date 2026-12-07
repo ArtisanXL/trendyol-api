@@ -9,6 +9,7 @@ import {
   TrendyolRequestError,
 } from "./errors.ts";
 import { buildPath } from "./path.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 import { assertPositiveId, type WriteOptions, writeRequestOptions } from "./write-input.ts";
 
@@ -260,6 +261,7 @@ export class StageApi {
       body,
       headers: { sellerID: this.#client.sellerId },
       ...writeRequestOptions(options),
+      pacing: ENDPOINT_PACING,
     });
     const parsed = TrendyolTestOrderCreated.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
@@ -290,6 +292,7 @@ export class StageApi {
         body,
         headers: { sellerID: this.#client.sellerId },
         ...writeRequestOptions(options),
+        pacing: ENDPOINT_PACING,
       },
     );
   }
@@ -314,6 +317,7 @@ export class StageApi {
         body: { shipmentPackageId: id },
         headers: { sellerID: this.#client.sellerId },
         ...writeRequestOptions(options),
+        pacing: ENDPOINT_PACING,
       },
     );
   }

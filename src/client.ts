@@ -22,6 +22,9 @@ import { ProductsApi } from "./products.ts";
 import { QuestionsApi } from "./questions.ts";
 import {
   DEFAULT_RATE_LIMIT,
+  ENDPOINT_PACING,
+  type EndpointPacing,
+  isPacingGroup,
   isPacingTier,
   Pacer,
   type PacingOptions,
@@ -117,10 +120,11 @@ export interface RequestOptions {
   /** Minimum gap between two requests to this endpoint; ignored when `rateLimit` is `false`. */
   minIntervalMs?: number;
   /**
-   * Service-group pacing. Pass two entries to pace a call by its group and by a narrower window as well
-   * (an endpoint or a barcode). When set, it replaces the default per-endpoint window.
+   * Service-group pacing; when set, it replaces the default per-endpoint window. Pass
+   * `ENDPOINT_PACING` (`"per-endpoint"`) to choose the per-endpoint default on purpose, for calls Trendyol
+   * documents no group for.
    */
-  pacing?: PacingSpec | readonly PacingSpec[];
+  pacing?: PacingSpec | readonly PacingSpec[] | EndpointPacing;
   /**
    * Key of the default per-endpoint window. Pass the path template, not the resolved path, so per-id paths
    * do not grow the pacer's map. Defaults to the resolved path.
@@ -128,6 +132,18 @@ export interface RequestOptions {
   pacingKey?: string;
   /** `false` disables the 429 retry for this call, so the first 429 throws `TrendyolRateLimitError`. */
   retry?: boolean;
+}
+
+/** Rejects an unknown group up front, so it fails even when pacing is switched off (`rateLimit: false`). */
+function assertKnownPacingGroups(pacing: RequestOptions["pacing"]): void {
+  if (pacing === undefined || pacing === ENDPOINT_PACING) return;
+  for (const spec of Array.isArray(pacing) ? pacing : [pacing]) {
+    if (!isPacingGroup((spec as PacingSpec).group)) {
+      throw new TrendyolConfigError(
+        `Unknown pacing group \`${String((spec as PacingSpec).group)}\``,
+      );
+    }
+  }
 }
 
 export class TrendyolClient {
@@ -191,6 +207,9 @@ export class TrendyolClient {
       throw new TrendyolConfigError("`pacing.tier` must be 50k, 75k, 150k, 500k or unlimited");
     }
     for (const [group, limit] of Object.entries(options.pacing?.groups ?? {})) {
+      if (!isPacingGroup(group)) {
+        throw new TrendyolConfigError(`\`pacing.groups.${group}\` is not a known pacing group`);
+      }
       if (limit && (!(limit.limit >= 1) || !((limit.windowMs ?? 1) > 0))) {
         throw new TrendyolConfigError(
           `\`pacing.groups.${group}\` needs a limit >= 1 and a windowMs`,
@@ -244,6 +263,7 @@ export class TrendyolClient {
     if (options.body !== undefined && options.form !== undefined) {
       throw new TrendyolRequestError("Pass either `body` or `form`, not both");
     }
+    assertKnownPacingGroups(options.pacing);
     const isWrite = method !== "GET";
     const maxRetries = options.retry === false ? 0 : this.#maxRetries;
     const pacingKey = options.pacingKey ?? `${method} ${new URL(url).pathname}`;
@@ -357,7 +377,7 @@ export class TrendyolClient {
 
   #windowsFor(pacingKey: string, options: RequestOptions): PacingWindow[] {
     if (!this.#pacer) return [];
-    if (options.pacing === undefined) {
+    if (options.pacing === undefined || options.pacing === ENDPOINT_PACING) {
       return this.#defaultRateLimit
         ? [
             {
