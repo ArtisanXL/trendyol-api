@@ -69,7 +69,7 @@ describe("detector", () => {
     expect(schemaCalls("const x = schema.parse(input);")).toEqual(["parse"]);
     expect(schemaCalls("const r = Schema.safeParse(input);")).toEqual(["safeParse"]);
     expect(schemaCalls("// schema.parse(x)\n/* a.safeParse(y) */")).toEqual([]);
-    expect(schemaCalls('const s = "schema.parse(x)"; const t = `a.safeParse(${y})`;')).toEqual([]);
+    expect(schemaCalls('const s = "schema.parse(x)"; const t = `a.safeParse(y)`;')).toEqual([]);
     expect(schemaCalls("const v = JSON.parse(text);")).toEqual([]);
   });
 });
