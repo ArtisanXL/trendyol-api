@@ -21,6 +21,12 @@ const nextTurn: Defer = realSetImmediate
     };
 const turn = (): Promise<void> => new Promise((resolve) => nextTurn(resolve));
 
+/** Like real timers, a negative or NaN duration counts as 0, so it can never move or corrupt `now`. */
+const duration = (ms: number): number => (Number.isNaN(ms) ? 0 : Math.max(ms, 0));
+
+/** Keeps a timeout's controller alive exactly as long as its signal is reachable. */
+const CONTROLLER = Symbol("controller");
+
 export interface VirtualClockOptions {
   /** Epoch milliseconds the clock starts at. Default 2026-01-01T00:00:00Z. */
   start?: number;
@@ -51,7 +57,11 @@ interface Timer {
   deadline: number;
   seq: number;
   fire: () => void;
+  /** `false` once nobody can observe the timer any more; it is then dropped without firing. */
+  live: () => boolean;
 }
+
+const always = (): boolean => true;
 
 function earliest(timers: readonly Timer[], kind?: Timer["kind"]): Timer | undefined {
   let best: Timer | undefined;
@@ -81,11 +91,19 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
     if (index >= 0) timers.splice(index, 1);
   };
 
+  /** Drops timers nobody can observe: timeouts whose signal was garbage-collected. */
+  const prune = (): void => {
+    for (let i = timers.length - 1; i >= 0; i--) {
+      if (!(timers[i] as Timer).live()) timers.splice(i, 1);
+    }
+  };
+
   /**
    * Only a pending sleep drives time; a timeout due no later than it fires first. With no sleep pending,
    * a hanging request lets the earliest timeout fire. Otherwise nothing is due and time stands still.
    */
   const due = (): Timer | undefined => {
+    prune();
     if (earliest(timers, "sleep")) return earliest(timers);
     return hanging > 0 ? earliest(timers, "timeout") : undefined;
   };
@@ -114,9 +132,10 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
   return {
     now: () => now,
     async advance(ms) {
-      const target = now + ms;
+      const target = now + duration(ms);
       for (;;) {
         await turn();
+        prune();
         const next = earliest(timers);
         if (!next || next.deadline > target) break;
         fire(next);
@@ -136,12 +155,13 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
         };
         const timer: Timer = {
           kind: "sleep",
-          deadline: now + ms,
+          deadline: now + duration(ms),
           seq: seq++,
           fire: () => {
             signal?.removeEventListener("abort", onAbort);
             resolve();
           },
+          live: always,
         };
         signal?.addEventListener("abort", onAbort, { once: true });
         timers.push(timer);
@@ -149,15 +169,20 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
       });
     },
     timeout(ms) {
+      // The timer holds its controller weakly and the signal holds it strongly, so the timeout of a request
+      // that finished (and dropped its signal) can be garbage-collected and pruned instead of piling up.
       const controller = new AbortController();
+      Object.defineProperty(controller.signal, CONTROLLER, { value: controller });
+      const ref = new WeakRef(controller);
       timers.push({
         kind: "timeout",
-        deadline: now + ms,
+        deadline: now + duration(ms),
         seq: seq++,
         fire: () =>
-          controller.abort(
-            new DOMException("The operation was aborted due to timeout", "TimeoutError"),
-          ),
+          ref
+            .deref()
+            ?.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+        live: () => ref.deref() !== undefined,
       });
       return controller.signal;
     },

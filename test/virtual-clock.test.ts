@@ -55,6 +55,25 @@ describe("virtual clock", () => {
     expect(clock.now()).toBe(10);
   });
 
+  it.each([Number.NaN, -500])(
+    "treats a %s ms sleep, timeout or advance as 0, like real timers",
+    async (ms) => {
+      const clock = createVirtualClock({ start: 1_000 });
+      await clock.sleep(ms);
+      expect(clock.now()).toBe(1_000);
+
+      const signal = clock.timeout(ms);
+      await clock.sleep(0);
+      expect(signal.aborted).toBe(true);
+      expect(clock.now()).toBe(1_000);
+
+      await clock.advance(ms);
+      expect(clock.now()).toBe(1_000);
+      await clock.sleep(10);
+      expect(clock.now()).toBe(1_010);
+    },
+  );
+
   it("aborts a timeout signal with a TimeoutError once time passes its deadline", async () => {
     const clock = createVirtualClock({ start: 0 });
     const signal = clock.timeout(100);
