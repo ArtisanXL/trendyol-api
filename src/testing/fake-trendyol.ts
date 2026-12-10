@@ -2,15 +2,15 @@
 // path template from its own hand-written table (`fake-routes.ts`, never the endpoint declarations), serves the
 // live captures by default, plays scripted replies and logs every request, all on a virtual clock.
 
+import { DEFAULT_BASE_URL } from "../base-urls.ts";
+import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
+import { isReply, type Reply } from "./replies.ts";
 import {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,
 } from "./virtual-clock.ts";
-import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
-import { isReply, type Reply } from "./replies.ts";
 
-const PRODUCTION_BASE_URL = "https://apigw.trendyol.com/integration";
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 /** Query parameters a capture never has to name: paging, which picks the page instead. */
 const PAGING = new Set(["page", "size", "nextCursor"]);
@@ -166,7 +166,7 @@ function describe(request: { method: string; url: URL }): string {
 export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrendyol {
   const clock = createVirtualClock(options.clock);
   const sellerId = String(options.sellerId ?? 1111);
-  const baseUrl = stripTrailingSlashes(options.baseUrl ?? PRODUCTION_BASE_URL);
+  const baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
   const basePath = splitPath(new URL(baseUrl).pathname);
   const requests: FakeRequest[] = [];
   const failures = new Map<FakeRequest, string>();

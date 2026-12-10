@@ -1,3 +1,4 @@
+import { DEFAULT_BASE_URL } from "./base-urls.ts";
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
 import { type Clock, resolveClock } from "./clock.ts";
@@ -40,9 +41,7 @@ import {
 import { SellerApi } from "./seller.ts";
 import { WebhooksApi } from "./webhooks.ts";
 
-export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
-/** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
-export const STAGE_BASE_URL = "https://stageapigw.trendyol.com/integration";
+export { DEFAULT_BASE_URL, STAGE_BASE_URL } from "./base-urls.ts";
 export const DEFAULT_INTEGRATOR_NAME = "SelfIntegration";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 4;
