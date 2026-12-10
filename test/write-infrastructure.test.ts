@@ -11,7 +11,7 @@ import {
   TrendyolTimeoutError,
 } from "../src/index.ts";
 import { buildPath, numericPathId, pathSegment } from "../src/path.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import { createRecordingFetch, createVirtualClock } from "../src/testing.ts";
 
 const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
 
@@ -144,17 +144,66 @@ describe("write retries", () => {
     const read = make(failing);
     const readError = await read.client.get("/x").catch((e: unknown) => e);
     expect((readError as TrendyolNetworkError).outcomeUnknown).toBe(false);
+  });
 
-    const slow = createRecordingFetch(() => {
-      throw new DOMException("timed out", "TimeoutError");
+  it("times out a request whose fetch never answers after timeoutMs of virtual time", async () => {
+    const clock = createVirtualClock();
+    // Never answers; tells the clock it hangs, so the client's timeout can fire.
+    const hanging: typeof globalThis.fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal as AbortSignal;
+        clock.hang(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    const client = new TrendyolClient({ ...credentials, fetch: hanging, clock, timeoutMs: 30_000 });
+
+    const start = clock.now();
+    const writeError = await client.put("/x", { body: {} }).catch((e: unknown) => e);
+    expect(writeError).toBeInstanceOf(TrendyolTimeoutError);
+    expect((writeError as TrendyolTimeoutError).outcomeUnknown).toBe(true);
+    expect(clock.now() - start).toBe(30_000);
+
+    const readError = await client.get("/x").catch((e: unknown) => e);
+    expect(readError).toBeInstanceOf(TrendyolTimeoutError);
+    expect((readError as TrendyolTimeoutError).outcomeUnknown).toBe(false);
+    expect(clock.now() - start).toBe(60_000);
+  });
+});
+
+describe("clock option", () => {
+  it("cannot be combined with now or sleep", () => {
+    const clock = createVirtualClock();
+    expect(() => new TrendyolClient({ ...credentials, clock, now: () => 0 })).toThrow(
+      TrendyolConfigError,
+    );
+    expect(() => new TrendyolClient({ ...credentials, clock, sleep: async () => {} })).toThrow(
+      TrendyolConfigError,
+    );
+  });
+
+  it("drives client.now() and pacing sleeps", async () => {
+    const clock = createVirtualClock({ start: 0 });
+    const client = new TrendyolClient({
+      ...credentials,
+      fetch: createRecordingFetch().fetch,
+      clock,
+      pacing: { groups: { "product-write": { limit: 1, windowMs: 1_000 } } },
     });
-    const client = new TrendyolClient({ ...credentials, fetch: slow.fetch, timeoutMs: 1 });
-    await new Promise((r) => setTimeout(r, 5));
-    const timeoutError = await client.put("/x", { body: {} }).catch((e: unknown) => e);
-    expect(timeoutError).toBeInstanceOf(Error);
-    expect(slow.requests).toHaveLength(1);
-    expect(new TrendyolTimeoutError(1, { outcomeUnknown: true }).outcomeUnknown).toBe(true);
-    expect(new TrendyolTimeoutError(1).outcomeUnknown).toBe(false);
+    await client.post("/a", { pacing: { group: "product-write" } });
+    await client.post("/b", { pacing: { group: "product-write" } });
+    expect(client.now()).toBe(1_000);
+  });
+
+  it("lets client.wait reject mid-sleep when its signal aborts", async () => {
+    const clock = createVirtualClock({ start: 0, auto: false });
+    const client = new TrendyolClient({ ...credentials, clock });
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const waiting = client.wait(10_000, controller.signal);
+    await clock.advance(4_000);
+    controller.abort(reason);
+    await expect(waiting).rejects.toBe(reason);
+    expect(clock.now()).toBe(4_000);
   });
 });
 

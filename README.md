@@ -62,7 +62,8 @@ const products = await client.get(`/product/sellers/${client.sellerId}/products`
 | `maxLookbackDays`        | `85`                                     | How far back `startDate` may reach in stream, claim and finance windows.   |
 | `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
 | `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
-| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                                        |
+| `clock`                  | real clock                               | Time, sleeps, timeouts; `createVirtualClock()` from `./testing`.           |
+| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests. `clock` excludes `sleep` and `now`.    |
 
 Redirects are never followed, so credentials cannot be sent to another host.
 

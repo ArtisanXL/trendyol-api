@@ -31,6 +31,12 @@ import type { TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
 import type { TrendyolBatchResult, TrendyolBuyboxResponse } from "./product-write-schemas.ts";
 import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
+export {
+  createVirtualClock,
+  type VirtualClock,
+  type VirtualClockOptions,
+} from "./virtual-clock.ts";
+
 /** One captured request: its query parameters and the raw response pages it returned, in order. */
 export interface CapturedPages<Page> {
   params: Record<string, number | string>;
