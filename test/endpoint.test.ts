@@ -10,6 +10,7 @@ import {
 } from "../src/endpoint.ts";
 import {
   ENDPOINT_PACING,
+  TrendyolApiError,
   TrendyolClient,
   TrendyolConfigError,
   TrendyolMalformedResponseError,
@@ -270,7 +271,9 @@ describe("response modes", () => {
   });
 });
 
-const oversized = () => new Response("{}", { status: 200, headers: { "content-length": "5000" } });
+/** A response whose declared length is well over a 1000-byte cap. */
+const declaredOverCap = (status = 200) =>
+  new Response("{}", { status, headers: { "content-length": "5000" } });
 
 describe("kind policy", () => {
   async function failureOf(endpoint: "read" | "write" | "post-read") {
@@ -316,10 +319,7 @@ describe("kind policy", () => {
 
   describe("response size cap", () => {
     it("a 200 write response whose declared length is over the cap is outcomeUnknown", async () => {
-      const { client } = setup(
-        () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
-        { maxResponseBytes: 1000 },
-      );
+      const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
       const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
       expect(error).toHaveProperty("outcomeUnknown", true);
@@ -348,39 +348,51 @@ describe("kind policy", () => {
     });
 
     it("raw front door keeps the verb rule: a 2xx POST over the cap is outcomeUnknown", async () => {
-      const { client } = setup(oversized, { maxResponseBytes: 1000 });
+      const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
       await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
     });
 
+    // An API error never carries outcomeUnknown: a refused write did not apply.
     it("a 429 write response over the cap surfaces TrendyolRateLimitError without a body, not outcomeUnknown", async () => {
-      const { client } = setup(
-        () => new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
-        { maxResponseBytes: 1000 },
-      );
+      const { client } = setup(() => declaredOverCap(429), { maxResponseBytes: 1000 });
       const error = await callEndpoint(client, WRITE, {}, { retry: false }).catch(
         (e: unknown) => e,
       );
       expect(error).toBeInstanceOf(TrendyolRateLimitError);
-      // A status error never carries the flag: a refused write did not apply.
+      expect(error).not.toHaveProperty("outcomeUnknown");
+      expect(error).toHaveProperty("body", undefined);
+    });
+
+    it("the last 429 on a write after maxRetries surfaces TrendyolRateLimitError even when over the cap", async () => {
+      const { client, requests } = setup(() => declaredOverCap(429), {
+        maxResponseBytes: 1000,
+        maxRetries: 1,
+      });
+      const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolRateLimitError);
+      expect(error).not.toHaveProperty("outcomeUnknown");
+      expect(error).toHaveProperty("body", undefined);
+      expect(requests).toHaveLength(2);
+    });
+
+    it("a 400 write response over the cap surfaces TrendyolApiError without a body, not outcomeUnknown", async () => {
+      const { client } = setup(() => declaredOverCap(400), { maxResponseBytes: 1000 });
+      const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolApiError);
+      expect(error).toHaveProperty("status", 400);
       expect(error).not.toHaveProperty("outcomeUnknown");
       expect(error).toHaveProperty("body", undefined);
     });
 
     it("a 429 whose declared length is over the cap is still retried on a write", async () => {
       const { fake, client, requests } = setup(() => ok({ id: 1 }), { maxResponseBytes: 1000 });
-      fake.script(
-        WRITE_ROUTE,
-        new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
-      );
+      fake.script(WRITE_ROUTE, declaredOverCap(429));
       await expect(callEndpoint(client, WRITE, {})).resolves.toEqual({ id: 1 });
       expect(requests).toHaveLength(2);
     });
 
     it("raw front door keeps the verb rule: a GET over the cap is not outcomeUnknown", async () => {
-      const { client } = setup(
-        () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
-        { maxResponseBytes: 1000 },
-      );
+      const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
       await expect(client.get("x")).rejects.toHaveProperty("outcomeUnknown", false);
     });
   });

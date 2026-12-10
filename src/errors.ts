@@ -138,8 +138,8 @@ export class TrendyolRedirectError extends TrendyolError {
 }
 
 /**
- * A 2xx body passed `maxResponseBytes`. An oversized non-2xx body is dropped instead, and the status
- * error (`TrendyolApiError` or a subclass) surfaces with `body: undefined`.
+ * A 2xx body passed `maxResponseBytes`. An oversized non-2xx body is dropped instead, and the
+ * `TrendyolApiError` (or subclass) for its status surfaces with `body: undefined`.
  */
 export class TrendyolResponseTooLargeError extends TrendyolError {
   override name = "TrendyolResponseTooLargeError";
