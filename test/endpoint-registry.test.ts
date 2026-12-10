@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   type AnyEndpoint,
   ENDPOINTS,
+  type LibraryApi,
+  type LibraryMethod,
   MODULE_ENDPOINTS,
   mergeEndpoints,
   OPERATIONS,
@@ -108,10 +110,13 @@ function stateRows(text: string): StateRow[] {
   );
 }
 
+/** How a library method is written in the docs and keyed here: `<api>.<method>`, e.g. `orders.getCommonLabel`. */
+const nameOf = ({ api, method }: LibraryMethod) => `${api}.${method}`;
+
 /** The cells a registry entry should have in the verification-state table. */
 function stateCellsOf({ library, experimental }: OperationEntry) {
   return {
-    library: `\`${library}\``,
+    library: `\`${nameOf(library)}\``,
     state: experimental ? "experimental" : "verified",
     reason: experimental?.reason ?? "",
     issue: experimental?.issue === undefined ? "" : `#${experimental.issue}`,
@@ -243,15 +248,19 @@ describe("verification-state table reader", () => {
 
   it("writes the expected cells of a verified and an experimental entry", () => {
     const endpoint = ENDPOINTS.getClaims as AnyEndpoint;
-    expect(stateCellsOf({ endpoint, library: "a.b" })).toEqual({
-      library: "`a.b`",
+    const library = { api: "orders", method: "b" } as const;
+    expect(stateCellsOf({ endpoint, library })).toEqual({
+      library: "`orders.b`",
       state: "verified",
       reason: "",
       issue: "",
     });
-    expect(
-      stateCellsOf({ endpoint, library: "a.b", experimental: { reason: "R.", issue: 7 } }),
-    ).toEqual({ library: "`a.b`", state: "experimental", reason: "R.", issue: "#7" });
+    expect(stateCellsOf({ endpoint, library, experimental: { reason: "R.", issue: 7 } })).toEqual({
+      library: "`orders.b`",
+      state: "experimental",
+      reason: "R.",
+      issue: "#7",
+    });
   });
 });
 
@@ -338,14 +347,16 @@ describe("the endpoint registry", () => {
 describe("the operation entries", () => {
   it("name a library method for every operation", () => {
     for (const [op, entry] of Object.entries(OPERATIONS)) {
-      expect(entry.library, op).toMatch(/^(?:[a-z]+|StageApi)\.[a-z][A-Za-z]*$/);
+      expect(Object.keys(API_CLASSES), op).toContain(entry.library.api);
+      expect(entry.library.method, op).toMatch(/^[a-z][A-Za-z]*$/);
       expect(entry.endpoint, op).toBe(ENDPOINTS[op]);
     }
     expect(Object.keys(OPERATIONS).sort()).toEqual([...keys].sort());
-    expect(OPERATIONS.createWebhook?.library).toBe("webhooks.create");
-    expect(OPERATIONS.updateTestClaimToWaitingInAction?.library).toBe(
-      "StageApi.moveTestClaimToWaitingInAction",
-    );
+    expect(OPERATIONS.createWebhook?.library).toEqual({ api: "webhooks", method: "create" });
+    expect(OPERATIONS.updateTestClaimToWaitingInAction?.library).toEqual({
+      api: "StageApi",
+      method: "moveTestClaimToWaitingInAction",
+    });
   });
 
   it("give every experimental operation a reason", () => {
@@ -358,13 +369,14 @@ describe("the operation entries", () => {
 
   it("refuse a state with no declaration, and a declaration with no state", () => {
     const endpoint = ENDPOINTS.getClaims as AnyEndpoint;
-    const state = { library: "claims.getClaims" };
+    const library = { api: "claims", method: "getClaims" } as const;
+    const state = { library };
     expect(() => operationsOf({ getClaims: endpoint }, {})).toThrow(/getClaims/);
     expect(() =>
       operationsOf({ getClaims: endpoint }, { getClaims: state, extraOp: state }),
     ).toThrow(/extraOp/);
     expect(operationsOf({ getClaims: endpoint }, { getClaims: state })).toEqual({
-      getClaims: { endpoint, library: "claims.getClaims" },
+      getClaims: { endpoint, library },
     });
   });
 
@@ -406,8 +418,8 @@ function classDocOf(source: string, name: string): ClassDoc {
   return { experimental: start[1] !== undefined && EXPERIMENTAL_TAG.test(start[1]), methods };
 }
 
-/** Where each library prefix lives: `<prefix>.<method>` is a method of this class in this source file. */
-const API_CLASSES: Readonly<Record<string, readonly [file: string, className: string]>> = {
+/** Where each library api lives: its methods are those of this class in this source file. */
+const API_CLASSES: Readonly<Record<LibraryApi, readonly [file: string, className: string]>> = {
   products: ["products.ts", "ProductsApi"],
   orders: ["orders.ts", "OrdersApi"],
   invoices: ["invoices.ts", "InvoicesApi"],
@@ -445,19 +457,21 @@ const FOLLOWS: Readonly<Record<string, string>> = {
 };
 
 /** Whether a library method should carry `@experimental`: any operation mapped to it is experimental. */
-const experimentalLibrary = (library: string) =>
-  Object.values(OPERATIONS).some((entry) => entry.library === library && entry.experimental);
+const experimentalLibrary = (name: string) =>
+  Object.values(OPERATIONS).some((entry) => nameOf(entry.library) === name && entry.experimental);
 
 const classDocs = new Map(
-  Object.entries(API_CLASSES).map(([prefix, [file, className]]) => [
-    prefix,
-    classDocOf(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), className),
-  ]),
+  (Object.entries(API_CLASSES) as [LibraryApi, readonly [string, string]][]).map(
+    ([api, [file, className]]) => [
+      api,
+      classDocOf(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), className),
+    ],
+  ),
 );
 
-/** Every public method of every `*Api` class, as `<prefix>.<method>`, with whether its JSDoc is tagged. */
-const libraryMethods = [...classDocs].flatMap(([prefix, doc]) =>
-  [...doc.methods].map(([method, tagged]) => [`${prefix}.${method}`, tagged] as const),
+/** Every public method of every `*Api` class, named as {@link nameOf} does, with whether its JSDoc is tagged. */
+const libraryMethods = [...classDocs].flatMap(([api, doc]) =>
+  [...doc.methods].map(([method, tagged]) => [nameOf({ api, method }), tagged] as const),
 );
 
 describe("JSDoc reader", () => {
@@ -523,7 +537,7 @@ describe("JSDoc @experimental tags against the registry", () => {
   });
 
   it("maps every public method to an operation, directly or through the follows list", () => {
-    const mapped = new Set(Object.values(OPERATIONS).map((entry) => entry.library));
+    const mapped = new Set(Object.values(OPERATIONS).map((entry) => nameOf(entry.library)));
     const unmapped = libraryMethods
       .map(([method]) => method)
       .filter((method) => !mapped.has(method) && !Object.hasOwn(FOLLOWS, method));
@@ -532,7 +546,7 @@ describe("JSDoc @experimental tags against the registry", () => {
 
   it("names only existing methods, in the registry and in the follows list", () => {
     const methods = new Set<string>(libraryMethods.map(([method]) => method));
-    const libraries = Object.values(OPERATIONS).map((entry) => entry.library);
+    const libraries = Object.values(OPERATIONS).map((entry) => nameOf(entry.library));
     const named = [...libraries, ...Object.keys(FOLLOWS), ...Object.values(FOLLOWS)];
     expect(named.filter((method) => !methods.has(method))).toEqual([]);
     for (const target of Object.values(FOLLOWS)) expect(libraries, target).toContain(target);
@@ -547,14 +561,14 @@ describe("JSDoc @experimental tags against the registry", () => {
 
   it("tags StageApi only if a stage operation is experimental", () => {
     const stageExperimental = Object.values(OPERATIONS).some(
-      (entry) => entry.library.startsWith("StageApi.") && entry.experimental,
+      (entry) => entry.library.api === "StageApi" && entry.experimental,
     );
     expect(classDocs.get("StageApi")?.experimental).toBe(stageExperimental);
   });
 
   it("tags no other Api class", () => {
-    for (const [prefix, doc] of classDocs) {
-      if (prefix !== "StageApi") expect(doc.experimental, prefix).toBe(false);
+    for (const [api, doc] of classDocs) {
+      if (api !== "StageApi") expect(doc.experimental, api).toBe(false);
     }
   });
 });

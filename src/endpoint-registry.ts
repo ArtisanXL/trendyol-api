@@ -71,12 +71,29 @@ export interface Experimental {
   readonly issue?: number;
 }
 
-/**
- * An operation's library method and verification state. `library` is `<client property>.<method>`, or
- * `StageApi.<method>` for the stage entry. No `experimental` means the operation is verified.
- */
+/** Where a library method lives: a `TrendyolClient` property, or `StageApi` for the stage entry. */
+export type LibraryApi =
+  | "products"
+  | "orders"
+  | "invoices"
+  | "claims"
+  | "questions"
+  | "finance"
+  | "seller"
+  | "location"
+  | "catalog"
+  | "webhooks"
+  | "StageApi";
+
+/** A library method: `{ api: "orders", method: "getCommonLabel" }` is `client.orders.getCommonLabel`. */
+export interface LibraryMethod {
+  readonly api: LibraryApi;
+  readonly method: string;
+}
+
+/** An operation's library method and verification state. No `experimental` means the operation is verified. */
 export interface OperationState {
-  readonly library: string;
+  readonly library: LibraryMethod;
   readonly experimental?: Experimental;
 }
 
@@ -109,121 +126,133 @@ const RUN_2026_12_03 = "Run against stage on 2026-12-03; no success path recorde
  */
 const STATES: Readonly<Record<string, OperationState>> = {
   // Product writes and their reads
-  createProducts: { library: "products.createProducts" },
+  createProducts: { library: { api: "products", method: "createProducts" } },
   updateUnapprovedProducts: {
-    library: "products.updateUnapprovedProducts",
+    library: { api: "products", method: "updateUnapprovedProducts" },
     experimental: { reason: RUN_2026_12_03 },
   },
   updateContentBulk: {
-    library: "products.updateContentBulk",
+    library: { api: "products", method: "updateContentBulk" },
     experimental: {
       reason: "The audit says FAIL (Product Not Found); no effect seen on an on-sale product.",
       issue: 37,
     },
   },
-  updateVariantBulk: { library: "products.updateVariantBulk" },
+  updateVariantBulk: { library: { api: "products", method: "updateVariantBulk" } },
   updateDeliveryInfoBulk: {
-    library: "products.updateDeliveryInfoBulk",
+    library: { api: "products", method: "updateDeliveryInfoBulk" },
     experimental: { reason: RUN_2026_12_03 },
   },
-  deleteProducts: { library: "products.deleteProducts" },
+  deleteProducts: { library: { api: "products", method: "deleteProducts" } },
   updatePriceAndInventory: {
-    library: "products.updatePriceAndInventory",
+    library: { api: "products", method: "updatePriceAndInventory" },
     experimental: { reason: RUN_2026_12_03 },
   },
   getBatchRequestResult: {
-    library: "products.getBatchRequestResult",
+    library: { api: "products", method: "getBatchRequestResult" },
     experimental: { reason: RUN_2026_12_03 },
   },
   getUpdateAudits: {
-    library: "products.getUpdateAudits",
+    library: { api: "products", method: "getUpdateAudits" },
     experimental: {
       reason: "200 only with a status filter; the call without one answers 500.",
       issue: 37,
     },
   },
-  archiveProducts: { library: "products.archiveProducts" },
+  archiveProducts: { library: { api: "products", method: "archiveProducts" } },
   unlockProducts: {
-    library: "products.unlockProducts",
+    library: { api: "products", method: "unlockProducts" },
     experimental: {
       reason: "The unlock batch of a real locked product stays IN_PROGRESS.",
       issue: 37,
     },
   },
-  createBrand: { library: "products.createBrand" },
+  createBrand: { library: { api: "products", method: "createBrand" } },
   getBuyboxInformation: {
-    library: "products.getBuyboxInformation",
+    library: { api: "products", method: "getBuyboxInformation" },
     experimental: { reason: RUN_2026_12_03 },
   },
-  getProductBase: { library: "products.getBase" },
-  filterApprovedProducts: { library: "products.getApproved" },
-  filterUnapprovedProducts: { library: "products.getUnapproved" },
-  filterApprovedProductsInventoryAndPrice: { library: "products.getApprovedInventoryAndPrice" },
+  getProductBase: { library: { api: "products", method: "getBase" } },
+  filterApprovedProducts: { library: { api: "products", method: "getApproved" } },
+  filterUnapprovedProducts: { library: { api: "products", method: "getUnapproved" } },
+  filterApprovedProductsInventoryAndPrice: {
+    library: { api: "products", method: "getApprovedInventoryAndPrice" },
+  },
 
   // Orders
-  getShipmentPackagesStream: { library: "orders.getPackagesStream" },
+  getShipmentPackagesStream: { library: { api: "orders", method: "getPackagesStream" } },
   updatePackageStatus: {
-    library: "orders.updatePackageStatus",
+    library: { api: "orders", method: "updatePackageStatus" },
     experimental: { reason: RUN_2026_12_03 },
   },
   deliveredByService: {
-    library: "orders.deliveredByService",
+    library: { api: "orders", method: "deliveredByService" },
     experimental: { reason: RUN_2026_12_03 },
   },
-  splitShipmentPackage: { library: "orders.splitPackageByLines" },
-  multiSplitShipmentPackage: { library: "orders.splitPackageByLines" },
-  splitShipmentPackageByQuantity: { library: "orders.splitPackageByQuantity" },
-  splitMultiPackagesByQuantity: { library: "orders.splitPackageByQuantity" },
-  processAlternativeDelivery: { library: "orders.processAlternativeDelivery" },
+  splitShipmentPackage: { library: { api: "orders", method: "splitPackageByLines" } },
+  multiSplitShipmentPackage: { library: { api: "orders", method: "splitPackageByLines" } },
+  splitShipmentPackageByQuantity: { library: { api: "orders", method: "splitPackageByQuantity" } },
+  splitMultiPackagesByQuantity: { library: { api: "orders", method: "splitPackageByQuantity" } },
+  processAlternativeDelivery: { library: { api: "orders", method: "processAlternativeDelivery" } },
   processAlternativeDeliveryDigital: {
-    library: "orders.processAlternativeDelivery",
+    library: { api: "orders", method: "processAlternativeDelivery" },
     experimental: {
       reason:
         "The digitalCode parameter set was never accepted: stage cannot make a Digital Goods package.",
       issue: 38,
     },
   },
-  manualDeliverByPackageId: { library: "orders.manualDeliverByPackageId" },
-  manualDeliverByTrackingNumber: { library: "orders.manualDeliverByTrackingNumber" },
-  manualReturnByPackageId: { library: "orders.manualReturnByPackageId" },
-  manualReturnByTrackingNumber: { library: "orders.manualReturnByTrackingNumber" },
+  manualDeliverByPackageId: { library: { api: "orders", method: "manualDeliverByPackageId" } },
+  manualDeliverByTrackingNumber: {
+    library: { api: "orders", method: "manualDeliverByTrackingNumber" },
+  },
+  manualReturnByPackageId: { library: { api: "orders", method: "manualReturnByPackageId" } },
+  manualReturnByTrackingNumber: {
+    library: { api: "orders", method: "manualReturnByTrackingNumber" },
+  },
   cancelOrderPackageItem: {
-    library: "orders.cancelOrderPackageItem",
+    library: { api: "orders", method: "cancelOrderPackageItem" },
     experimental: { reason: RUN_2026_12_03 },
   },
-  updateBoxInfo: { library: "orders.updateBoxInfo", experimental: { reason: RUN_2026_12_03 } },
-  changeCargoProvider: { library: "orders.changeCargoProvider" },
-  updateWarehouse: { library: "orders.updateWarehouse", experimental: { reason: RUN_2026_12_03 } },
+  updateBoxInfo: {
+    library: { api: "orders", method: "updateBoxInfo" },
+    experimental: { reason: RUN_2026_12_03 },
+  },
+  changeCargoProvider: { library: { api: "orders", method: "changeCargoProvider" } },
+  updateWarehouse: {
+    library: { api: "orders", method: "updateWarehouse" },
+    experimental: { reason: RUN_2026_12_03 },
+  },
   updateLaborCosts: {
-    library: "orders.updateLaborCosts",
+    library: { api: "orders", method: "updateLaborCosts" },
     experimental: {
       reason: "Stage only refuses it: the test-order gateway cannot make an eligible category.",
       issue: 38,
     },
   },
-  createCommonLabel: { library: "orders.createCommonLabel" },
-  getCommonLabel: { library: "orders.getCommonLabel" },
+  createCommonLabel: { library: { api: "orders", method: "createCommonLabel" } },
+  getCommonLabel: { library: { api: "orders", method: "getCommonLabel" } },
 
   // Invoices
-  sendInvoiceLink: { library: "invoices.sendInvoiceLink" },
+  sendInvoiceLink: { library: { api: "invoices", method: "sendInvoiceLink" } },
   deleteInvoiceLink: {
-    library: "invoices.deleteInvoiceLink",
+    library: { api: "invoices", method: "deleteInvoiceLink" },
     experimental: { reason: RUN_2026_12_03 },
   },
   uploadInvoiceFile: {
-    library: "invoices.uploadInvoiceFile",
+    library: { api: "invoices", method: "uploadInvoiceFile" },
     experimental: { reason: RUN_2026_12_03 },
   },
 
   // Claims
-  getClaims: { library: "claims.getClaims" },
-  getClaimItemAudits: { library: "claims.getClaimItemAudits" },
-  getClaimIssueReasons: { library: "claims.getClaimIssueReasons" },
-  getCompensationTickets: { library: "claims.getCompensationTickets" },
-  createClaim: { library: "claims.createClaim" },
-  approveClaimLineItems: { library: "claims.approveClaimLineItems" },
+  getClaims: { library: { api: "claims", method: "getClaims" } },
+  getClaimItemAudits: { library: { api: "claims", method: "getClaimItemAudits" } },
+  getClaimIssueReasons: { library: { api: "claims", method: "getClaimIssueReasons" } },
+  getCompensationTickets: { library: { api: "claims", method: "getCompensationTickets" } },
+  createClaim: { library: { api: "claims", method: "createClaim" } },
+  approveClaimLineItems: { library: { api: "claims", method: "approveClaimLineItems" } },
   createClaimIssue: {
-    library: "claims.createClaimIssue",
+    library: { api: "claims", method: "createClaimIssue" },
     experimental: {
       reason: "200 for many reasons, but reason 1651 was never accepted.",
       issue: 39,
@@ -231,59 +260,61 @@ const STATES: Readonly<Record<string, OperationState>> = {
   },
 
   // Questions
-  getQuestionFilter: { library: "questions.getQuestions" },
-  getQuestion: { library: "questions.getQuestionById" },
+  getQuestionFilter: { library: { api: "questions", method: "getQuestions" } },
+  getQuestion: { library: { api: "questions", method: "getQuestionById" } },
   answerQuestion: {
-    library: "questions.answerQuestion",
+    library: { api: "questions", method: "answerQuestion" },
     experimental: { reason: RUN_2026_12_03 },
   },
 
   // Finance
-  getSettlements: { library: "finance.getSettlements" },
-  getOtherFinancials: { library: "finance.getOtherFinancials" },
-  getPaymentOrders: { library: "finance.getPaymentOrders" },
-  getCargoInvoiceItems: { library: "finance.getCargoInvoiceItems" },
+  getSettlements: { library: { api: "finance", method: "getSettlements" } },
+  getOtherFinancials: { library: { api: "finance", method: "getOtherFinancials" } },
+  getPaymentOrders: { library: { api: "finance", method: "getPaymentOrders" } },
+  getCargoInvoiceItems: { library: { api: "finance", method: "getCargoInvoiceItems" } },
 
   // Seller, location and catalog
-  getSuppliersAddresses: { library: "seller.getAddresses" },
-  getCountries: { library: "location.getCountries" },
-  getTurkeyCities: { library: "location.getTurkeyCities" },
-  getTurkeyDistricts: { library: "location.getTurkeyDistricts" },
-  getTurkeyNeighborhoods: { library: "location.getTurkeyNeighborhoods" },
-  getCitiesByCountry: { library: "location.getCitiesByCountry" },
-  getDistrictsByCity: { library: "location.getDistrictsByCity" },
-  getAzerbaijanCities: { library: "location.getAzerbaijanCities" },
-  getAzerbaijanDistricts: { library: "location.getAzerbaijanDistricts" },
-  getBrands: { library: "catalog.getBrands" },
-  getBrandsByName: { library: "catalog.getBrandsByName" },
-  getCategoryTree: { library: "catalog.getCategoryTree" },
-  getCategoryAttributes: { library: "catalog.getCategoryAttributes" },
-  getCategoryAttributeValues: { library: "catalog.getCategoryAttributeValues" },
-  getCargoProviders: { library: "catalog.getCargoProviders" },
+  getSuppliersAddresses: { library: { api: "seller", method: "getAddresses" } },
+  getCountries: { library: { api: "location", method: "getCountries" } },
+  getTurkeyCities: { library: { api: "location", method: "getTurkeyCities" } },
+  getTurkeyDistricts: { library: { api: "location", method: "getTurkeyDistricts" } },
+  getTurkeyNeighborhoods: { library: { api: "location", method: "getTurkeyNeighborhoods" } },
+  getCitiesByCountry: { library: { api: "location", method: "getCitiesByCountry" } },
+  getDistrictsByCity: { library: { api: "location", method: "getDistrictsByCity" } },
+  getAzerbaijanCities: { library: { api: "location", method: "getAzerbaijanCities" } },
+  getAzerbaijanDistricts: { library: { api: "location", method: "getAzerbaijanDistricts" } },
+  getBrands: { library: { api: "catalog", method: "getBrands" } },
+  getBrandsByName: { library: { api: "catalog", method: "getBrandsByName" } },
+  getCategoryTree: { library: { api: "catalog", method: "getCategoryTree" } },
+  getCategoryAttributes: { library: { api: "catalog", method: "getCategoryAttributes" } },
+  getCategoryAttributeValues: { library: { api: "catalog", method: "getCategoryAttributeValues" } },
+  getCargoProviders: { library: { api: "catalog", method: "getCargoProviders" } },
 
   // Webhooks
-  getWebhooks: { library: "webhooks.list" },
-  createWebhook: { library: "webhooks.create" },
-  updateWebhook: { library: "webhooks.update" },
+  getWebhooks: { library: { api: "webhooks", method: "list" } },
+  createWebhook: { library: { api: "webhooks", method: "create" } },
+  updateWebhook: { library: { api: "webhooks", method: "update" } },
   deleteWebhook: {
-    library: "webhooks.delete",
+    library: { api: "webhooks", method: "delete" },
     experimental: {
       reason: "Stage answered 200, but the deleted webhook was never seen missing from list().",
     },
   },
   activateWebhook: {
-    library: "webhooks.activate",
+    library: { api: "webhooks", method: "activate" },
     experimental: { reason: "Stage answered 200, but no status change to ACTIVE was recorded." },
   },
   deactivateWebhook: {
-    library: "webhooks.deactivate",
+    library: { api: "webhooks", method: "deactivate" },
     experimental: { reason: "Stage answered 200, but no status change to PASSIVE was recorded." },
   },
 
   // Stage
-  createTestOrder: { library: "StageApi.createTestOrder" },
-  updateTestOrderStatus: { library: "StageApi.updateTestOrderStatus" },
-  updateTestClaimToWaitingInAction: { library: "StageApi.moveTestClaimToWaitingInAction" },
+  createTestOrder: { library: { api: "StageApi", method: "createTestOrder" } },
+  updateTestOrderStatus: { library: { api: "StageApi", method: "updateTestOrderStatus" } },
+  updateTestClaimToWaitingInAction: {
+    library: { api: "StageApi", method: "moveTestClaimToWaitingInAction" },
+  },
 };
 
 /** Every operation's entry, keyed like {@link ENDPOINTS}. */
