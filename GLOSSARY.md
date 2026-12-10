@@ -20,7 +20,15 @@ _Avoid_: Rate bucket, endpoint group
 
 **Endpoint declaration**:
 What the client needs to call one Trendyol endpoint: method, path template, kind, pacing and response, and for a paged read its paging rules.
-_Avoid_: Route, operation
+_Avoid_: Route
+
+**Operation**:
+One named thing a seller can ask Trendyol to do, named as Trendyol's reference names it (or after the library method where Trendyol has no reference page). Several operations can share one endpoint declaration, as when they differ only in a parameter set.
+_Avoid_: Endpoint, call, route
+
+**Experimental**:
+The verification state of an operation that has not yet been seen to succeed on stage with every documented parameter set, or whose effect was never observed. An operation that is not experimental is verified.
+_Avoid_: Unverified, beta, unstable
 
 **Kind**:
 Whether an endpoint is a read or a write, meaning whether a lost response leaves the outcome unknown. Declared per endpoint; it is not the HTTP verb.
