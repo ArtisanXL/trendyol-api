@@ -122,6 +122,19 @@ describe("seller addresses", () => {
       await expect(client.seller.getAddresses()).resolves.toEqual({ supplierAddresses: [] });
     }
   });
+
+  it("keeps the address list when a default address is malformed", async () => {
+    fake.route("GET /sellers/{sellerId}/addresses", () =>
+      jsonResponse({
+        supplierAddresses: [{ id: 7, addressType: "Shipment" }],
+        defaultShipmentAddress: {},
+        defaultInvoiceAddress: null,
+      }),
+    );
+    const result = await client.seller.getAddresses();
+    expect(result.supplierAddresses).toHaveLength(1);
+    expect(result.defaultShipmentAddress).toBeUndefined();
+  });
 });
 
 const webhook = (id: string, extra: Record<string, unknown> = {}) => ({
