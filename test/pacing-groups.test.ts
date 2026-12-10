@@ -364,6 +364,13 @@ async function pacingsOf(call: Call): Promise<string[]> {
   }
 }
 
+/** Route templates of the requests one plain run of `call` sends through `connection` to `fake`. */
+async function routesOf(call: Call, connection: Connection, fake: FakeTrendyol): Promise<string[]> {
+  const before = fake.requests.length;
+  await settle(call, connection);
+  return fake.requests.slice(before).map((request) => String(request.route));
+}
+
 /**
  * `METHOD /path/template kind` of the requests a call sends. The route comes from the fake's own table, the
  * kind from a lost response: only a write leaves its outcome unknown.
@@ -371,8 +378,7 @@ async function pacingsOf(call: Call): Promise<string[]> {
 async function wireShapeOf(call: Call): Promise<string[]> {
   const fake = probeFake();
   const connection = connect(fake, { rateLimit: false });
-  await settle(call, connection);
-  const routes = fake.requests.map((request) => String(request.route));
+  const routes = await routesOf(call, connection, fake);
   const [route] = routes;
   if (routes.length !== 1 || route === undefined) return routes;
   fake.script(route, networkError());
@@ -483,27 +489,34 @@ describe("method, path template and kind on the wire", () => {
 });
 
 /**
- * Calls whose method takes no options. Every other call passes its options to the request, and the executor
- * owns what they do (ADR-0010), so one table pins the forwarding instead of a retry test per method.
+ * Calls whose method takes no options, written out on purpose: a call missing from this list lands in the
+ * options table below, so a new call fails there until it forwards its options or is listed here. Every
+ * other call passes its options to the request, and the executor owns what they do (ADR-0010), so one table
+ * pins the forwarding instead of a retry test per method.
  */
 const NO_OPTIONS = new Set([
   "getBatchRequestResult",
   "getUpdateAudits",
   "getQuestions",
   "getQuestionById",
-  ...DEFAULT_WINDOW_OPS,
+  "getBase",
+  "getApproved",
+  "getUnapproved",
+  "getApprovedInventoryAndPrice",
+  "getBrands",
+  "getBrandsByName",
+  "getCategoryTree",
+  "getCategoryAttributes",
+  "getCategoryAttributeValues",
+  "getCargoProviders",
+  "getSettlements",
+  "getOtherFinancials",
+  "getPaymentOrders",
+  "getCargoInvoiceItems",
 ]);
 /** `webhooks.list` takes only a `signal`. */
 const SIGNAL_ONLY = new Set(["listWebhooks"]);
 const WITH_OPTIONS = CALLS.filter(([op]) => !NO_OPTIONS.has(op));
-
-/** The route template a call sends to, read from a first run against the probe fake. */
-async function routeOf(call: Call, connection: Connection, fake: FakeTrendyol): Promise<string> {
-  await settle(call, connection);
-  const [request] = fake.requests;
-  expect(fake.requests, "one request per call").toHaveLength(1);
-  return String(request?.route);
-}
 
 describe("options reach the request", () => {
   it("names only known calls as taking no options", () => {
@@ -516,11 +529,12 @@ describe("options reach the request", () => {
     async (_op, call) => {
       const fake = probeFake();
       const connection = connect(fake, { rateLimit: false });
-      const route = await routeOf(call, connection, fake);
-      fake.script(route, rateLimited());
+      const [route, ...more] = await routesOf(call, connection, fake);
+      expect(more, "one request per call").toEqual([]);
+      fake.script(String(route), rateLimited());
       const error = await settle(call, connection, { retry: false });
       expect(error).toBeInstanceOf(TrendyolRateLimitError);
-      expect(fake.requests).toHaveLength(2);
+      expect(fake.requests.slice(1), "requests after the plain run").toHaveLength(1);
       fake.assertDone();
     },
   );
@@ -535,6 +549,7 @@ describe("options reach the request", () => {
     });
     expect(error).toBe(reason);
     expect(fake.requests).toHaveLength(0);
+    fake.assertDone();
   });
 });
 
