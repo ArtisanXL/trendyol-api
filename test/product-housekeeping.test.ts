@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   ARCHIVE_PRODUCTS_MAX_ITEMS,
   BRAND_IMAGES_MAX,
@@ -25,34 +25,47 @@ import {
   stageEmptyItems,
   stageUnlockNotLocked,
 } from "../src/testing/captures/product-housekeeping.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  networkError,
+  type Reply,
+  rateLimited,
+  stageError,
+  status,
+} from "../src/testing.ts";
 import { batchAccepted } from "./fixtures/product-writes.ts";
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const limited = () => new Response("{}", { status: 429 });
+const DELETE = "DELETE /product/sellers/{sellerId}/products";
+const ARCHIVE = "PUT /product/sellers/{sellerId}/products/archive-state";
+const UNLOCK = "PUT /product/sellers/{sellerId}/products/unlock";
+const BRANDS = "POST /product/sellers/{sellerId}/brands";
+const BATCH_RESULT = "GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}";
 
-function make(
-  respond?: Parameters<typeof createRecordingFetch>[0],
-  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
-) {
-  const recorder = createRecordingFetch(respond);
-  let clock = 0;
-  const sleeps: number[] = [];
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "key",
-    apiSecret: "secret",
-    fetch: recorder.fetch,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
-    },
-    now: () => clock,
-    random: () => 0,
-    ...options,
-  });
-  return { client, sleeps, ...recorder };
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+function make(options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {}) {
+  const fake = createFakeTrendyol({ sellerId: 12345 });
+  fakes.push(fake);
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, client, requests: fake.requests };
 }
+
+/** A fake whose `route` always answers `reply`. */
+function answering(route: string, reply: Reply, options?: Parameters<typeof make>[0]) {
+  const made = make(options);
+  made.fake.route(route, () => reply);
+  return made;
+}
+
+/** Virtual time between successive requests. */
+const gaps = (fake: FakeTrendyol) =>
+  fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
 
 const base = "https://apigw.trendyol.com/integration/product/sellers/12345";
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -71,6 +84,7 @@ const batchWrites = [
 ] as const;
 
 describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
+  const route = `${verb} /product/sellers/{sellerId}/${path}`;
   const call = (client: TrendyolClient, items: unknown, options?: object) =>
     (client.products[method] as (items: unknown, options?: object) => Promise<unknown>).call(
       client.products,
@@ -79,57 +93,54 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
     );
 
   it("sends the items as a JSON body and returns the batch id", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     await expect(call(client, [item])).resolves.toEqual({ batchRequestId: "batch-1" });
-    expect(requests[0]).toMatchObject({
-      method: verb,
-      url: `${base}/${path}`,
-      body: JSON.stringify({ items: [item] }),
-    });
+    expect(requests[0]?.method).toBe(verb);
+    expect(requests[0]?.url.href).toBe(`${base}/${path}`);
+    expect(JSON.stringify(requests[0]?.body)).toBe(JSON.stringify({ items: [item] }));
     expect(requests[0]?.headers["content-type"]).toBe("application/json");
   });
 
   it("drops keys the endpoint does not take", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     await call(client, [{ ...item, stray: 1, extra: { origin: "TR" } }]);
-    expect(JSON.parse(String(requests[0]?.body))).toEqual({ items: [item] });
+    expect(requests[0]?.body).toEqual({ items: [item] });
   });
 
   it("accepts a numeric batch id", async () => {
-    const { client } = make(() => json({ batchRequestId: 42 }));
+    const { client } = answering(route, jsonResponse({ batchRequestId: 42 }));
     await expect(call(client, [item])).resolves.toEqual({ batchRequestId: "42" });
   });
 
   it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    for (const status of [500, 502, 504]) {
-      const { client, requests } = make(() => json({}, status));
+    for (const code of [500, 502, 504]) {
+      const { client, requests } = answering(route, status(code, {}));
       await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolApiError);
       expect(requests).toHaveLength(1);
     }
-    const network = make(() => {
-      throw new TypeError("socket hang up");
-    });
+    const network = answering(route, networkError("socket hang up"));
     const error = await call(network.client, [item]).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TrendyolNetworkError);
     expect(error).toMatchObject({ outcomeUnknown: true });
     expect(network.requests).toHaveLength(1);
 
-    const timeout = make(() => {
-      throw new DOMException("timed out", "TimeoutError");
-    });
+    const timeout = answering(route, hang(), { timeoutMs: 5 });
     const timeoutError = await call(timeout.client, [item]).catch((e: unknown) => e);
     expect(timeoutError).toMatchObject({ outcomeUnknown: true });
     expect(timeout.requests).toHaveLength(1);
   });
 
   it("retries a 429 with an identical body, and not with retry: false", async () => {
-    const retried = make((_r, i) => (i === 0 ? limited() : json(batchAccepted)));
+    const retried = make();
+    retried.fake.script(route, rateLimited(), jsonResponse(batchAccepted));
     await call(retried.client, [item]);
     expect(retried.requests).toHaveLength(2);
-    expect(retried.requests[1]?.body).toBe(retried.requests[0]?.body);
+    expect(JSON.stringify(retried.requests[1]?.body)).toBe(
+      JSON.stringify(retried.requests[0]?.body),
+    );
     expect(retried.requests[1]?.method).toBe(verb);
 
-    const off = make(limited);
+    const off = answering(route, rateLimited());
     await expect(call(off.client, [item], { retry: false })).rejects.toBeInstanceOf(
       TrendyolRateLimitError,
     );
@@ -137,7 +148,7 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
   });
 
   it("stops on an aborted signal before sending", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     const controller = new AbortController();
     controller.abort(new Error("stop"));
     await expect(call(client, [item], { signal: controller.signal })).rejects.toThrow("stop");
@@ -145,16 +156,16 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
   });
 
   it("is paced by the product-write group", async () => {
-    const { client, sleeps } = make(() => json(batchAccepted), {
+    const { fake, client } = answering(route, jsonResponse(batchAccepted), {
       pacing: { groups: { "product-write": { limit: 1 } } },
     });
     await call(client, [item]);
     await call(client, [item]);
-    expect(sleeps).toEqual([60_000]);
+    expect(gaps(fake)).toEqual([60_000]);
   });
 
   it("accepts exactly the cap and refuses one more before sending", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     await call(
       client,
       Array.from({ length: max }, () => item),
@@ -190,7 +201,7 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
   });
 
   it("names the failing item index and never a value", async () => {
-    const { client } = make(() => json(batchAccepted));
+    const { client } = answering(route, jsonResponse(batchAccepted));
     const secret = "S".repeat(41);
     const error = (await call(client, [item, { ...item, barcode: secret }]).catch(
       (e: unknown) => e,
@@ -202,15 +213,16 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
 
   it("throws a malformed-response error when the answer has no batch id", async () => {
     for (const payload of [{ ok: true }, { batchRequestId: "" }, []]) {
-      const { client } = make(() => json(payload));
+      const { client } = answering(route, jsonResponse(payload));
       await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
     }
   });
 
   it("keeps an echoing server's input out of error message, url, string form and stack", async () => {
     const secret = "SECRET-BARCODE";
-    const { client } = make((request) =>
-      json({ echoed: request.body, errors: [{ key: "x", message: secret }] }, 400),
+    const { fake, client } = make();
+    fake.route(route, (request) =>
+      status(400, { echoed: request.body, errors: [{ key: "x", message: secret }] }),
     );
     const error = (await call(client, [{ ...item, barcode: secret }]).catch(
       (e: unknown) => e,
@@ -231,33 +243,33 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
 
 describe("pacing and abort across the housekeeping writes", () => {
   it("delete, archive, unlock and createBrand share the product-write group", async () => {
-    const { client, sleeps } = make(() => json({ ...batchAccepted, brandId: 1 }), {
+    const { fake, client } = make({
       pacing: { groups: { "product-write": { limit: 1 } } },
     });
+    for (const route of [DELETE, ARCHIVE, UNLOCK, BRANDS]) {
+      fake.route(route, () => jsonResponse({ ...batchAccepted, brandId: 1 }));
+    }
     await client.products.deleteProducts([{ barcode: "A" }]);
     await client.products.archiveProducts([{ barcode: "A", archived: true }]);
     await client.products.unlockProducts([{ barcode: "A" }]);
     await client.products.createBrand({ name: "X", images: [PNG] });
-    expect(sleeps).toEqual([60_000, 60_000, 60_000]);
+    expect(gaps(fake)).toEqual([60_000, 60_000, 60_000]);
   });
 
   it("an abort during the 429 backoff stops without another request", async () => {
     const controller = new AbortController();
-    const recorder = createRecordingFetch(limited);
-    const client = new TrendyolClient({
-      sellerId: 12345,
-      apiKey: "key",
-      apiSecret: "secret",
-      fetch: recorder.fetch,
-      sleep: async () => controller.abort(new Error("stop")),
-      random: () => 0,
+    const { fake, client, requests } = make();
+    fake.route(ARCHIVE, () => {
+      // Fires 1 ms into the 7 s backoff that follows this 429.
+      void fake.clock.sleep(1).then(() => controller.abort(new Error("stop")));
+      return rateLimited({ retryAfter: 7 });
     });
     await expect(
       client.products.archiveProducts([{ barcode: "A", archived: true }], {
         signal: controller.signal,
       }),
     ).rejects.toThrow("stop");
-    expect(recorder.requests).toHaveLength(1);
+    expect(requests).toHaveLength(1);
   });
 });
 
@@ -265,13 +277,16 @@ describe("serialized errors carry no request data", () => {
   it("JSON.stringify and cause stay clean when the server does not echo the request", async () => {
     const secret = "SECRET-INPUT";
     const calls = [
-      (c: TrendyolClient) => c.products.deleteProducts([{ barcode: secret }]),
-      (c: TrendyolClient) => c.products.archiveProducts([{ barcode: secret, archived: true }]),
-      (c: TrendyolClient) => c.products.unlockProducts([{ barcode: secret }]),
-      (c: TrendyolClient) => c.products.createBrand({ name: secret, images: [PNG] }),
-    ];
-    for (const run of calls) {
-      const { client } = make(() => json({ errors: [{ key: "x", message: "bad" }] }, 400));
+      [DELETE, (c: TrendyolClient) => c.products.deleteProducts([{ barcode: secret }])],
+      [
+        ARCHIVE,
+        (c: TrendyolClient) => c.products.archiveProducts([{ barcode: secret, archived: true }]),
+      ],
+      [UNLOCK, (c: TrendyolClient) => c.products.unlockProducts([{ barcode: secret }])],
+      [BRANDS, (c: TrendyolClient) => c.products.createBrand({ name: secret, images: [PNG] })],
+    ] as const;
+    for (const [route, run] of calls) {
+      const { client } = answering(route, status(400, { errors: [{ key: "x", message: "bad" }] }));
       const error = (await run(client).catch((e: unknown) => e)) as TrendyolApiError;
       expect(error).toBeInstanceOf(TrendyolApiError);
       for (const text of [JSON.stringify(error), String(error.cause), error.message]) {
@@ -283,7 +298,7 @@ describe("serialized errors carry no request data", () => {
 
 describe("archiveProducts input", () => {
   it("requires a boolean `archived` and sends false as false", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(ARCHIVE, jsonResponse(batchAccepted));
     for (const archived of [undefined, null, "true", 1, 0]) {
       await expect(
         client.products.archiveProducts([{ barcode: "A", archived } as never]),
@@ -291,7 +306,7 @@ describe("archiveProducts input", () => {
     }
     expect(requests).toHaveLength(0);
     await client.products.archiveProducts([{ barcode: "A", archived: false }]);
-    expect(JSON.parse(String(requests[0]?.body))).toEqual({
+    expect(requests[0]?.body).toEqual({
       items: [{ barcode: "A", archived: false }],
     });
   });
@@ -313,7 +328,7 @@ describe("stage captures of the housekeeping batches", () => {
       [stageDeleteRefused, "ProductDelete", 1],
     ] as const;
     for (const [capture, type, failed] of captures) {
-      const { client } = make(() => json(capture));
+      const { client } = answering(BATCH_RESULT, jsonResponse(capture));
       const result = await client.products.waitForBatch("BATCH-H-0001", { intervalMs: 1 });
       expect(result.batchRequestType).toBe(type);
       expect(result.failedItemCount).toBe(failed);
@@ -324,15 +339,24 @@ describe("stage captures of the housekeeping batches", () => {
 
   it("route stage 400 bodies through TrendyolApiError with the body kept", async () => {
     const cases = [
-      [stageDeleteRepeated, (c: TrendyolClient) => c.products.deleteProducts([{ barcode: "A" }])],
-      [stageEmptyItems, (c: TrendyolClient) => c.products.unlockProducts([{ barcode: "A" }])],
+      [
+        stageDeleteRepeated,
+        DELETE,
+        (c: TrendyolClient) => c.products.deleteProducts([{ barcode: "A" }]),
+      ],
+      [
+        stageEmptyItems,
+        UNLOCK,
+        (c: TrendyolClient) => c.products.unlockProducts([{ barcode: "A" }]),
+      ],
       [
         stageArchivedNotBoolean,
+        ARCHIVE,
         (c: TrendyolClient) => c.products.archiveProducts([{ barcode: "A", archived: true }]),
       ],
     ] as const;
-    for (const [body, run] of cases) {
-      const { client } = make(() => json(body, 400));
+    for (const [body, route, run] of cases) {
+      const { client } = answering(route, stageError(body));
       await expect(run(client)).rejects.toMatchObject({
         name: "TrendyolApiError",
         status: 400,
@@ -344,12 +368,14 @@ describe("stage captures of the housekeeping batches", () => {
 
 describe("products.createBrand", () => {
   const input = { name: "Brand X", images: [PNG] };
+  const created = jsonResponse(stageBrandCreated, { status: 201 });
 
   it("posts multipart with the name, named image parts and the default storeFrontCode", async () => {
-    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const { client, requests } = answering(BRANDS, created);
     await expect(client.products.createBrand(input)).resolves.toEqual({ brandId: "5001" });
     const request = requests[0];
-    expect(request).toMatchObject({ method: "POST", url: `${base}/brands` });
+    expect(request?.method).toBe("POST");
+    expect(request?.url.href).toBe(`${base}/brands`);
     expect(request?.headers.storefrontcode).toBe("TR");
     expect(request?.headers["content-type"]).toBeUndefined();
     const form = request?.body as FormData;
@@ -362,7 +388,7 @@ describe("products.createBrand", () => {
   });
 
   it("sends storefrontCode from the options and derives type and extension from the bytes", async () => {
-    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const { client, requests } = answering(BRANDS, created);
     const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
     const gif = new Blob([Uint8Array.from([0x47, 0x49, 0x46, 0x38, 1])], { type: "text/plain" });
     await client.products.createBrand(
@@ -380,7 +406,7 @@ describe("products.createBrand", () => {
   });
 
   it("ignores a mismatched Blob type and refuses bytes that are not a known image", async () => {
-    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const { client, requests } = answering(BRANDS, created);
     const lying = new Blob([PNG], { type: "image/jpeg" });
     await client.products.createBrand({ name: "X", images: [lying] });
     const form = requests[0]?.body as FormData;
@@ -407,7 +433,7 @@ describe("products.createBrand", () => {
   });
 
   it("validates storefrontCode locally without echoing it", async () => {
-    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const { client, requests } = answering(BRANDS, created);
     const bad = ["", " ", "T", "TURKEYLAND", "T\r\nX: y", "T R", "ÇÖ", "T1", 5 as never];
     for (const storefrontCode of bad) {
       const error = (await client.products
@@ -422,7 +448,7 @@ describe("products.createBrand", () => {
   });
 
   it("accepts a numeric or string brand id and a 200 answer", async () => {
-    const { client } = make(() => json({ brandId: "77" }));
+    const { client } = answering(BRANDS, jsonResponse({ brandId: "77" }));
     await expect(client.products.createBrand(input)).resolves.toEqual({ brandId: "77" });
   });
 
@@ -461,14 +487,15 @@ describe("products.createBrand", () => {
   });
 
   it("accepts exactly 3 images", async () => {
-    const { client, requests } = make(() => json(stageBrandCreated, 201));
+    const { client, requests } = answering(BRANDS, created);
     await client.products.createBrand({ name: "X", images: [PNG, PNG, PNG] });
     const form = requests[0]?.body as FormData;
     expect(form.getAll("images")).toHaveLength(3);
   });
 
   it("retries a 429 with the same form, and not with retry: false", async () => {
-    const retried = make((_r, i) => (i === 0 ? limited() : json(stageBrandCreated, 201)));
+    const retried = make();
+    retried.fake.script(BRANDS, rateLimited(), created);
     await retried.client.products.createBrand(input);
     expect(retried.requests).toHaveLength(2);
     const names = retried.requests.map((r) => (r.body as FormData).get("name"));
@@ -481,7 +508,7 @@ describe("products.createBrand", () => {
     );
     expect(bytes[1]).toEqual(PNG);
 
-    const off = make(limited);
+    const off = answering(BRANDS, rateLimited());
     await expect(off.client.products.createBrand(input, { retry: false })).rejects.toBeInstanceOf(
       TrendyolRateLimitError,
     );
@@ -499,29 +526,25 @@ describe("products.createBrand", () => {
   });
 
   it("is paced by the product-write group", async () => {
-    const { client, sleeps } = make(() => json(stageBrandCreated, 201), {
+    const { fake, client } = answering(BRANDS, created, {
       pacing: { groups: { "product-write": { limit: 1 } } },
     });
     await client.products.createBrand(input);
     await client.products.createBrand(input);
-    expect(sleeps).toEqual([60_000]);
+    expect(gaps(fake)).toEqual([60_000]);
   });
 
   it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    const server = make(() => json({}, 500));
+    const server = answering(BRANDS, status(500, {}));
     await expect(server.client.products.createBrand(input)).rejects.toBeInstanceOf(
       TrendyolApiError,
     );
     expect(server.requests).toHaveLength(1);
-    const network = make(() => {
-      throw new TypeError("socket hang up");
-    });
+    const network = answering(BRANDS, networkError("socket hang up"));
     const error = await network.client.products.createBrand(input).catch((e: unknown) => e);
     expect(error).toMatchObject({ name: "TrendyolNetworkError", outcomeUnknown: true });
     expect(network.requests).toHaveLength(1);
-    const timeout = make(() => {
-      throw new DOMException("timed out", "TimeoutError");
-    });
+    const timeout = answering(BRANDS, hang(), { timeoutMs: 5 });
     await expect(timeout.client.products.createBrand(input)).rejects.toMatchObject({
       outcomeUnknown: true,
     });
@@ -529,7 +552,7 @@ describe("products.createBrand", () => {
 
   it("throws a malformed-response error when the answer has no brand id", async () => {
     for (const payload of [{}, { brandId: "" }, { brandId: null }, []]) {
-      const { client } = make(() => json(payload, 201));
+      const { client } = answering(BRANDS, jsonResponse(payload, { status: 201 }));
       await expect(client.products.createBrand(input)).rejects.toBeInstanceOf(
         TrendyolMalformedResponseError,
       );
@@ -538,7 +561,7 @@ describe("products.createBrand", () => {
 
   it("routes the captured stage 400s through TrendyolApiError", async () => {
     for (const body of [stageBrandExists, stageBrandNotAnImage, stageBrandNoExtension]) {
-      const { client } = make(() => json(body, 400));
+      const { client } = answering(BRANDS, stageError(body));
       await expect(client.products.createBrand(input)).rejects.toMatchObject({
         name: "TrendyolApiError",
         status: 400,
@@ -549,8 +572,9 @@ describe("products.createBrand", () => {
 
   it("keeps an echoing server's input out of error message, url, string form and stack", async () => {
     const secret = "SECRET-BRAND-NAME";
-    const { client } = make(() =>
-      json({ echoed: secret, errors: [{ key: "x", message: secret }] }, 400),
+    const { client } = answering(
+      BRANDS,
+      status(400, { echoed: secret, errors: [{ key: "x", message: secret }] }),
     );
     const error = (await client.products
       .createBrand({ name: secret, images: [PNG] })

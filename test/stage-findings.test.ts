@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { TrendyolApiError, TrendyolClient, TrendyolTimeoutError } from "../src/index.ts";
 import {
   stageBrandInvalidStorefront,
@@ -26,7 +26,14 @@ import {
   stageUpdateAuditFail,
   stageUpdateAuditsNoStatus,
 } from "../src/testing/captures/stage-errors.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  jsonResponse,
+  type Reply,
+  stageError,
+  status,
+} from "../src/testing.ts";
 import { PNG_BYTES } from "./fixtures/order-writes.ts";
 
 // Stage answers of 2026-12-07 (issues #37, #38, #39), replayed through the real methods. The library does
@@ -34,24 +41,45 @@ import { PNG_BYTES } from "./fixtures/order-writes.ts";
 // wire, and the typed error carries the status and the parsed body. The strict-`params` test is the one
 // case that is refused locally, before any request.
 
-const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
+const PACKAGE = "/order/sellers/{sellerId}/shipment-packages/{packageId}";
+const SPLIT = `POST ${PACKAGE}/split`;
+const MULTI_SPLIT = `POST ${PACKAGE}/multi-split`;
+const QUANTITY_SPLIT = `POST ${PACKAGE}/quantity-split`;
+const LABOR_COSTS = `PUT ${PACKAGE}/labor-costs`;
+const ALTERNATIVE_DELIVERY = `PUT ${PACKAGE}/alternative-delivery`;
+const MANUAL_DELIVER = `PUT ${PACKAGE}/manual-deliver`;
+const MANUAL_DELIVER_TRACKING =
+  "PUT /order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber}";
+const CARGO_PROVIDER = `PUT ${PACKAGE}/cargo-providers`;
+const INVOICE_LINK = "POST /sellers/{sellerId}/seller-invoice-links";
+const CREATE_LABEL = "POST /sellers/{sellerId}/common-label/{cargoTrackingNumber}";
+const CLAIM_ISSUE = "POST /order/sellers/{sellerId}/claims/{claimId}/issue";
+const APPROVE = "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve";
+const CREATE_CLAIM = "POST /order/sellers/{sellerId}/claims/create";
+const BRANDS = "POST /product/sellers/{sellerId}/brands";
+const UPDATE_AUDITS = "GET /product/sellers/{sellerId}/products/{contentId}/update-audits";
+const CONTENT = "POST /product/sellers/{sellerId}/products/content-bulk-update";
+const BATCH_RESULT = "GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}";
 
-function make(respond: Parameters<typeof createRecordingFetch>[0]) {
-  const recorder = createRecordingFetch(respond);
-  let clock = 0;
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: recorder.fetch,
-    sleep: async (ms) => {
-      clock += ms;
-    },
-    now: () => clock,
-    random: () => 0,
-  });
-  return { client, ...recorder };
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+function make() {
+  const fake = createFakeTrendyol({ sellerId: 12345 });
+  fakes.push(fake);
+  const client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+  return { fake, client, requests: fake.requests };
+}
+
+/** A fake whose `routes` always answer `reply`. */
+function answering(routes: string | readonly string[], reply: Reply) {
+  const made = make();
+  for (const route of typeof routes === "string" ? [routes] : routes) {
+    made.fake.route(route, () => reply);
+  }
+  return made;
 }
 
 const PRODUCTS = "https://apigw.trendyol.com/integration/product/sellers/12345";
@@ -70,6 +98,7 @@ type Case = [
   body: unknown,
   method: string,
   url: string,
+  route: string,
 ];
 
 const ORDERS = "https://apigw.trendyol.com/integration/order/sellers/12345";
@@ -84,6 +113,7 @@ const refusals: Case[] = [
     stageSplitSamePackage,
     "POST",
     `${PKG}/split`,
+    SPLIT,
   ],
   [
     "split: line id repeated across groups",
@@ -92,6 +122,7 @@ const refusals: Case[] = [
     stageSplitRecurringLineIds,
     "POST",
     `${PKG}/multi-split`,
+    MULTI_SPLIT,
   ],
   [
     "split: package not splittable",
@@ -100,6 +131,7 @@ const refusals: Case[] = [
     stageSplitNotAvailable,
     "POST",
     `${PKG}/multi-split`,
+    MULTI_SPLIT,
   ],
   [
     "split: unknown line id on multi-split",
@@ -108,6 +140,7 @@ const refusals: Case[] = [
     stageSplitUnknownLine,
     "POST",
     `${PKG}/multi-split`,
+    MULTI_SPLIT,
   ],
   [
     "quantity split: quantity above the line",
@@ -117,6 +150,7 @@ const refusals: Case[] = [
     stageSplitSamePackage,
     "POST",
     `${PKG}/quantity-split`,
+    QUANTITY_SPLIT,
   ],
   [
     "quantity split: unknown line id",
@@ -125,6 +159,7 @@ const refusals: Case[] = [
     stageSplitLineIdEmpty,
     "POST",
     `${PKG}/quantity-split`,
+    QUANTITY_SPLIT,
   ],
   [
     "labor costs: category not eligible",
@@ -133,6 +168,7 @@ const refusals: Case[] = [
     stageLaborCostNotEligible,
     "PUT",
     `${PKG}/labor-costs`,
+    LABOR_COSTS,
   ],
   [
     "alternative delivery: digitalCode on a physical package",
@@ -146,6 +182,7 @@ const refusals: Case[] = [
     stageDigitalBusinessUnit,
     "PUT",
     `${PKG}/alternative-delivery`,
+    ALTERNATIVE_DELIVERY,
   ],
   [
     "manual deliver: shipped under six hours ago",
@@ -154,6 +191,7 @@ const refusals: Case[] = [
     stageManualDeliverTooEarly,
     "PUT",
     `${PKG}/manual-deliver`,
+    MANUAL_DELIVER,
   ],
   [
     "manual deliver by tracking number: wrong status",
@@ -162,6 +200,7 @@ const refusals: Case[] = [
     stageManualDeliverStatus,
     "PUT",
     `${ORDERS}/manual-deliver/7260000000000001`,
+    MANUAL_DELIVER_TRACKING,
   ],
   [
     "cargo provider: TEX cannot carry the package",
@@ -170,6 +209,7 @@ const refusals: Case[] = [
     stageCargoProviderTex,
     "PUT",
     `${PKG}/cargo-providers`,
+    CARGO_PROVIDER,
   ],
   [
     "invoice link: package already has a link",
@@ -178,6 +218,7 @@ const refusals: Case[] = [
     stageInvoiceLinkExists,
     "POST",
     `${SELLER_INVOICES}/seller-invoice-links`,
+    INVOICE_LINK,
   ],
   [
     "invoice link: link already used",
@@ -186,6 +227,7 @@ const refusals: Case[] = [
     stageInvoiceLinkUsed,
     "POST",
     `${SELLER_INVOICES}/seller-invoice-links`,
+    INVOICE_LINK,
   ],
   [
     "common label: package status not valid",
@@ -194,6 +236,7 @@ const refusals: Case[] = [
     stageLabelPackageStatusNotValid,
     "POST",
     `${SELLER_INVOICES}/common-label/7260000000000001`,
+    CREATE_LABEL,
   ],
   [
     "claim issue: reason 1651 is always refused",
@@ -207,6 +250,7 @@ const refusals: Case[] = [
     stageClaimRequestFailed,
     "POST",
     `${CLAIMS}/c/issue`,
+    CLAIM_ISSUE,
   ],
   [
     "claim issue: unknown reason is a 404",
@@ -220,6 +264,7 @@ const refusals: Case[] = [
     stageClaimRequestFailed,
     "POST",
     `${CLAIMS}/c/issue`,
+    CLAIM_ISSUE,
   ],
   [
     "approve: 1001 entries are not capped locally",
@@ -232,6 +277,7 @@ const refusals: Case[] = [
     stageClaimRequestFailed,
     "PUT",
     `${CLAIMS}/c/items/approve`,
+    APPROVE,
   ],
   [
     "brand: storefront code AZ",
@@ -240,6 +286,7 @@ const refusals: Case[] = [
     stageBrandInvalidStorefront,
     "POST",
     `${PRODUCTS}/brands`,
+    BRANDS,
   ],
   [
     "update audits without a status",
@@ -248,6 +295,7 @@ const refusals: Case[] = [
     stageUpdateAuditsNoStatus,
     "GET",
     `${PRODUCTS}/products/5001/update-audits`,
+    UPDATE_AUDITS,
   ],
 ];
 
@@ -259,47 +307,58 @@ const createClaimRefusals: [status: number, body: unknown][] = [
 ];
 
 describe("stage answers of 2026-12-07 replayed through the methods", () => {
-  it.each(refusals)("%s", async (_name, call, status, body, method, url) => {
-    const { client, requests } = make(() => json(body, status));
+  it.each(refusals)("%s", async (_name, call, status, body, method, url, route) => {
+    const { client, requests } = answering(route, stageError(body, { status }));
     const error = await call(client).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TrendyolApiError);
     expect((error as TrendyolApiError).status).toBe(status);
     expect((error as TrendyolApiError).body).toEqual(body);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.method).toBe(method);
-    expect(requests[0]?.url).toBe(url);
+    expect(requests[0]?.url.href).toBe(url);
   });
 
   it("getUpdateAudits sends no status filter unless asked", async () => {
-    const { client, requests } = make(() => json(stageUpdateAuditsNoStatus, 500));
+    const { client, requests } = answering(
+      UPDATE_AUDITS,
+      stageError(stageUpdateAuditsNoStatus, { status: 500 }),
+    );
     await client.products.getUpdateAudits(5001).catch(() => undefined);
-    expect(new URL(requests[0]?.url ?? "").searchParams.has("status")).toBe(false);
+    expect(requests[0]?.url.searchParams.has("status")).toBe(false);
   });
 
   it("createClaim maps every refusal to a typed error with the status and body", async () => {
     for (const [status, body] of createClaimRefusals) {
-      const { client, requests } = make(() => json(body, status));
+      const { client, requests } = answering(CREATE_CLAIM, stageError(body, { status }));
       const error = await client.claims.createClaim(claimInput).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(TrendyolApiError);
       expect((error as TrendyolApiError).status).toBe(status);
       expect((error as TrendyolApiError).body).toEqual(body);
-      expect(requests[0]).toMatchObject({ method: "POST", url: CLAIMS_CREATE });
+      expect(requests[0]?.method).toBe("POST");
+      expect(requests[0]?.url.href).toBe(CLAIMS_CREATE);
     }
   });
 
   it("sends a duplicate line id across groups and a 1001-entry approve list unchanged", async () => {
-    const { client, requests } = make(() => new Response(null, { status: 200 }));
+    const { client, requests } = answering([MULTI_SPLIT, APPROVE], status(200));
     await client.orders.splitPackageByLines(7, [[1], [1, 2]]);
     await client.claims.approveClaimLineItems(
       "c",
       Array.from({ length: 1001 }, () => "i"),
     );
-    expect(JSON.parse(requests[0]?.body as string).splitGroups).toHaveLength(2);
-    expect(JSON.parse(requests[1]?.body as string).claimLineItemIdList).toHaveLength(1001);
+    expect((requests[0]?.body as { splitGroups: unknown[] } | undefined)?.splitGroups).toHaveLength(
+      2,
+    );
+    expect(
+      (requests[1]?.body as { claimLineItemIdList: unknown[] } | undefined)?.claimLineItemIdList,
+    ).toHaveLength(1001);
   });
 
   it("sends reason 1651 without files and a title-only content update, as the docs allow", async () => {
-    const { client, requests } = make(() => json({ batchRequestId: "b" }, 200));
+    const { client, requests } = answering(
+      [CLAIM_ISSUE, CONTENT],
+      jsonResponse({ batchRequestId: "b" }),
+    );
     await client.claims.createClaimIssue("c", {
       claimIssueReasonId: 1651,
       claimItemIds: ["i"],
@@ -310,7 +369,7 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
   });
 
   it("createClaim resolves on 201 with a numeric tracking number", async () => {
-    const { client } = make(() => json(stageCreatedClaim, 201));
+    const { client } = answering(CREATE_CLAIM, jsonResponse(stageCreatedClaim, { status: 201 }));
     await expect(client.claims.createClaim(claimInput)).resolves.toEqual({
       ...stageCreatedClaim,
       cargoTrackingNumber: "7330000000",
@@ -318,7 +377,7 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
   });
 
   it("approveClaimLineItems keeps params strict although stage accepts any value", async () => {
-    const { client, requests } = make(() => new Response(null, { status: 200 }));
+    const { client, requests } = answering(APPROVE, status(200));
     await expect(
       client.claims.approveClaimLineItems("c", ["i"], { a: 1 } as never),
     ).rejects.toThrow();
@@ -326,9 +385,9 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
   });
 
   it("getUpdateAudits parses the FAIL audit of a not-for-sale product", async () => {
-    const { client, requests } = make(() => json(stageUpdateAuditFail, 200));
+    const { client, requests } = answering(UPDATE_AUDITS, jsonResponse(stageUpdateAuditFail));
     const page = await client.products.getUpdateAudits(5001, { status: "FAIL" });
-    expect(requests[0]?.url).toContain("status=FAIL");
+    expect(requests[0]?.url.href).toContain("status=FAIL");
     expect(page.content[0]?.updates[0]?.rejectReasons[0]).toMatchObject({
       type: "LISTING_NOT_SALEABLE",
       reason: "Product Not Found",
@@ -336,8 +395,11 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
   });
 
   it("reads a title-only content update failure and a stuck unlock batch from the batch result", async () => {
-    const answers = [stageContentUpdateFailed, stageUnlockStuck];
-    const { client } = make(() => json(answers.shift(), 200));
+    const { fake, client } = make();
+    fake.route(BATCH_RESULT, [
+      jsonResponse(stageContentUpdateFailed),
+      jsonResponse(stageUnlockStuck),
+    ]);
     const failed = await client.products.getBatchRequestResult("b");
     expect(failed.items[0]?.failureReasons[0]).toContain("Açıklama veya HTML açıklama");
     const stuck = await client.products.getBatchRequestResult("b");
@@ -345,7 +407,7 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
   });
 
   it("waitForBatch times out on a batch that stays IN_PROGRESS", async () => {
-    const { client } = make(() => json(stageUnlockStuck, 200));
+    const { client } = answering(BATCH_RESULT, jsonResponse(stageUnlockStuck));
     await expect(
       client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 50 }),
     ).rejects.toBeInstanceOf(TrendyolTimeoutError);

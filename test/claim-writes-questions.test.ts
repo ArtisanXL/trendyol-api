@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   ANSWER_MAX_LENGTH,
   ANSWER_MIN_LENGTH,
@@ -9,7 +9,17 @@ import {
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
-import { createRecordingFetch, type RecordedRequest } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeRequest,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  networkError,
+  type Reply,
+  rateLimited,
+  status,
+} from "../src/testing.ts";
 import {
   answerAcceptedObject,
   answerAcceptedText,
@@ -21,40 +31,49 @@ import {
   rejectedQuestion,
 } from "./fixtures/claim-questions.ts";
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const CREATE_CLAIM = "POST /order/sellers/{sellerId}/claims/create";
+const APPROVE = "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve";
+const ISSUE = "POST /order/sellers/{sellerId}/claims/{claimId}/issue";
+const QUESTIONS = "GET /qna/sellers/{sellerId}/questions/filter";
+const QUESTION = "GET /qna/sellers/{sellerId}/questions/{id}";
+const ANSWER = "POST /qna/sellers/{sellerId}/questions/{id}/answers";
 
-function make(
-  respond?: Parameters<typeof createRecordingFetch>[0],
-  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
-) {
-  const recorder = createRecordingFetch(respond);
-  const sleeps: number[] = [];
-  let clock = 0;
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "key",
-    apiSecret: "secret",
-    fetch: recorder.fetch,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
-    },
-    now: () => clock,
-    random: () => 0,
-    ...options,
-  });
-  return { client, sleeps, ...recorder };
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+function make(options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {}) {
+  const fake = createFakeTrendyol({ sellerId: 12345 });
+  fakes.push(fake);
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, client, requests: fake.requests };
 }
 
+/** A fake whose `route` always answers `answer`. */
+function answering(
+  route: string,
+  answer: Reply | ((request: FakeRequest) => Reply),
+  options?: Parameters<typeof make>[0],
+) {
+  const made = make(options);
+  made.fake.route(route, typeof answer === "function" ? answer : () => answer);
+  return made;
+}
+
+/** Virtual send times, relative to the first request. */
+const sendTimes = (fake: FakeTrendyol) =>
+  fake.requests.map((request) => request.at - (fake.requests[0]?.at ?? 0));
+
 /** A 4xx whose body echoes the request, as a server might, so a leak into the error would be visible. */
-function echoing(status = 400) {
-  return (request: RecordedRequest) => {
+function echoing(code = 400) {
+  return (request: FakeRequest) => {
     const { body } = request;
     const echoed =
       body instanceof FormData
         ? [...body.entries()].map(([key, value]) => `${key}=${String(value)}`).join("&")
-        : String(body);
-    return json({ echoed }, status);
+        : JSON.stringify(body);
+    return status(code, { echoed });
   };
 }
 
@@ -70,15 +89,10 @@ function expectNoLeak(error: unknown, ...secrets: string[]) {
   }
 }
 
-function fileOf(request: RecordedRequest | undefined): File | undefined {
+function fileOf(request: FakeRequest | undefined): File | undefined {
   const part = request?.body instanceof FormData ? request.body.get("files") : null;
   return part instanceof File ? part : undefined;
 }
-
-const hangUntilAborted: typeof fetch = (_url, init) =>
-  new Promise((_resolve, reject) => {
-    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-  });
 
 const claimInput = {
   orderNumber: "ORD-1",
@@ -87,7 +101,7 @@ const claimInput = {
 
 describe("claims.createClaim", () => {
   it("posts the documented body and returns the ids as strings", async () => {
-    const { client, requests } = make(() => json(createdClaimNumericTracking));
+    const { client, requests } = answering(CREATE_CLAIM, jsonResponse(createdClaimNumericTracking));
     const input = {
       ...claimInput,
       claimItems: [{ barcode: "A-1", quantity: 2, reasonId: 401, customerNote: "note" }],
@@ -100,21 +114,21 @@ describe("claims.createClaim", () => {
       ...createdClaim,
       cargoTrackingNumber: "7330000000",
     });
-    expect(requests[0]).toMatchObject({
-      method: "POST",
-      url: "https://apigw.trendyol.com/integration/order/sellers/12345/claims/create",
-      body: JSON.stringify(input),
-    });
+    expect(requests[0]?.method).toBe("POST");
+    expect(requests[0]?.url.href).toBe(
+      "https://apigw.trendyol.com/integration/order/sellers/12345/claims/create",
+    );
+    expect(JSON.stringify(requests[0]?.body)).toBe(JSON.stringify(input));
   });
 
   it("omits optional fields that are not set", async () => {
-    const { client, requests } = make(() => json(createdClaim));
+    const { client, requests } = answering(CREATE_CLAIM, jsonResponse(createdClaim));
     await client.claims.createClaim({ ...claimInput, claimItems: [...claimInput.claimItems] });
-    expect(requests[0]?.body).toBe(JSON.stringify(claimInput));
+    expect(JSON.stringify(requests[0]?.body)).toBe(JSON.stringify(claimInput));
   });
 
   it("rejects invalid input before sending anything", async () => {
-    const { client, requests } = make(() => json(createdClaim));
+    const { client, requests } = answering(CREATE_CLAIM, jsonResponse(createdClaim));
     const bad: unknown[] = [
       null,
       { ...claimInput, orderNumber: 5 },
@@ -140,7 +154,10 @@ describe("claims.createClaim", () => {
   });
 
   it("parses leniently and throws on an unusable body", async () => {
-    const lenient = make(() => json({ claimId: 7, claimItemIds: null, extra: true }));
+    const lenient = answering(
+      CREATE_CLAIM,
+      jsonResponse({ claimId: 7, claimItemIds: null, extra: true }),
+    );
     await expect(lenient.client.claims.createClaim(claimInput)).resolves.toEqual({
       claimId: "7",
       cargoTrackingNumber: undefined,
@@ -149,7 +166,7 @@ describe("claims.createClaim", () => {
   });
 
   it("does not retry a 5xx and keeps the request out of the error", async () => {
-    const { client, requests } = make(echoing(500));
+    const { client, requests } = answering(CREATE_CLAIM, echoing(500));
     const error = await client.claims
       .createClaim({
         orderNumber: "ORD-PRIVATE",
@@ -161,7 +178,7 @@ describe("claims.createClaim", () => {
   });
 
   it("accepts blank order numbers and barcodes (only a maximum is documented elsewhere)", async () => {
-    const { client, requests } = make(() => json(createdClaim));
+    const { client, requests } = answering(CREATE_CLAIM, jsonResponse(createdClaim));
     await client.claims.createClaim({
       orderNumber: "",
       claimItems: [{ barcode: "", quantity: 1, reasonId: 401 }],
@@ -170,25 +187,24 @@ describe("claims.createClaim", () => {
   });
 
   it("marks timeouts and network errors as outcome unknown, without retrying", async () => {
-    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timedOut = answering(CREATE_CLAIM, hang(), { timeoutMs: 5 });
     const timeout = await timedOut.client.claims.createClaim(claimInput).catch((e) => e);
     expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
     expect(timeout.outcomeUnknown).toBe(true);
-    const down = make(undefined, {
-      fetch: async () => {
-        throw new TypeError("connection reset");
-      },
-    });
+    expect(timedOut.requests).toHaveLength(1);
+    const down = answering(CREATE_CLAIM, networkError("connection reset"));
     const network = await down.client.claims.createClaim(claimInput).catch((e) => e);
     expect(network).toBeInstanceOf(TrendyolNetworkError);
     expect(network.outcomeUnknown).toBe(true);
+    expect(down.requests).toHaveLength(1);
   });
 
   it("retries a 429 by default and throws at once with retry: false", async () => {
-    const retried = make((_, i) => (i === 0 ? json({}, 429) : json(createdClaim)));
+    const retried = make();
+    retried.fake.script(CREATE_CLAIM, rateLimited(), jsonResponse(createdClaim));
     await expect(retried.client.claims.createClaim(claimInput)).resolves.toBeDefined();
     expect(retried.requests).toHaveLength(2);
-    const once = make(() => json({}, 429));
+    const once = answering(CREATE_CLAIM, rateLimited());
     await expect(
       once.client.claims.createClaim(claimInput, { retry: false }),
     ).rejects.toBeInstanceOf(TrendyolRateLimitError);
@@ -198,24 +214,28 @@ describe("claims.createClaim", () => {
 
 describe("claims.approveClaimLineItems", () => {
   it("puts the id list to the approve path, paced by claims-approve", async () => {
-    const { client, requests, sleeps } = make(() => new Response("", { status: 200 }), {
+    const { fake, client, requests } = answering(APPROVE, status(200), {
       pacing: { groups: { "claims-approve": { limit: 1 } } },
     });
     await expect(client.claims.approveClaimLineItems("c-1", ["i-1", 2])).resolves.toBeUndefined();
     await client.claims.approveClaimLineItems("c-1", ["i-3"], { k: "v" });
-    expect(requests[0]).toMatchObject({
-      method: "PUT",
-      url: "https://apigw.trendyol.com/integration/order/sellers/12345/claims/c-1/items/approve",
-      body: '{"claimLineItemIdList":["i-1","2"],"params":{}}',
-    });
-    expect(requests[1]?.body).toBe('{"claimLineItemIdList":["i-3"],"params":{"k":"v"}}');
-    expect(sleeps).toEqual([60_000]);
+    expect(requests[0]?.method).toBe("PUT");
+    expect(requests[0]?.url.href).toBe(
+      "https://apigw.trendyol.com/integration/order/sellers/12345/claims/c-1/items/approve",
+    );
+    expect(JSON.stringify(requests[0]?.body)).toBe(
+      '{"claimLineItemIdList":["i-1","2"],"params":{}}',
+    );
+    expect(JSON.stringify(requests[1]?.body)).toBe(
+      '{"claimLineItemIdList":["i-3"],"params":{"k":"v"}}',
+    );
+    expect(sendTimes(fake)).toEqual([0, 60_000]);
   });
 
   it("is limited to 5 per minute by default", async () => {
-    const { client, sleeps } = make(() => new Response("", { status: 200 }));
+    const { fake, client } = answering(APPROVE, status(200));
     for (let i = 0; i < 6; i++) await client.claims.approveClaimLineItems("c", ["i"]);
-    expect(sleeps).toEqual([60_000]);
+    expect(sendTimes(fake)).toEqual([0, 0, 0, 0, 0, 60_000]);
   });
 
   it("rejects invalid input and path escapes before sending", async () => {
@@ -238,22 +258,22 @@ describe("claims.approveClaimLineItems", () => {
   it("encodes the claim id as one path segment", async () => {
     const { client, requests } = make();
     await client.claims.approveClaimLineItems("a/b?c", ["i"]);
-    expect(requests[0]?.url).toContain("/claims/a%2Fb%3Fc/items/approve");
+    expect(requests[0]?.url.href).toContain("/claims/a%2Fb%3Fc/items/approve");
   });
 
   it("keeps the request out of the error", async () => {
-    const { client } = make(echoing());
+    const { client } = answering(APPROVE, echoing());
     const error = await client.claims.approveClaimLineItems("c", ["secret-item"]).catch((e) => e);
     expect(error.status).toBe(400);
     expectNoLeak(error, "secret-item");
   });
 
   it("marks timeouts as outcome unknown and honours retry: false on a 429", async () => {
-    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timedOut = answering(APPROVE, hang(), { timeoutMs: 5 });
     const timeout = await timedOut.client.claims.approveClaimLineItems("c", ["i"]).catch((e) => e);
     expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
     expect(timeout.outcomeUnknown).toBe(true);
-    const once = make(() => json({}, 429));
+    const once = answering(APPROVE, rateLimited());
     await expect(
       once.client.claims.approveClaimLineItems("c", ["i"], {}, { retry: false }),
     ).rejects.toBeInstanceOf(TrendyolRateLimitError);
@@ -265,16 +285,16 @@ describe("claims.createClaimIssue", () => {
   const base = { claimIssueReasonId: 1651, claimItemIds: ["i-1", "i-2"], description: "Sample" };
 
   it("posts multipart form fields, never query parameters", async () => {
-    const { client, requests } = make(() => new Response("", { status: 200 }));
+    const { client, requests } = answering(ISSUE, status(200));
     const file = new File([new Uint8Array([1, 2, 3])], "proof.pdf", { type: "application/pdf" });
     await expect(client.claims.createClaimIssue("c-1", { ...base, files: [file] })).resolves.toBe(
       undefined,
     );
     const request = requests[0];
-    expect(request).toMatchObject({
-      method: "POST",
-      url: "https://apigw.trendyol.com/integration/order/sellers/12345/claims/c-1/issue",
-    });
+    expect(request?.method).toBe("POST");
+    expect(request?.url.href).toBe(
+      "https://apigw.trendyol.com/integration/order/sellers/12345/claims/c-1/issue",
+    );
     expect(request?.headers["content-type"]).toBeUndefined();
     const form = request?.body as FormData;
     expect(form.get("claimIssueReasonId")).toBe("1651");
@@ -284,7 +304,7 @@ describe("claims.createClaimIssue", () => {
   });
 
   it("works without files and accepts exactly 500 characters and a 5 MB file", async () => {
-    const { client, requests } = make(() => new Response("", { status: 200 }));
+    const { client, requests } = answering(ISSUE, status(200));
     await client.claims.createClaimIssue("c", { ...base, description: "x".repeat(500) });
     const big = new File([new Uint8Array(5 * 1024 * 1024)], "big.bin");
     await client.claims.createClaimIssue("c", { ...base, files: [big] });
@@ -316,25 +336,25 @@ describe("claims.createClaimIssue", () => {
   });
 
   it("accepts an empty description", async () => {
-    const { client, requests } = make(() => new Response("", { status: 200 }));
+    const { client, requests } = answering(ISSUE, status(200));
     await client.claims.createClaimIssue("c", { ...base, description: "" });
     expect((requests[0]?.body as FormData | undefined)?.get("description")).toBe("");
   });
 
   it("sends a plain Blob as a part named file", async () => {
-    const { client, requests } = make(() => new Response("", { status: 200 }));
+    const { client, requests } = answering(ISSUE, status(200));
     await client.claims.createClaimIssue("c", { ...base, files: [new Blob(["x"])] });
     expect(fileOf(requests[0])?.name).toBe("file");
   });
 
   it("is paced by claims-issue", async () => {
-    const { client, sleeps } = make(() => new Response("", { status: 200 }));
+    const { fake, client } = answering(ISSUE, status(200));
     for (let i = 0; i < 6; i++) await client.claims.createClaimIssue("c", base);
-    expect(sleeps).toEqual([60_000]);
+    expect(sendTimes(fake)).toEqual([0, 0, 0, 0, 0, 60_000]);
   });
 
   it("keeps the description out of the error even when the server echoes it", async () => {
-    const { client } = make(echoing(409));
+    const { client } = answering(ISSUE, echoing(409));
     const error = await client.claims
       .createClaimIssue("c", { ...base, description: "Private text" })
       .catch((e) => e);
@@ -343,14 +363,15 @@ describe("claims.createClaimIssue", () => {
 
   it("resends the same form after a 429 and does not with retry: false", async () => {
     const file = new File([new Uint8Array([1, 2, 3])], "proof.pdf");
-    const retried = make((_, i) => (i === 0 ? json({}, 429) : new Response("", { status: 200 })));
+    const retried = make();
+    retried.fake.script(ISSUE, rateLimited(), status(200));
     await retried.client.claims.createClaimIssue("c", { ...base, files: [file] });
     expect(retried.requests).toHaveLength(2);
     const [first, second] = retried.requests.map((r) => r.body as FormData);
     expect(second).toBe(first);
     expect(second?.get("description")).toBe("Sample");
     expect(fileOf(retried.requests[1])?.size).toBe(3);
-    const once = make(() => json({}, 429));
+    const once = answering(ISSUE, rateLimited());
     await expect(
       once.client.claims.createClaimIssue("c", base, { retry: false }),
     ).rejects.toBeInstanceOf(TrendyolRateLimitError);
@@ -358,11 +379,7 @@ describe("claims.createClaimIssue", () => {
   });
 
   it("marks a network error as outcome unknown", async () => {
-    const { client } = make(undefined, {
-      fetch: async () => {
-        throw new TypeError("connection reset");
-      },
-    });
+    const { client } = answering(ISSUE, networkError("connection reset"));
     const error = await client.claims.createClaimIssue("c", base).catch((e) => e);
     expect(error).toBeInstanceOf(TrendyolNetworkError);
     expect(error.outcomeUnknown).toBe(true);
@@ -371,8 +388,9 @@ describe("claims.createClaimIssue", () => {
 
 describe("questions.getQuestions", () => {
   it("sends the filters and returns lenient pages without personal fields", async () => {
-    const { client, requests } = make(() =>
-      json(questionPage([question(), answeredQuestion, rejectedQuestion])),
+    const { client, requests } = answering(
+      QUESTIONS,
+      jsonResponse(questionPage([question(), answeredQuestion, rejectedQuestion])),
     );
     const page = await client.questions.getQuestions(
       {
@@ -385,7 +403,7 @@ describe("questions.getQuestions", () => {
       },
       { page: 1, size: 200 },
     );
-    const url = new URL(requests[0]?.url ?? "");
+    const url = requests[0]?.url ?? new URL("about:blank");
     expect(url.pathname).toBe("/integration/qna/sellers/12345/questions/filter");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       barcode: "A-1",
@@ -411,8 +429,9 @@ describe("questions.getQuestions", () => {
   });
 
   it("keeps unknown statuses and tolerates null and missing fields", async () => {
-    const { client } = make(() =>
-      json({ content: [{ id: "x1", status: "UNANSWERED", answer: null, text: null }] }),
+    const { client } = answering(
+      QUESTIONS,
+      jsonResponse({ content: [{ id: "x1", status: "UNANSWERED", answer: null, text: null }] }),
     );
     const page = await client.questions.getQuestions({}, { page: 0, size: 10 });
     expect(page.content[0]).toMatchObject({ id: "x1", status: "UNANSWERED" });
@@ -420,7 +439,7 @@ describe("questions.getQuestions", () => {
   });
 
   it("treats null content as an empty page", async () => {
-    const { client } = make(() => json({ content: null, totalElements: 0 }));
+    const { client } = answering(QUESTIONS, jsonResponse({ content: null, totalElements: 0 }));
     await expect(client.questions.getQuestions({}, { page: 0, size: 10 })).resolves.toMatchObject({
       content: [],
     });
@@ -449,7 +468,11 @@ describe("questions.getQuestions", () => {
       questionPage([question({ id: 1 }), question({ id: 2 })], { page: 0, size: 2, totalPages: 2 }),
       questionPage([question({ id: 3 })], { page: 1, size: 2, totalPages: 2 }),
     ];
-    const { client } = make((_, i) => json(pages[i]));
+    const { fake, client } = make();
+    fake.route(
+      QUESTIONS,
+      pages.map((page) => jsonResponse(page)),
+    );
     const ids: string[] = [];
     for await (const { page } of client.questions.iterateQuestions({}, { size: 2 })) {
       ids.push(...page.content.map((q) => q.id));
@@ -460,25 +483,25 @@ describe("questions.getQuestions", () => {
 
 describe("questions.getQuestionById", () => {
   it("reads one question", async () => {
-    const { client, requests } = make(() => json(answeredQuestion));
+    const { client, requests } = answering(QUESTION, jsonResponse(answeredQuestion));
     const result = await client.questions.getQuestionById(1002);
-    expect(requests[0]?.url).toBe(
+    expect(requests[0]?.url.href).toBe(
       "https://apigw.trendyol.com/integration/qna/sellers/12345/questions/1002",
     );
     expect(result).toMatchObject({ id: "1002", status: "ANSWERED" });
   });
 
   it("is paced by the qna-read group", async () => {
-    const { client, sleeps } = make(() => json(answeredQuestion), {
+    const { fake, client } = answering(QUESTION, jsonResponse(answeredQuestion), {
       pacing: { groups: { "qna-read": { limit: 1 } } },
     });
     await client.questions.getQuestionById(1);
     await client.questions.getQuestionById(2);
-    expect(sleeps).toEqual([60_000]);
+    expect(sendTimes(fake)).toEqual([0, 60_000]);
   });
 
   it("rejects ids that are not numeric", async () => {
-    const { client, requests } = make(() => json([]));
+    const { client, requests } = make();
     for (const id of ["", "..", "1/2", "abc"]) {
       await expect(client.questions.getQuestionById(id)).rejects.toBeInstanceOf(
         TrendyolRequestError,
@@ -505,15 +528,15 @@ describe("questions.answerQuestion", () => {
 
   it("posts the text, whatever the 200 body is", async () => {
     for (const body of [answerAcceptedObject, answerAcceptedText]) {
-      const { client, requests } = make(() => json(body));
+      const { client, requests } = answering(ANSWER, jsonResponse(body));
       await expect(
         client.questions.answerQuestion(1001, "Sample answer."),
       ).resolves.toBeUndefined();
-      expect(requests[0]).toMatchObject({
-        method: "POST",
-        url: "https://apigw.trendyol.com/integration/qna/sellers/12345/questions/1001/answers",
-        body: '{"text":"Sample answer."}',
-      });
+      expect(requests[0]?.method).toBe("POST");
+      expect(requests[0]?.url.href).toBe(
+        "https://apigw.trendyol.com/integration/qna/sellers/12345/questions/1001/answers",
+      );
+      expect(JSON.stringify(requests[0]?.body)).toBe('{"text":"Sample answer."}');
     }
   });
 
@@ -538,7 +561,7 @@ describe("questions.answerQuestion", () => {
     const error = await client.questions.answerQuestion(1, "short").catch((e) => e);
     expect(error).toBeInstanceOf(TrendyolRequestError);
     expect(error.message).not.toContain("short");
-    const api = make(echoing());
+    const api = answering(ANSWER, echoing());
     const failure = await api.client.questions
       .answerQuestion(1, "Private answer text")
       .catch((e) => e);
@@ -546,27 +569,24 @@ describe("questions.answerQuestion", () => {
   });
 
   it("marks timeouts and network errors as outcome unknown", async () => {
-    const timedOut = make(undefined, { fetch: hangUntilAborted, timeoutMs: 5 });
+    const timedOut = answering(ANSWER, hang(), { timeoutMs: 5 });
     const timeout = await timedOut.client.questions
       .answerQuestion(1, "Sample answer.")
       .catch((e) => e);
     expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
     expect(timeout.outcomeUnknown).toBe(true);
-    const down = make(undefined, {
-      fetch: async () => {
-        throw new TypeError("connection reset");
-      },
-    });
+    const down = answering(ANSWER, networkError("connection reset"));
     const network = await down.client.questions.answerQuestion(1, "Sample answer.").catch((e) => e);
     expect(network).toBeInstanceOf(TrendyolNetworkError);
     expect(network.outcomeUnknown).toBe(true);
   });
 
   it("retries a 429 by default and throws at once with retry: false", async () => {
-    const retried = make((_, i) => (i === 0 ? json({}, 429) : json({})));
+    const retried = make();
+    retried.fake.script(ANSWER, rateLimited(), jsonResponse({}));
     await retried.client.questions.answerQuestion(1, "Sample answer.");
     expect(retried.requests).toHaveLength(2);
-    const once = make(() => json({}, 429));
+    const once = answering(ANSWER, rateLimited());
     await expect(
       once.client.questions.answerQuestion(1, "Sample answer.", { retry: false }),
     ).rejects.toBeInstanceOf(TrendyolRateLimitError);
@@ -574,7 +594,7 @@ describe("questions.answerQuestion", () => {
   });
 
   it("rejects bad ids before sending and is not retried on 5xx", async () => {
-    const { client, requests } = make(() => json({}, 500));
+    const { client, requests } = answering(ANSWER, status(500, {}));
     await expect(client.questions.answerQuestion("..", "Sample answer.")).rejects.toBeInstanceOf(
       TrendyolRequestError,
     );
@@ -589,11 +609,11 @@ describe("questions.answerQuestion", () => {
   });
 
   it("is paced by the qna-answer group", async () => {
-    const { client, sleeps } = make(undefined, {
+    const { fake, client } = make({
       pacing: { groups: { "qna-answer": { limit: 1 } } },
     });
     await client.questions.answerQuestion(1, "Sample answer.");
     await client.questions.answerQuestion(2, "Sample answer.");
-    expect(sleeps).toEqual([60_000]);
+    expect(sendTimes(fake)).toEqual([0, 60_000]);
   });
 });

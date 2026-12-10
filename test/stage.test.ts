@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { WriteOptions } from "../src/endpoint.ts";
 import {
   DEFAULT_BASE_URL,
@@ -12,7 +12,19 @@ import {
   TrendyolUnauthorizedError,
 } from "../src/index.ts";
 import { StageApi, TEST_ORDER_STATUSES } from "../src/stage.ts";
-import { createRecordingFetch, stageTestOrderCaptures } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  networkError,
+  type Reply,
+  rateLimited,
+  type StageCapture,
+  stageError,
+  stageTestOrderCaptures,
+  status,
+} from "../src/testing.ts";
 import {
   createTestOrderInput,
   missingSellerError,
@@ -20,25 +32,33 @@ import {
   testOrderCreated,
 } from "./fixtures/stage.ts";
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const STAGE = "https://stage.example.test/integration";
+const CREATE_TEST_ORDER = "POST /test/order/orders/core";
+const TEST_ORDER_STATUS = "PUT /test/order/sellers/{sellerId}/shipment-packages/{packageId}/status";
+const WAITING_IN_ACTION = "PUT /test/order/sellers/{sellerId}/claims/waiting-in-action";
 
-function make(
-  respond?: Parameters<typeof createRecordingFetch>[0],
-  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
-) {
-  const recorder = createRecordingFetch(respond);
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "key",
-    apiSecret: "secret",
-    baseUrl: STAGE,
-    fetch: recorder.fetch,
-    sleep: async () => {},
-    random: () => 0,
-    ...options,
-  });
-  return { stage: new StageApi(client), requests: recorder.requests };
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+function fakeTrendyol(options: Parameters<typeof createFakeTrendyol>[0] = {}) {
+  const fake = createFakeTrendyol({ sellerId: 12345, ...options });
+  fakes.push(fake);
+  return fake;
+}
+
+function make(options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {}) {
+  const fake = fakeTrendyol({ baseUrl: STAGE });
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, stage: new StageApi(client), requests: fake.requests };
+}
+
+/** A stage client whose `route` always answers `reply` (a raw `Response` is cloned per request). */
+function answering(route: string, reply: Reply | Response, options?: Parameters<typeof make>[0]) {
+  const made = make(options);
+  made.fake.route(route, () => (reply instanceof Response ? reply.clone() : reply));
+  return made;
 }
 
 describe("production refusal", () => {
@@ -58,16 +78,11 @@ describe("production refusal", () => {
     ["any other trendyol.com subdomain", "https://anything.trendyol.com/x"],
     ["userinfo naming the stage host", "https://stageapigw.trendyol.com@apigw.trendyol.com/x"],
   ])("refuses %s before any request", (_name, baseUrl) => {
-    const recorder = createRecordingFetch();
-    const client = new TrendyolClient({
-      sellerId: 12345,
-      apiKey: "key",
-      apiSecret: "secret",
-      ...(baseUrl !== undefined && { baseUrl }),
-      fetch: recorder.fetch,
-    });
+    const fake = fakeTrendyol();
+    const { baseUrl: _default, ...options } = fake.clientOptions();
+    const client = new TrendyolClient({ ...options, ...(baseUrl !== undefined && { baseUrl }) });
     expect(() => new StageApi(client)).toThrow(TrendyolConfigError);
-    expect(recorder.requests).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("knows the default base URL is production", () => {
@@ -89,13 +104,10 @@ describe("production refusal", () => {
 });
 
 describe("guard cannot be steered after construction", () => {
-  const prod = () =>
-    new TrendyolClient({
-      sellerId: 1,
-      apiKey: "k",
-      apiSecret: "s",
-      fetch: createRecordingFetch().fetch,
-    });
+  const prod = () => {
+    const { baseUrl: _default, ...options } = fakeTrendyol().clientOptions();
+    return new TrendyolClient(options);
+  };
 
   it("cannot be changed by assigning or redefining baseUrl", () => {
     const client = prod();
@@ -109,16 +121,10 @@ describe("guard cannot be steered after construction", () => {
   });
 
   it("reads the same value the requests are built from", async () => {
-    const recorder = createRecordingFetch();
-    const client = new TrendyolClient({
-      sellerId: 1,
-      apiKey: "k",
-      apiSecret: "s",
-      baseUrl: STAGE,
-      fetch: recorder.fetch,
-    });
+    const fake = fakeTrendyol({ baseUrl: STAGE, strictHost: true });
+    const client = new TrendyolClient(fake.clientOptions());
     await new StageApi(client).moveTestClaimToWaitingInAction(1);
-    expect(recorder.requests[0]?.url.startsWith(client.baseUrl)).toBe(true);
+    expect(fake.requests[0]?.url.href.startsWith(client.baseUrl)).toBe(true);
   });
 
   it("refuses a lookalike that is not a TrendyolClient", () => {
@@ -136,15 +142,15 @@ describe("guard cannot be steered after construction", () => {
 
 describe("createTestOrder", () => {
   it("posts the order with the sellerID header and the client's seller id in the body", async () => {
-    const { stage, requests } = make(() => json(testOrderCreated));
+    const { stage, requests } = answering(CREATE_TEST_ORDER, jsonResponse(testOrderCreated));
     const created = await stage.createTestOrder(createTestOrderInput() as never);
     expect(created).toEqual({ orderNumber: "10000000001" });
     const [request] = requests;
     expect(request?.method).toBe("POST");
-    expect(request?.url).toBe(`${STAGE}/test/order/orders/core`);
+    expect(request?.url.href).toBe(`${STAGE}/test/order/orders/core`);
     expect(request?.headers.sellerid).toBe("12345");
     expect(request?.headers.authorization).toMatch(/^Basic /);
-    const body = JSON.parse(request?.body as string);
+    const body = request?.body as Record<string, unknown>;
     expect(body.seller).toEqual({ sellerId: 12345 });
     expect(body.lines).toEqual([{ barcode: "BC-0001", quantity: 2, discountPercentage: 10 }]);
     expect(body.commercial).toBeUndefined();
@@ -152,14 +158,17 @@ describe("createTestOrder", () => {
   });
 
   it("normalizes a numeric orderNumber and ignores unknown fields", async () => {
-    const { stage } = make(() => json({ orderNumber: 10000000002, extra: "x" }));
+    const { stage } = answering(
+      CREATE_TEST_ORDER,
+      jsonResponse({ orderNumber: 10000000002, extra: "x" }),
+    );
     expect(await stage.createTestOrder(createTestOrderInput() as never)).toEqual({
       orderNumber: "10000000002",
     });
   });
 
   it("sends commercial and microRegion, and requires the company fields for a commercial order", async () => {
-    const { stage, requests } = make(() => json(testOrderCreated));
+    const { stage, requests } = answering(CREATE_TEST_ORDER, jsonResponse(testOrderCreated));
     const input = createTestOrderInput();
     await expect(stage.createTestOrder({ ...input, commercial: true } as never)).rejects.toThrow(
       /invoiceAddress\.company/,
@@ -176,7 +185,11 @@ describe("createTestOrder", () => {
         invoiceTaxOffice: "Test Office",
       },
     } as never);
-    const body = JSON.parse(requests[0]?.body as string);
+    const body = requests[0]?.body as {
+      commercial: unknown;
+      microRegion: unknown;
+      invoiceAddress: { company: unknown };
+    };
     expect(body.commercial).toBe(true);
     expect(body.microRegion).toBe("GULF");
     expect(body.invoiceAddress.company).toBe("Test Co");
@@ -201,14 +214,14 @@ describe("createTestOrder", () => {
   });
 
   it("surfaces a 401 from a missing sellerID as TrendyolUnauthorizedError", async () => {
-    const { stage } = make(() => json(missingSellerError, 401));
+    const { stage } = answering(CREATE_TEST_ORDER, status(401, missingSellerError));
     await expect(stage.createTestOrder(createTestOrderInput() as never)).rejects.toThrow(
       TrendyolUnauthorizedError,
     );
   });
 
   it("does not retry a 5xx: one request, a TrendyolApiError with status 500", async () => {
-    const { stage, requests } = make(() => json({ message: "boom" }, 500));
+    const { stage, requests } = answering(CREATE_TEST_ORDER, status(500, { message: "boom" }));
     const error = await stage.createTestOrder(createTestOrderInput() as never).catch((e) => e);
     expect(error).toBeInstanceOf(TrendyolApiError);
     expect(error.status).toBe(500);
@@ -218,43 +231,47 @@ describe("createTestOrder", () => {
 
 type Call = {
   name: string;
+  route: string;
   run: (stage: StageApi, options?: WriteOptions) => Promise<unknown>;
-  reply: () => Response;
+  reply: Reply;
 };
 const calls: Call[] = [
   {
     name: "createTestOrder",
+    route: CREATE_TEST_ORDER,
     run: (stage, options) => stage.createTestOrder(createTestOrderInput() as never, options),
-    reply: () => json(testOrderCreated),
+    reply: jsonResponse(testOrderCreated),
   },
   {
     name: "updateTestOrderStatus",
+    route: TEST_ORDER_STATUS,
     run: (stage, options) => stage.updateTestOrderStatus(1, statusInput, options),
-    reply: () => new Response("", { status: 200 }),
+    reply: status(200),
   },
   {
     name: "moveTestClaimToWaitingInAction",
+    route: WAITING_IN_ACTION,
     run: (stage, options) => stage.moveTestClaimToWaitingInAction(1, options),
-    reply: () => new Response("", { status: 200 }),
+    reply: status(200),
   },
 ];
 
-describe.each(calls)("write options of $name", ({ run, reply }) => {
+describe.each(calls)("write options of $name", ({ route, run, reply }) => {
   it("retries a 429 once and sends the successful attempt", async () => {
-    let n = 0;
-    const { stage, requests } = make(() => (n++ === 0 ? json({}, 429) : reply()));
+    const { fake, stage, requests } = make();
+    fake.script(route, rateLimited(), reply);
     await run(stage);
     expect(requests).toHaveLength(2);
   });
 
   it("with retry: false the first 429 throws TrendyolRateLimitError and is sent once", async () => {
-    const { stage, requests } = make(() => json({}, 429));
+    const { stage, requests } = answering(route, rateLimited());
     await expect(run(stage, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
     expect(requests).toHaveLength(1);
   });
 
   it("honours an aborted signal without sending", async () => {
-    const { stage, requests } = make(reply);
+    const { stage, requests } = answering(route, reply);
     const controller = new AbortController();
     controller.abort();
     await expect(run(stage, { signal: controller.signal })).rejects.toThrow();
@@ -262,9 +279,7 @@ describe.each(calls)("write options of $name", ({ run, reply }) => {
   });
 
   it("marks a network error as outcomeUnknown and does not resend", async () => {
-    const { stage, requests } = make(() => {
-      throw new TypeError("socket closed");
-    });
+    const { stage, requests } = answering(route, networkError("socket closed"));
     const error = (await run(stage).catch((e) => e)) as { outcomeUnknown?: boolean };
     expect(error).toBeInstanceOf(TrendyolNetworkError);
     expect(error.outcomeUnknown).toBe(true);
@@ -272,13 +287,7 @@ describe.each(calls)("write options of $name", ({ run, reply }) => {
   });
 
   it("marks a timeout as outcomeUnknown", async () => {
-    const hang = (_url: unknown, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () =>
-          reject(new DOMException("t", "TimeoutError")),
-        );
-      });
-    const { stage } = make(undefined, { timeoutMs: 5, fetch: hang as typeof fetch });
+    const { stage } = answering(route, hang(), { timeoutMs: 5 });
     const error = (await run(stage).catch((e) => e)) as { outcomeUnknown?: boolean };
     expect(error).toBeInstanceOf(TrendyolTimeoutError);
     expect(error.outcomeUnknown).toBe(true);
@@ -287,14 +296,16 @@ describe.each(calls)("write options of $name", ({ run, reply }) => {
 
 describe("updateTestOrderStatus", () => {
   it("puts the status and lines to the package path and accepts an empty or text answer", async () => {
-    for (const reply of [() => new Response("", { status: 200 }), () => new Response("200 OK")]) {
-      const { stage, requests } = make(reply);
+    for (const reply of [status(200), new Response("200 OK")]) {
+      const { stage, requests } = answering(TEST_ORDER_STATUS, reply);
       await expect(stage.updateTestOrderStatus("777", statusInput)).resolves.toBeUndefined();
       const [request] = requests;
       expect(request?.method).toBe("PUT");
       expect(request?.headers.sellerid).toBe("12345");
-      expect(request?.url).toBe(`${STAGE}/test/order/sellers/12345/shipment-packages/777/status`);
-      expect(JSON.parse(request?.body as string)).toEqual({
+      expect(request?.url.href).toBe(
+        `${STAGE}/test/order/sellers/12345/shipment-packages/777/status`,
+      );
+      expect(request?.body).toEqual({
         lines: [{ lineId: 500001, quantity: 1 }],
         status: "Shipped",
       });
@@ -308,7 +319,7 @@ describe("updateTestOrderStatus", () => {
       lines: [{ lineId: "500001", quantity: 2 }],
       params: { a: "b" },
     });
-    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+    expect(requests[0]?.body).toEqual({
       lines: [{ lineId: 500001, quantity: 2 }],
       status: "Delivered",
       params: { a: "b" },
@@ -346,7 +357,7 @@ describe("updateTestOrderStatus", () => {
   });
 
   it("surfaces a 4xx as TrendyolApiError", async () => {
-    const { stage } = make(() => json({ message: "bad transition" }, 400));
+    const { stage } = answering(TEST_ORDER_STATUS, status(400, { message: "bad transition" }));
     await expect(stage.updateTestOrderStatus(1, statusInput)).rejects.toMatchObject({
       status: 400,
     });
@@ -360,8 +371,8 @@ describe("moveTestClaimToWaitingInAction", () => {
     const [request] = requests;
     expect(request?.method).toBe("PUT");
     expect(request?.headers.sellerid).toBe("12345");
-    expect(request?.url).toBe(`${STAGE}/test/order/sellers/12345/claims/waiting-in-action`);
-    expect(JSON.parse(request?.body as string)).toEqual({ shipmentPackageId: 888 });
+    expect(request?.url.href).toBe(`${STAGE}/test/order/sellers/12345/claims/waiting-in-action`);
+    expect(request?.body).toEqual({ shipmentPackageId: 888 });
   });
 
   it.each([["x"], ["9007199254740993"], [Number.MAX_SAFE_INTEGER + 2], [0], [-1], [1.5]])(
@@ -379,22 +390,21 @@ describe("moveTestClaimToWaitingInAction", () => {
 describe("sanitized stage captures", () => {
   const { createTestOrder, updateTestOrderStatus, moveTestClaimToWaitingInAction, errors } =
     stageTestOrderCaptures;
-  const reply = (capture: { status: number; body: unknown }) =>
-    new Response(capture.body === null ? "" : JSON.stringify(capture.body), {
-      status: capture.status,
-    });
+  /** A captured happy path: its status, and its body unless stage sent an empty one. */
+  const reply = (capture: StageCapture<unknown>) =>
+    status(capture.status, capture.body === null ? undefined : capture.body);
 
   it("parses the real createTestOrder answer", async () => {
-    const { stage } = make(() => reply(createTestOrder));
+    const { stage } = answering(CREATE_TEST_ORDER, reply(createTestOrder));
     expect(await stage.createTestOrder(createTestOrderInput() as never)).toEqual({
       orderNumber: "1000000001",
     });
   });
 
   it("accepts the empty 200 bodies of the PUT endpoints", async () => {
-    const { stage } = make(() => reply(updateTestOrderStatus));
+    const { stage } = answering(TEST_ORDER_STATUS, reply(updateTestOrderStatus));
     await expect(stage.updateTestOrderStatus(1, statusInput)).resolves.toBeUndefined();
-    const claim = make(() => reply(moveTestClaimToWaitingInAction));
+    const claim = answering(WAITING_IN_ACTION, reply(moveTestClaimToWaitingInAction));
     await expect(claim.stage.moveTestClaimToWaitingInAction(1)).resolves.toBeUndefined();
   });
 
@@ -406,8 +416,11 @@ describe("sanitized stage captures", () => {
       [errors.unknownBarcode, TrendyolApiError, "createTestOrder"],
     ] as const;
     for (const [capture, errorClass, name] of cases) {
-      const { stage, requests } = make(() => reply(capture));
       const run = calls.find((c) => c.name === name);
+      const { stage, requests } = answering(
+        run?.route ?? "",
+        stageError(capture.body, { status: capture.status }),
+      );
       const call = run?.run(stage) as Promise<unknown>;
       await expect(call).rejects.toBeInstanceOf(errorClass);
       await expect(call).rejects.toMatchObject({ status: capture.status });
