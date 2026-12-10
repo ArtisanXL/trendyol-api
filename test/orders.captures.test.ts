@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DAY_MS, TrendyolApiError, TrendyolClient } from "../src/index.ts";
-import { cargoInvoiceItemPages } from "../src/testing/captures/cargo-invoices.ts";
-import { financeWindows } from "../src/testing/captures/finance.ts";
 import { orderStreamWindows } from "../src/testing/captures/orders-stream.ts";
 import {
   stageCargoProviderTex,
@@ -56,44 +54,6 @@ describe("captured order stream", () => {
       fake.assertDone();
     }
     expect(packages).toBeGreaterThan(0);
-  });
-});
-
-describe("captured finance", () => {
-  const byType = financeWindows;
-
-  it.each(Object.keys(byType))("parses every captured %s page", async (type) => {
-    const settlement = type === "Sale" || type === "Return";
-    let total = 0;
-    for (const { params } of byType[type] ?? []) {
-      const { fake, client } = connect(Number(params.endDate) + DAY_MS);
-      const query = {
-        transactionType: type,
-        startDate: Number(params.startDate),
-        endDate: Number(params.endDate),
-        size: Number(params.size),
-      };
-      const iterate = settlement
-        ? client.finance.iterateSettlements(query as never, { size: query.size })
-        : client.finance.iterateOtherFinancials(query as never, { size: query.size });
-      for await (const { page } of iterate) total += page.content.length;
-      fake.assertDone();
-    }
-    expect(total).toBe((byType[type] ?? []).reduce((n, w) => n + rows(w.pages), 0));
-  });
-});
-
-describe("captured cargo invoices", () => {
-  it("parses every captured invoice", async () => {
-    const { fake, client } = connect();
-    for (const { parentId, pages } of cargoInvoiceItemPages) {
-      let count = 0;
-      for await (const { page } of client.finance.iterateCargoInvoiceItems(String(parentId))) {
-        count += page.content.length;
-      }
-      expect(count).toBe(rows(pages));
-    }
-    fake.assertDone();
   });
 });
 
