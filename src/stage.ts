@@ -3,7 +3,7 @@
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
 import { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
+import { callEndpoint, type WriteOptions } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
   boolean,
@@ -18,8 +18,8 @@ import {
   stringMap,
   text,
 } from "./input.ts";
-import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+import { STAGE_ENDPOINTS } from "./stage-endpoints.ts";
+import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
@@ -180,35 +180,12 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
   };
 }
 
-// Stage-only endpoints: Trendyol documents no service group, so the per-endpoint window is intentional.
-// Stage wants the seller id again in a `sellerID` header.
-const sellerIdHeader = ({ sellerId }: { sellerId: string }) => ({ sellerID: sellerId });
-
-const CREATE_TEST_ORDER = defineEndpoint({
-  method: "POST",
-  path: "test/order/orders/core",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  headers: sellerIdHeader,
-  response: json(TrendyolTestOrderCreated),
-});
-const UPDATE_TEST_ORDER_STATUS = defineEndpoint({
-  method: "PUT",
-  path: "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  numeric: ["packageId"],
-  headers: sellerIdHeader,
-  response: noBody,
-});
-const MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION = defineEndpoint({
-  method: "PUT",
-  path: "test/order/sellers/{sellerId}/claims/waiting-in-action",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  headers: sellerIdHeader,
-  response: noBody,
-});
+// The declarations live in a non-entry module, so this entry exports none of them.
+const {
+  createTestOrder: CREATE_TEST_ORDER,
+  updateTestOrderStatus: UPDATE_TEST_ORDER_STATUS,
+  updateTestClaimToWaitingInAction: MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION,
+} = STAGE_ENDPOINTS;
 
 const statusRule = object({
   status: oneOf(TEST_ORDER_STATUSES),

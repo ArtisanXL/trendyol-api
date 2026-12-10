@@ -31,34 +31,41 @@ export interface QuestionsQuery {
   orderByDirection?: string;
 }
 
-const GET_QUESTIONS = defineEndpoint({
-  method: "GET",
-  path: "qna/sellers/{sellerId}/questions/filter",
-  kind: "read",
-  pacing: "qna-read",
-  response: json(TrendyolQuestionPage),
-  paging: {
-    maxSize: QUESTIONS_MAX_SIZE,
-    pageTokens: false,
-    echoesSize: true, // stage echoes the requested size even when the page holds fewer items
-  },
-});
-const GET_QUESTION = defineEndpoint({
-  method: "GET",
-  path: "qna/sellers/{sellerId}/questions/{id}",
-  kind: "read",
-  pacing: "qna-read",
-  numeric: ["id"],
-  response: json(TrendyolQuestion),
-});
-const ANSWER_QUESTION = defineEndpoint({
-  method: "POST",
-  path: "qna/sellers/{sellerId}/questions/{id}/answers",
-  kind: "write",
-  pacing: "qna-answer",
-  numeric: ["id"],
-  response: noBody,
-});
+/**
+ * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
+ * endpoint registry, and no entry point exports it.
+ * @internal
+ */
+export const QUESTION_ENDPOINTS = {
+  getQuestionFilter: defineEndpoint({
+    method: "GET",
+    path: "qna/sellers/{sellerId}/questions/filter",
+    kind: "read",
+    pacing: "qna-read",
+    response: json(TrendyolQuestionPage),
+    paging: {
+      maxSize: QUESTIONS_MAX_SIZE,
+      pageTokens: false,
+      echoesSize: true, // stage echoes the requested size even when the page holds fewer items
+    },
+  }),
+  getQuestion: defineEndpoint({
+    method: "GET",
+    path: "qna/sellers/{sellerId}/questions/{id}",
+    kind: "read",
+    pacing: "qna-read",
+    numeric: ["id"],
+    response: json(TrendyolQuestion),
+  }),
+  answerQuestion: defineEndpoint({
+    method: "POST",
+    path: "qna/sellers/{sellerId}/questions/{id}/answers",
+    kind: "write",
+    pacing: "qna-answer",
+    numeric: ["id"],
+    response: noBody,
+  }),
+} as const;
 
 const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
 const questionsWindow = dateWindow();
@@ -99,7 +106,9 @@ export class QuestionsApi {
   }
 
   async getQuestionById(questionId: string | number): Promise<TrendyolQuestion> {
-    return callEndpoint(this.#client, GET_QUESTION, { params: { id: questionId } });
+    return callEndpoint(this.#client, QUESTION_ENDPOINTS.getQuestion, {
+      params: { id: questionId },
+    });
   }
 
   /**
@@ -116,7 +125,7 @@ export class QuestionsApi {
     parseInput(answerRule, text, "text");
     await callEndpoint(
       this.#client,
-      ANSWER_QUESTION,
+      QUESTION_ENDPOINTS.answerQuestion,
       { params: { id: questionId }, body: { text } },
       options,
     );
@@ -129,7 +138,7 @@ export class QuestionsApi {
       query,
       "query",
     );
-    return pagedReads(this.#client, GET_QUESTIONS, {
+    return pagedReads(this.#client, QUESTION_ENDPOINTS.getQuestionFilter, {
       query: { barcode, startDate, endDate, status, orderByField, orderByDirection },
     });
   }

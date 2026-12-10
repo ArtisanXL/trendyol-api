@@ -54,27 +54,34 @@ export type WebhookUpdateInput = WebhookInput & {
   subscribedStatuses: readonly WebhookSubscribedStatus[];
 };
 
-// Our own group (no Trendyol limit is documented), shared by all six webhook calls.
-const LIST = defineEndpoint({
-  method: "GET",
-  path: "webhook/sellers/{sellerId}/webhooks",
-  kind: "read",
-  pacing: "webhooks",
-  response: json(TrendyolWebhookList),
-});
-const CREATE = defineEndpoint({
-  method: "POST",
-  path: "webhook/sellers/{sellerId}/webhooks",
-  kind: "write",
-  pacing: "webhooks",
-  response: json(TrendyolWebhookCreated),
-});
 const write = <const P extends string>(method: "PUT" | "DELETE", path: P) =>
   defineEndpoint({ method, path, kind: "write", pacing: "webhooks", response: noBody });
-const UPDATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}");
-const DELETE = write("DELETE", "webhook/sellers/{sellerId}/webhooks/{id}");
-const ACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/activate");
-const DEACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/deactivate");
+/**
+ * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
+ * endpoint registry, and no entry point exports it.
+ * @internal
+ */
+export const WEBHOOK_ENDPOINTS = {
+  // Our own group (no Trendyol limit is documented), shared by all six webhook calls.
+  getWebhooks: defineEndpoint({
+    method: "GET",
+    path: "webhook/sellers/{sellerId}/webhooks",
+    kind: "read",
+    pacing: "webhooks",
+    response: json(TrendyolWebhookList),
+  }),
+  createWebhook: defineEndpoint({
+    method: "POST",
+    path: "webhook/sellers/{sellerId}/webhooks",
+    kind: "write",
+    pacing: "webhooks",
+    response: json(TrendyolWebhookCreated),
+  }),
+  updateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}"),
+  deleteWebhook: write("DELETE", "webhook/sellers/{sellerId}/webhooks/{id}"),
+  activateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/activate"),
+  deactivateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/deactivate"),
+} as const;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected on purpose
 const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;
@@ -135,7 +142,7 @@ export class WebhooksApi {
    */
   async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
     const { signal } = options;
-    return callEndpoint(this.#client, LIST, {}, signal ? { signal } : {});
+    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.getWebhooks, {}, signal ? { signal } : {});
   }
 
   /**
@@ -146,7 +153,7 @@ export class WebhooksApi {
    */
   async create(input: WebhookInput, options: WriteOptions = {}): Promise<TrendyolWebhookCreated> {
     const body = webhookBody(input, "create");
-    return callEndpoint(this.#client, CREATE, { body }, options);
+    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.createWebhook, { body }, options);
   }
 
   /**
@@ -159,7 +166,12 @@ export class WebhooksApi {
    */
   async update(id: string, input: WebhookUpdateInput, options: WriteOptions = {}): Promise<void> {
     const body = webhookBody(input, "update");
-    await callEndpoint(this.#client, UPDATE, { params: { id }, body }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.updateWebhook,
+      { params: { id }, body },
+      options,
+    );
   }
 
   /**
@@ -167,7 +179,7 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async delete(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, DELETE, { params: { id } }, options);
+    await callEndpoint(this.#client, WEBHOOK_ENDPOINTS.deleteWebhook, { params: { id } }, options);
   }
 
   /**
@@ -175,7 +187,12 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async activate(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, ACTIVATE, { params: { id } }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.activateWebhook,
+      { params: { id } },
+      options,
+    );
   }
 
   /**
@@ -183,6 +200,11 @@ export class WebhooksApi {
    * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
    */
   async deactivate(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, DEACTIVATE, { params: { id } }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.deactivateWebhook,
+      { params: { id } },
+      options,
+    );
   }
 }

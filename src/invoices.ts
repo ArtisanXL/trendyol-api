@@ -90,28 +90,35 @@ const httpsLink = refine(string(), (value) => {
 });
 const INVALID_LINK = "must be an https:// URL without credentials";
 
-// Trendyol documents no rate limit for the invoice endpoints: the per-endpoint window is intentional.
-const SEND_INVOICE_LINK = defineEndpoint({
-  method: "POST",
-  path: "sellers/{sellerId}/seller-invoice-links",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  response: noBody,
-});
-const DELETE_INVOICE_LINK = defineEndpoint({
-  method: "POST",
-  path: "sellers/{sellerId}/seller-invoice-links/delete",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  response: noBody,
-});
-const UPLOAD_INVOICE_FILE = defineEndpoint({
-  method: "POST",
-  path: "sellers/{sellerId}/seller-invoice-file",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  response: noBody,
-});
+/**
+ * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
+ * endpoint registry, and no entry point exports it.
+ * @internal
+ */
+export const INVOICE_ENDPOINTS = {
+  // Trendyol documents no rate limit for the invoice endpoints: the per-endpoint window is intentional.
+  sendInvoiceLink: defineEndpoint({
+    method: "POST",
+    path: "sellers/{sellerId}/seller-invoice-links",
+    kind: "write",
+    pacing: ENDPOINT_PACING,
+    response: noBody,
+  }),
+  deleteInvoiceLink: defineEndpoint({
+    method: "POST",
+    path: "sellers/{sellerId}/seller-invoice-links/delete",
+    kind: "write",
+    pacing: ENDPOINT_PACING,
+    response: noBody,
+  }),
+  uploadInvoiceFile: defineEndpoint({
+    method: "POST",
+    path: "sellers/{sellerId}/seller-invoice-file",
+    kind: "write",
+    pacing: ENDPOINT_PACING,
+    response: noBody,
+  }),
+} as const;
 
 /** Invoice uploads. Trendyol documents no rate limit for these endpoints, so the default pacing applies. */
 export class InvoicesApi {
@@ -143,7 +150,7 @@ export class InvoicesApi {
     );
     await callEndpoint(
       this.#client,
-      SEND_INVOICE_LINK,
+      INVOICE_ENDPOINTS.sendInvoiceLink,
       { body: { invoiceLink, shipmentPackageId, invoiceDateTime, invoiceNumber } },
       options,
     );
@@ -165,7 +172,7 @@ export class InvoicesApi {
     );
     await callEndpoint(
       this.#client,
-      DELETE_INVOICE_LINK,
+      INVOICE_ENDPOINTS.deleteInvoiceLink,
       {
         body: {
           serviceSourceId: shipmentPackageId,
@@ -219,6 +226,6 @@ export class InvoicesApi {
       new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type }),
       kind.name,
     );
-    await callEndpoint(this.#client, UPLOAD_INVOICE_FILE, { form }, options);
+    await callEndpoint(this.#client, INVOICE_ENDPOINTS.uploadInvoiceFile, { form }, options);
   }
 }

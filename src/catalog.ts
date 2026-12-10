@@ -50,39 +50,46 @@ const read = <const P extends string, Out>(path: P, schema: Parameters<typeof js
     response: json(schema),
   });
 
-const GET_BRANDS = defineEndpoint({
-  method: "GET",
-  path: "product/brands",
-  kind: "read",
-  pacing: ENDPOINT_PACING,
-  response: json(TrendyolBrandPage),
-  paging: {
-    maxSize: BRANDS_MAX_SIZE,
-    defaultSize: BRANDS_DEFAULT_SIZE,
-    pageTokens: false,
-    echoesSize: false, // the page carries no size, and sizes below 1000 still return 1000 brands
-  },
-});
-const GET_BRANDS_BY_NAME = read("product/brands/by-name", TrendyolBrandList);
-const GET_CATEGORY_TREE = read("product/product-categories", TrendyolCategoryTree);
-const GET_CATEGORY_ATTRIBUTES = defineEndpoint({
-  method: "GET",
-  path: "product/categories/{categoryId}/attributes",
-  kind: "read",
-  pacing: ENDPOINT_PACING,
-  numeric: ["categoryId"],
-  response: json(TrendyolCategoryAttributes),
-});
-const GET_ATTRIBUTE_VALUES = defineEndpoint({
-  method: "GET",
-  path: "product/categories/{categoryId}/attributes/{attributeId}/values",
-  kind: "read",
-  pacing: ENDPOINT_PACING,
-  numeric: ["categoryId", "attributeId"],
-  response: json(TrendyolAttributeValuePage),
-  paging: { maxSize: ATTRIBUTE_VALUES_MAX_SIZE, pageTokens: false },
-});
-const GET_CARGO_PROVIDERS = read("product/lookup/cargo-providers", TrendyolCargoProviderList);
+/**
+ * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
+ * endpoint registry, and no entry point exports it.
+ * @internal
+ */
+export const CATALOG_ENDPOINTS = {
+  getBrands: defineEndpoint({
+    method: "GET",
+    path: "product/brands",
+    kind: "read",
+    pacing: ENDPOINT_PACING,
+    response: json(TrendyolBrandPage),
+    paging: {
+      maxSize: BRANDS_MAX_SIZE,
+      defaultSize: BRANDS_DEFAULT_SIZE,
+      pageTokens: false,
+      echoesSize: false, // the page carries no size, and sizes below 1000 still return 1000 brands
+    },
+  }),
+  getBrandsByName: read("product/brands/by-name", TrendyolBrandList),
+  getCategoryTree: read("product/product-categories", TrendyolCategoryTree),
+  getCategoryAttributes: defineEndpoint({
+    method: "GET",
+    path: "product/categories/{categoryId}/attributes",
+    kind: "read",
+    pacing: ENDPOINT_PACING,
+    numeric: ["categoryId"],
+    response: json(TrendyolCategoryAttributes),
+  }),
+  getCategoryAttributeValues: defineEndpoint({
+    method: "GET",
+    path: "product/categories/{categoryId}/attributes/{attributeId}/values",
+    kind: "read",
+    pacing: ENDPOINT_PACING,
+    numeric: ["categoryId", "attributeId"],
+    response: json(TrendyolAttributeValuePage),
+    paging: { maxSize: ATTRIBUTE_VALUES_MAX_SIZE, pageTokens: false },
+  }),
+  getCargoProviders: read("product/lookup/cargo-providers", TrendyolCargoProviderList),
+} as const;
 
 /** Brands, categories, category attributes and cargo providers: the reference data used to create products. */
 export class CatalogApi {
@@ -91,7 +98,7 @@ export class CatalogApi {
 
   constructor(client: TrendyolClient) {
     this.#client = client;
-    this.#brands = pagedReads(client, GET_BRANDS, {});
+    this.#brands = pagedReads(client, CATALOG_ENDPOINTS.getBrands, {});
   }
 
   /**
@@ -113,14 +120,14 @@ export class CatalogApi {
   /** Brands matching a name (observed: case-insensitive, contains, at most 20 results). */
   async getBrandsByName(name: string): Promise<TrendyolBrand[]> {
     parseInput(text(), name, "name");
-    return callEndpoint(this.#client, GET_BRANDS_BY_NAME, { query: { name } });
+    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getBrandsByName, { query: { name } });
   }
 
   /** The category tree. The unfiltered tree is about 275 KB. */
   async getCategoryTree(options: CategoryTreeOptions = {}): Promise<TrendyolCategory[]> {
     parseInput(optional(text()), options.name, "name");
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, GET_CATEGORY_TREE, {
+    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCategoryTree, {
       query: { name: options.name },
       headers,
     });
@@ -132,7 +139,7 @@ export class CatalogApi {
   ): Promise<TrendyolCategoryAttributes> {
     parseInput(positiveId, categoryId, "categoryId");
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, GET_CATEGORY_ATTRIBUTES, {
+    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCategoryAttributes, {
       params: { categoryId },
       query: { required: options.required },
       headers,
@@ -160,7 +167,7 @@ export class CatalogApi {
 
   async getCargoProviders(options: CatalogOptions = {}): Promise<TrendyolCargoProvider[]> {
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, GET_CARGO_PROVIDERS, { headers });
+    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCargoProviders, { headers });
   }
 
   #attributeValues(
@@ -171,7 +178,7 @@ export class CatalogApi {
     parseInput(positiveId, categoryId, "categoryId");
     parseInput(positiveId, attributeId, "attributeId");
     const headers = storefrontHeaders(options);
-    return pagedReads(this.#client, GET_ATTRIBUTE_VALUES, {
+    return pagedReads(this.#client, CATALOG_ENDPOINTS.getCategoryAttributeValues, {
       params: { categoryId, attributeId },
       headers,
     });
