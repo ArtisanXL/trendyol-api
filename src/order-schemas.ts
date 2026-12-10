@@ -1,5 +1,14 @@
 import * as z from "zod/mini";
-import { anyId as id, lenient, listOf, pageEnvelope } from "./schemas.ts";
+import {
+  forgivingBoolean,
+  forgivingFinite,
+  forgivingNumeric,
+  forgivingString,
+  anyId as id,
+  lenient,
+  listOf,
+  pageEnvelope,
+} from "./schemas.ts";
 
 // Customer and address fields are never listed, so z.object drops them: no personal data leaves the client.
 // Statuses are plain strings because Trendyol sends statuses its documentation does not list.
@@ -69,10 +78,20 @@ export const TrendyolOrderPackage = z.object({
   cargoProviderName: lenient(z.string()),
   cargoTrackingNumber: lenient(id),
   cargoSenderNumber: lenient(id),
-  /** Trendyol may change `cargoDeci` after the fact. `deci` is always 0 and `whoPays` is absent, so neither is read. */
+  /** Trendyol may change `cargoDeci` after the fact. */
   cargoDeci: lenient(z.number()),
+  /** Desi the seller declared. */
+  deci: forgivingFinite,
+  /**
+   * `1` when the seller ships on their own carrier contract; absent when Trendyol's contract applies. Absence is
+   * meaningful, so it stays `undefined` and a value that is not a number (or numeric string) also becomes `undefined`.
+   */
+  whoPays: forgivingNumeric,
   boxQuantity: lenient(z.number()),
   deliveryType: lenient(z.string()),
+  /** Package-level fast-delivery flag, and its type (documented: TodayDelivery, SameDayShipping, FastDelivery, or ""). */
+  fastDelivery: forgivingBoolean,
+  fastDeliveryType: forgivingString,
   agreedDeliveryDate: lenient(z.number()),
   estimatedDeliveryStartDate: lenient(z.number()),
   estimatedDeliveryEndDate: lenient(z.number()),
@@ -146,6 +165,8 @@ export const TrendyolClaim = z.object({
   orderOutboundPackageId: lenient(id),
   cargoProviderName: lenient(z.string()),
   cargoTrackingNumber: lenient(id),
+  cargoTrackingLink: lenient(z.string()),
+  cargoSenderNumber: lenient(id),
   items: listOf(ClaimLine),
 });
 export type TrendyolClaim = z.infer<typeof TrendyolClaim>;

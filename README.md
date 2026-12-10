@@ -195,6 +195,21 @@ client.finance.iterateOtherFinancials({
 client.finance.iterateCargoInvoiceItems(invoiceId);
 ```
 
+Order packages carry the shipping fields Trendyol documents, so a consumer can estimate shipping. Each is
+`undefined` when Trendyol omits it, sends `null`, or sends a value of an unexpected type; a bad value never
+fails the package.
+
+- `whoPays` (`number`): `1` means the seller ships on their own carrier contract. Trendyol sends nothing when its
+  own contract applies, so `undefined` is a real answer and is not the same as `1`. A numeric string such as `"1"`
+  is read as a number.
+- `deci` (`number`): the desi the seller declared. `cargoDeci` is the desi Trendyol uses and may change later.
+- `fastDelivery` (`boolean`) and `fastDeliveryType` (`string`; documented values `TodayDelivery`, `SameDayShipping`
+  and `FastDelivery`, and `""` when none): the package's fast-delivery label.
+
+Stage data does not show these fields (stage sends `deci` as 0 and no `whoPays`), so nothing here is stage-verified;
+the types follow Trendyol's documented samples. The client only passes the values on; it does not price or round.
+Claims keep `cargoTrackingLink` and `cargoSenderNumber` next to `cargoProviderName` and `cargoTrackingNumber`.
+
 | Method                                        | Endpoint                                   | Window  | Page size |
 | --------------------------------------------- | ------------------------------------------ | ------- | --------- |
 | `orders.getPackagesStream` / `iterate...`     | `order/.../orders/stream` (cursor)         | 14 days | 1 to 200  |

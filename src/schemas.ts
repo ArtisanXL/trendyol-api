@@ -10,6 +10,30 @@ export function lenient<T extends z.ZodMiniType>(schema: T) {
   );
 }
 
+function forgivingBy<T>(read: (value: unknown) => T | undefined) {
+  return z.optional(z.pipe(z.unknown(), z.transform(read)));
+}
+
+/**
+ * Like `lenient`, but a value of the wrong type also becomes undefined instead of failing the whole parent.
+ * For fields where absence carries meaning, so a malformed value must not be mistaken for any real one.
+ */
+export const forgivingFinite = forgivingBy((value) =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined,
+);
+export const forgivingBoolean = forgivingBy((value) =>
+  typeof value === "boolean" ? value : undefined,
+);
+export const forgivingString = forgivingBy((value) =>
+  typeof value === "string" ? value : undefined,
+);
+
+/** A finite number, sent either as a JSON number or as a numeric string. Anything else becomes undefined. */
+export const forgivingNumeric = forgivingBy((value) => {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : undefined;
+});
+
 /** Ids arrive as numbers or strings depending on the endpoint; they are normalized to strings. */
 export const anyId = z.pipe(
   z.union([z.string().check(z.minLength(1)), z.number()]),

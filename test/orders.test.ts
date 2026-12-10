@@ -147,3 +147,99 @@ describe("orders stream", () => {
     expect(urls.map((u) => u.searchParams.get("nextCursor"))).toEqual([null, "c1"]);
   });
 });
+
+describe("package shipping fields", () => {
+  async function parse(extra: Record<string, unknown>) {
+    const { client } = setup([json({ content: [{ ...pkg, ...extra }], hasMore: false })]);
+    const page = await client.orders.getPackagesStream(query);
+    return page.content[0] as NonNullable<(typeof page.content)[number]>;
+  }
+
+  it("keeps whoPays, deci, fastDelivery and fastDeliveryType when present", async () => {
+    const parsed = await parse({
+      whoPays: 1,
+      deci: 4.4,
+      fastDelivery: true,
+      fastDeliveryType: "SameDayShipping",
+    });
+
+    expect(parsed).toMatchObject({
+      whoPays: 1,
+      deci: 4.4,
+      fastDelivery: true,
+      fastDeliveryType: "SameDayShipping",
+    });
+  });
+
+  it("keeps a falsy fastDelivery and an empty fastDeliveryType as sent", async () => {
+    const parsed = await parse({ fastDelivery: false, fastDeliveryType: "", deci: 0 });
+
+    expect(parsed.fastDelivery).toBe(false);
+    expect(parsed.fastDeliveryType).toBe("");
+    expect(parsed.deci).toBe(0);
+  });
+
+  it("leaves every field undefined when absent, so whoPays absent differs from 1", async () => {
+    const absent = await parse({});
+    const own = await parse({ whoPays: 1 });
+
+    for (const key of ["whoPays", "deci", "fastDelivery", "fastDeliveryType"] as const) {
+      expect(absent[key]).toBeUndefined();
+    }
+    expect(own.whoPays).toBe(1);
+    expect(own.whoPays).not.toBe(absent.whoPays);
+  });
+
+  it("turns null into undefined", async () => {
+    const parsed = await parse({
+      whoPays: null,
+      deci: null,
+      fastDelivery: null,
+      fastDeliveryType: null,
+    });
+
+    for (const key of ["whoPays", "deci", "fastDelivery", "fastDeliveryType"] as const) {
+      expect(parsed[key]).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["1", 1],
+    [" 1 ", 1],
+    ["2", 2],
+    [1, 1],
+  ])("reads whoPays %j as %j", async (sent, expected) => {
+    expect((await parse({ whoPays: sent })).whoPays).toBe(expected);
+  });
+
+  it.each(["", "  ", "abc", true, {}, [], [1], Number.NaN])(
+    "turns malformed whoPays %j into undefined without failing the package",
+    async (sent) => {
+      const parsed = await parse({ whoPays: sent });
+
+      expect(parsed.whoPays).toBeUndefined();
+      expect(parsed.shipmentPackageId).toBe("3330111111");
+      expect(parsed.cargoDeci).toBe(10);
+    },
+  );
+
+  it("turns malformed deci, fastDelivery and fastDeliveryType into undefined", async () => {
+    const parsed = await parse({
+      deci: "4.4",
+      fastDelivery: "true",
+      fastDeliveryType: 7,
+    });
+
+    expect(parsed.deci).toBeUndefined();
+    expect(parsed.fastDelivery).toBeUndefined();
+    expect(parsed.fastDeliveryType).toBeUndefined();
+    expect(parsed.orderNumber).toBe("10654411111");
+    expect(parsed.lines).toHaveLength(1);
+  });
+
+  it("parses packages that carry none of the new fields", async () => {
+    const parsed = await parse({});
+
+    expect(parsed).toMatchObject({ shipmentPackageId: "3330111111", cargoDeci: 10 });
+  });
+});
