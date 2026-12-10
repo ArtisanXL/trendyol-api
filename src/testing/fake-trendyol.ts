@@ -6,7 +6,7 @@ import {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,
-} from "../virtual-clock.ts";
+} from "./virtual-clock.ts";
 import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
 import { isReply, type Reply } from "./replies.ts";
 

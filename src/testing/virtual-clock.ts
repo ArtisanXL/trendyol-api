@@ -1,4 +1,4 @@
-import type { Clock } from "./clock.ts";
+import type { Clock } from "../clock.ts";
 
 /** 2026-01-01T00:00:00Z. A fixed default, so tests never depend on the wall clock. */
 const DEFAULT_START = Date.UTC(2026, 0, 1);
