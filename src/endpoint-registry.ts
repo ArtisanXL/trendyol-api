@@ -122,7 +122,8 @@ const RUN_2026_12_03 = "Run against stage on 2026-12-03; no success path recorde
 
 /**
  * Library method and verification state of every operation (ADR-0008). docs/endpoints.md ("Verification
- * state") holds one row per entry, and the JSDoc `@experimental` tags follow it (test/endpoint-registry.test.ts).
+ * state") holds one row per entry (test/endpoint-registry.docs.test.ts), and the JSDoc `@experimental` tags
+ * follow it (test/endpoint-registry.jsdoc.test.ts).
  */
 const STATES: Readonly<Record<string, OperationState>> = {
   // Product writes and their reads

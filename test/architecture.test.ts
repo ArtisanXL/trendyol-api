@@ -181,6 +181,8 @@ const TEST_AREAS = new Set([
   "housekeeping",
   "transport",
   "declarations",
+  "docs",
+  "jsdoc",
 ]);
 const WHOLE_TREE_TESTS = new Set(["architecture"]);
 
