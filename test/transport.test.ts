@@ -129,7 +129,7 @@ describe("response size cap", () => {
       init,
     );
 
-  it("refuses a declared content-length over the cap, outcomeUnknown for a 2xx write only", async () => {
+  it("refuses a declared content-length over the cap, an accepted write for a 2xx write only", async () => {
     const { fake, send } = setup();
     fake.route("POST /x", () => tooLong());
 
@@ -137,8 +137,8 @@ describe("response size cap", () => {
     const write = await failure(send("POST", "write"));
 
     expect(read).toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(read).toMatchObject({ outcomeUnknown: false });
-    expect(write).toMatchObject({ outcomeUnknown: true });
+    expect(read).toMatchObject({ outcomeUnknown: false, writeAccepted: false });
+    expect(write).toMatchObject({ outcomeUnknown: false, writeAccepted: true });
   });
 
   it("stops reading a streamed body once it passes the cap", async () => {
@@ -149,9 +149,9 @@ describe("response size cap", () => {
     const read = await failure(send("GET", "read"));
     const write = await failure(send("GET", "write"));
 
-    expect(read).toMatchObject({ outcomeUnknown: false });
+    expect(read).toMatchObject({ outcomeUnknown: false, writeAccepted: false });
     expect(write).toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(write).toMatchObject({ outcomeUnknown: true });
+    expect(write).toMatchObject({ outcomeUnknown: false, writeAccepted: true });
     expect(pulled.count).toBeLessThan(10);
   });
 

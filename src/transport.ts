@@ -74,13 +74,10 @@ export function createTransport(options: TransportOptions): Transport {
     );
   };
 
-  /** `acceptedWrite`: a 2xx write, so an oversized answer is an accepted write (and outcomeUnknown until #109). */
+  /** `acceptedWrite`: a 2xx write, so an oversized answer is an accepted write, not an unknown outcome. */
   const readBody = async (response: Response, acceptedWrite: boolean): Promise<unknown> => {
     const tooLarge = () =>
-      new TrendyolResponseTooLargeError(maxResponseBytes, {
-        outcomeUnknown: acceptedWrite,
-        writeAccepted: acceptedWrite,
-      });
+      new TrendyolResponseTooLargeError(maxResponseBytes, { writeAccepted: acceptedWrite });
     const declared = Number(response.headers.get("content-length"));
     if (declared > maxResponseBytes) {
       await discard(response);

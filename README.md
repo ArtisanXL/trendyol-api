@@ -128,28 +128,28 @@ folds these rules into one answer (see "Errors").
 
 Every error extends `TrendyolError` and carries a stable `code`.
 
-| Class                            | `code`               | When                                                                                               |
-| -------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
-| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                           |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                      |
-| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked).      |
-| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                                 |
-| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                               |
-| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                        |
-| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                          |
-| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write.    |
-| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                    |
-| `TrendyolResponseTooLargeError`  | `response_too_large` | A 2xx body passed `maxResponseBytes`. `writeAccepted` and `outcomeUnknown` are `true` for a write. |
-| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation. `writeAccepted` is `true` for a write.                          |
+| Class                            | `code`               | When                                                                                            |
+| -------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                        |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                   |
+| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked).   |
+| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                              |
+| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                            |
+| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                     |
+| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                       |
+| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write. |
+| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                 |
+| `TrendyolResponseTooLargeError`  | `response_too_large` | A 2xx body passed `maxResponseBytes`. `writeAccepted` is `true` for a write.                    |
+| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation. `writeAccepted` is `true` for a write.                       |
 
 The 401, 403 and 429 classes extend `TrendyolApiError`. Over `maxResponseBytes`, a non-2xx body is dropped:
 the status's class still surfaces, with `body: undefined`. Aborting through your own `AbortSignal`
 rejects with the signal's reason unchanged.
 
 `writeAccepted` is always present on these two classes and `false` for reads, a `POST` that only reads
-(`getBuyboxInformation`) included. The raw `client.post/put/patch/delete` front door sets it by verb. On an
-oversized write answer both flags are `true` for now (#109 drops `outcomeUnknown` there); `writeAccepted`
-takes precedence.
+(`getBuyboxInformation`) included. The raw `client.post/put/patch/delete` front door sets it by verb. An
+accepted write never sets `outcomeUnknown`: an oversized 2xx write answer has `writeAccepted: true` and
+`outcomeUnknown: false`.
 
 After a failed write, branch on `writeOutcome(error)` instead of combining the flags yourself:
 
@@ -173,8 +173,8 @@ try {
 }
 ```
 
-The rules are checked in that order, so `writeAccepted` decides over `outcomeUnknown`. Only this package's own
-error classes are classified: anything else, an error from another installed copy included, is `"unknown"`.
+The rules are checked in that order. Only this package's own error classes are classified: anything else, an
+error from another installed copy included, is `"unknown"`.
 An abort through your own `signal` is always `"unknown"`, even when it happened before the request was sent,
 because the abort reason does not say where it happened. The result means nothing for a read.
 

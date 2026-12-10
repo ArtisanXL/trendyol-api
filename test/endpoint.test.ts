@@ -13,6 +13,7 @@ import {
   TrendyolRequestError,
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
+  writeOutcome,
 } from "../src/index.ts";
 import type { PagingRules, ResolvedPagingRules } from "../src/pagination.ts";
 import {
@@ -104,6 +105,9 @@ const ROUTES = [
   "GET /typed",
   "GET /x",
   "POST /x",
+  "PUT /x",
+  "PATCH /x",
+  "DELETE /x",
 ];
 
 const fakes: FakeTrendyol[] = [];
@@ -343,18 +347,19 @@ describe("kind policy", () => {
   });
 
   describe("response size cap", () => {
-    it("a 200 write response whose declared length is over the cap is an accepted write, and still outcomeUnknown", async () => {
+    it("a 200 write response whose declared length is over the cap is an accepted write, not outcomeUnknown", async () => {
       const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
       const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
       expect(error).toHaveProperty("writeAccepted", true);
-      expect(error).toHaveProperty("outcomeUnknown", true);
+      expect(error).toHaveProperty("outcomeUnknown", false);
+      expect(writeOutcome(error)).toBe("accepted");
       expect((error as Error).message).toBe(
         "Trendyol accepted the write (2xx) but its answer exceeded the 1000 byte limit; do not send it again, read it back to find it.",
       );
     });
 
-    it("a streamed 200 body over the cap is outcomeUnknown for a write but not for a read", async () => {
+    it("a streamed 200 body over the cap is an accepted write for a write but not for a read", async () => {
       const big = () =>
         new Response(
           new ReadableStream({
@@ -371,7 +376,7 @@ describe("kind policy", () => {
       const readError = await callEndpoint(read.client, READ, { params: { itemId: 1 } }).catch(
         (e: unknown) => e,
       );
-      expect(writeError).toHaveProperty("outcomeUnknown", true);
+      expect(writeError).toHaveProperty("outcomeUnknown", false);
       expect(writeError).toHaveProperty("writeAccepted", true);
       expect(readError).toBeInstanceOf(TrendyolResponseTooLargeError);
       expect(readError).toHaveProperty("outcomeUnknown", false);
@@ -379,13 +384,21 @@ describe("kind policy", () => {
       expect((readError as Error).message).not.toContain("do not send it again");
     });
 
-    it("raw front door keeps the verb rule: a 2xx POST over the cap is an accepted write", async () => {
-      const post = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
-      const error = await post.client.post("x").catch((e: unknown) => e);
-      expect(error).toHaveProperty("outcomeUnknown", true);
-      expect(error).toHaveProperty("writeAccepted", true);
-      const get = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
-      await expect(get.client.get("x")).rejects.toHaveProperty("writeAccepted", false);
+    it.each(["post", "put", "patch", "delete"] as const)(
+      "raw front door keeps the verb rule: a 2xx %s over the cap is an accepted write, not outcomeUnknown",
+      async (verb) => {
+        const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
+        const error = await client[verb]("x").catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
+        expect(error).toHaveProperty("writeAccepted", true);
+        expect(error).toHaveProperty("outcomeUnknown", false);
+        expect(writeOutcome(error)).toBe("accepted");
+      },
+    );
+
+    it("raw front door keeps the verb rule: a 2xx GET over the cap is not an accepted write", async () => {
+      const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
+      await expect(client.get("x")).rejects.toHaveProperty("writeAccepted", false);
     });
 
     // An API error never carries outcomeUnknown: a refused write did not apply.
