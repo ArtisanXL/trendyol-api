@@ -103,7 +103,9 @@ describe("fake Trendyol routing", () => {
     const start = performance.now();
     expect(stripTrailingSlashes(long)).toBe(long);
     expect(stripTrailingSlashes(`${long}${"/".repeat(100_000)}`)).toBe(long);
-    expect(performance.now() - start).toBeLessThan(100);
+    // The loop takes well under 1 ms here; the polynomial regex it replaced (/\/+$/) takes
+    // seconds on this input. The wide bound keeps slow CI machines green and still catches it.
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it("matches only its own base URL with strictHost", async () => {
