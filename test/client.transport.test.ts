@@ -152,6 +152,26 @@ describe("redirects", () => {
 });
 
 describe("response size cap", () => {
+  /** A body declared well over a 1000-byte cap. */
+  const declaredOverCap = (status: number) =>
+    new Response("{}", { status, headers: { "content-length": "5000" } });
+
+  /** A body that streams 400-byte chunks forever, counting each pull. */
+  function endlessBody(status = 200) {
+    const counter = { pulls: 0 };
+    const response = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            counter.pulls++;
+            controller.enqueue(new Uint8Array(400));
+          },
+        }),
+        { status },
+      );
+    return { response, counter };
+  }
+
   it("rejects by content-length without reading the body", async () => {
     const { fake, client } = setup();
     fake.route(
@@ -166,30 +186,59 @@ describe("response size cap", () => {
   });
 
   it("stops reading a chunked body once it passes the cap", async () => {
-    let pulls = 0;
+    const { response, counter } = endlessBody();
     const { fake, client } = setup({ maxResponseBytes: 1000 });
-    fake.route(
-      "GET /x",
-      () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            pull(controller) {
-              pulls++;
-              controller.enqueue(new Uint8Array(400));
-            },
-          }),
-        ),
-    );
+    fake.route("GET /x", response);
 
     await expect(client.get("x")).rejects.toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(pulls).toBeLessThan(10);
+    expect(counter.pulls).toBeLessThan(10);
   });
 
-  it("applies the cap to error bodies too", async () => {
-    const { fake, client } = setup({ maxResponseBytes: 1000 });
-    fake.route("GET /x", () => new Response("x".repeat(2000), { status: 500 }));
+  it.each([
+    [400, TrendyolApiError],
+    [401, TrendyolUnauthorizedError],
+    [403, TrendyolForbiddenError],
+    [500, TrendyolApiError],
+  ])(
+    "a %i whose declared length is over the cap surfaces its own error class without a body",
+    async (code, expected) => {
+      const { fake, client } = setup({ maxResponseBytes: 1000 });
+      fake.route("POST /x", () => declaredOverCap(code));
 
-    await expect(client.get("x")).rejects.toBeInstanceOf(TrendyolResponseTooLargeError);
+      const error = await client.post("x").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(expected);
+      expect(error).toHaveProperty("status", code);
+      expect(error).toHaveProperty("body", undefined);
+      expect(error).not.toHaveProperty("outcomeUnknown");
+    },
+  );
+
+  it("a 400 whose body overflows the cap while streaming surfaces TrendyolApiError without a body", async () => {
+    const { response, counter } = endlessBody(400);
+    const { fake, client } = setup({ maxResponseBytes: 1000 });
+    fake.route("GET /x", response);
+
+    const error = await client.get("x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolApiError);
+    expect(error).toHaveProperty("body", undefined);
+    expect(counter.pulls).toBeLessThan(10);
+  });
+
+  it("an error body within the cap is still attached", async () => {
+    const { fake, client } = setup({ maxResponseBytes: 1000 });
+    fake.route("GET /x", () => jsonResponse({ errors: ["bad"] }, { status: 400 }));
+
+    await expect(client.get("x")).rejects.toHaveProperty("body", { errors: ["bad"] });
+  });
+
+  it("the last 429 after maxRetries surfaces TrendyolRateLimitError even when its body is over the cap", async () => {
+    const { fake, client } = setup({ maxRetries: 1, maxResponseBytes: 1000 });
+    fake.route("GET /x", [declaredOverCap(429), declaredOverCap(429)]);
+
+    const error = await client.get("x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolRateLimitError);
+    expect(error).toHaveProperty("body", undefined);
+    expect(fake.requests).toHaveLength(2);
   });
 });
 
