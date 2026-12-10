@@ -12,7 +12,6 @@ import {
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
 import {
   stageBusinessError,
   stageContentUpdateDone,
@@ -28,7 +27,8 @@ import {
   stageUpdateAudits,
   stageUpdateAuditsEmpty,
   stageVariantUpdateDone,
-} from "./fixtures/live/product-create-writes.ts";
+} from "../src/testing/captures/product-create-writes.ts";
+import { createRecordingFetch } from "../src/testing.ts";
 import { auditPage, createItem } from "./fixtures/product-create-writes.ts";
 import { batchAccepted } from "./fixtures/product-writes.ts";
 

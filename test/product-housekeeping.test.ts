@@ -11,7 +11,6 @@ import {
   TrendyolRequestError,
   UNLOCK_PRODUCTS_MAX_ITEMS,
 } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
 import {
   stageArchiveDone,
   stageArchivedNotBoolean,
@@ -25,7 +24,8 @@ import {
   stageDeleteRepeated,
   stageEmptyItems,
   stageUnlockNotLocked,
-} from "./fixtures/live/product-housekeeping.ts";
+} from "../src/testing/captures/product-housekeeping.ts";
+import { createRecordingFetch } from "../src/testing.ts";
 import { batchAccepted } from "./fixtures/product-writes.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

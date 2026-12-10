@@ -6,8 +6,8 @@ import {
   TrendyolRateLimitError,
   TrendyolRequestError,
 } from "../src/index.ts";
+import { splitDeliveryOutcomes } from "../src/testing/captures/split-delivery-outcomes.ts";
 import { createRecordingFetch } from "../src/testing.ts";
-import { splitDeliveryOutcomes } from "./fixtures/live/split-delivery-outcomes.ts";
 import {
   splitMultiResponse,
   splitQuantityResponse,

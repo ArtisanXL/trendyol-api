@@ -1,13 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
-import { financeByPaymentOrderPages } from "./fixtures/live/finance-by-payment-order.ts";
-import { paymentOrderPages } from "./fixtures/live/payment-orders.ts";
+import { financeByPaymentOrderPages } from "../src/testing/captures/finance-by-payment-order.ts";
+import { paymentOrderPages } from "../src/testing/captures/payment-orders.ts";
 
 // Sanitized captures of real responses (scripts/capture-fixtures.mjs), replayed through the real methods.
-
-interface Pages {
-  pages: { content?: { paymentOrderId?: unknown }[] | null }[];
-}
 
 function clientServing(pages: unknown[]) {
   const queue = [...pages];
@@ -24,13 +20,14 @@ function clientServing(pages: unknown[]) {
   });
 }
 
-const rows = (pages: Pages["pages"]) => pages.reduce((n, p) => n + (p.content?.length ?? 0), 0);
+const rows = (pages: { content?: unknown[] | null | undefined }[]) =>
+  pages.reduce((n, p) => n + (p.content?.length ?? 0), 0);
 
 describe("captured payment orders", () => {
-  const [capture] = paymentOrderPages as unknown as Pages[];
+  const [capture] = paymentOrderPages;
 
   it("parses every captured page and keeps every order", async () => {
-    const pages = (capture as Pages).pages;
+    const pages = capture?.pages ?? [];
     const ids: string[] = [];
     for await (const { page } of clientServing(pages).finance.iteratePaymentOrders({ size: 10 })) {
       ids.push(...page.content.map((o) => o.id));
@@ -42,14 +39,9 @@ describe("captured payment orders", () => {
 });
 
 describe("captured finance by payment order", () => {
-  const captures = financeByPaymentOrderPages as unknown as (Pages & {
-    parentId: string;
-    variant: string;
-  })[];
+  const captures = financeByPaymentOrderPages;
   const orderIds = new Set(
-    ((paymentOrderPages as unknown as Pages[])[0] as Pages).pages.flatMap((p) =>
-      (p.content ?? []).map((o) => String((o as { id?: unknown }).id)),
-    ),
+    (paymentOrderPages[0]?.pages ?? []).flatMap((p) => (p.content ?? []).map((o) => String(o.id))),
   );
 
   it.each(["Sale", "DeductionInvoices", "PlatformServiceFee"])(

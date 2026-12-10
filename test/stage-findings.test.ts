@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolApiError, TrendyolClient, TrendyolTimeoutError } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
 import {
   stageBrandInvalidStorefront,
   stageCargoProviderTex,
@@ -26,7 +25,8 @@ import {
   stageUnlockStuck,
   stageUpdateAuditFail,
   stageUpdateAuditsNoStatus,
-} from "./fixtures/live/stage-findings-2026-12-07.ts";
+} from "../src/testing/captures/stage-errors.ts";
+import { createRecordingFetch } from "../src/testing.ts";
 import { PNG_BYTES } from "./fixtures/order-writes.ts";
 
 // Stage answers of 2026-12-07 (issues #37, #38, #39), replayed through the real methods. The library does

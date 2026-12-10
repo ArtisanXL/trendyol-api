@@ -8,8 +8,8 @@ import {
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
+import { orderWriteOutcomes } from "../src/testing/captures/order-write-outcomes.ts";
 import { commonLabelCaptures, createRecordingFetch } from "../src/testing.ts";
-import { orderWriteOutcomes } from "./fixtures/live/order-write-outcomes.ts";
 import {
   commonLabelError,
   commonLabelResponse,

@@ -731,13 +731,17 @@ pnpm install
 pnpm verify   # typecheck, lint, test, build
 ```
 
-Sanitized captures under `test/fixtures/live` are of real responses. To refresh the read-only ones
+Sanitized captures under `src/testing/captures` are of real responses. To refresh the read-only ones
 (`GET`s, run by hand, never in CI):
 
 ```bash
-node scripts/capture-fixtures.mjs --out test/fixtures/live --keys-file /path/to/keys
+node scripts/capture-fixtures.mjs --out src/testing/captures --keys-file /path/to/keys
 pnpm format
 ```
+
+The script writes plain modules; restore each file's typed export (the `Wire<typeof Schema>`
+binding at its end) before committing a refresh, so the captures keep failing typecheck when they
+stop matching their schemas.
 
 The keys file holds `SUPPLIER_ID`, `API_KEY` and `API_SECRET` lines (or use the `TRENDYOL_*`
 environment variables). Credentials are never printed.

@@ -5,7 +5,7 @@
 // timestamps by 104 weeks, refuses to write if an original id or the supplier id survives, and writes one
 // TypeScript fixture module per source. //
 // Run by a human, never in CI:
-//   node scripts/capture-fixtures.mjs --out test/fixtures/live \
+//   node scripts/capture-fixtures.mjs --out src/testing/captures \
 //     [--keys-file /path/to/keys] [--days 85] [--only orders,claims,finance,cargoInvoices]
 //   pnpm format
 //

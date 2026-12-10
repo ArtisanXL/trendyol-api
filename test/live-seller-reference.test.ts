@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
-import { azerbaijanCityCaptures } from "./fixtures/live/location-az-cities.ts";
-import { azerbaijanDistrictCaptures } from "./fixtures/live/location-az-districts.ts";
-import { countryCaptures } from "./fixtures/live/location-countries.ts";
-import { countryCityCaptures } from "./fixtures/live/location-country-cities.ts";
-import { countryDistrictCaptures } from "./fixtures/live/location-country-districts.ts";
-import { turkeyCityCaptures } from "./fixtures/live/location-tr-cities.ts";
-import { turkeyDistrictCaptures } from "./fixtures/live/location-tr-districts.ts";
-import { turkeyNeighborhoodCaptures } from "./fixtures/live/location-tr-neighborhoods.ts";
-import { sellerAddressCaptures } from "./fixtures/live/seller-addresses.ts";
-import { webhookCaptures } from "./fixtures/live/seller-webhooks.ts";
+import { azerbaijanCityCaptures } from "../src/testing/captures/location-az-cities.ts";
+import { azerbaijanDistrictCaptures } from "../src/testing/captures/location-az-districts.ts";
+import { countryCaptures } from "../src/testing/captures/location-countries.ts";
+import { countryCityCaptures } from "../src/testing/captures/location-country-cities.ts";
+import { countryDistrictCaptures } from "../src/testing/captures/location-country-districts.ts";
+import { turkeyCityCaptures } from "../src/testing/captures/location-tr-cities.ts";
+import { turkeyDistrictCaptures } from "../src/testing/captures/location-tr-districts.ts";
+import { turkeyNeighborhoodCaptures } from "../src/testing/captures/location-tr-neighborhoods.ts";
+import { sellerAddressCaptures } from "../src/testing/captures/seller-addresses.ts";
+import { webhookCaptures } from "../src/testing/captures/seller-webhooks.ts";
 
 // Sanitized captures of real responses (scripts/capture-fixtures.mjs): the schemas must accept what
 // Trendyol really sends, and the reference lists must keep their real names.
@@ -24,19 +24,18 @@ function clientServing(body: unknown) {
   });
 }
 
-type Pages = { pages: unknown[][] }[];
-const only = (captures: unknown) => (captures as Pages)[0]?.pages[0] ?? [];
+/** The first page of the first capture: these reference reads are captured once, unpaged. */
+const only = <Page>(captures: { pages: Page[] }[] | undefined): NonNullable<Page> | never[] =>
+  captures?.[0]?.pages[0] ?? [];
 
 describe("captured seller addresses", () => {
-  const [capture] = sellerAddressCaptures as unknown as {
-    pages: { supplierAddresses: { id: number }[] }[];
-  }[];
+  const [capture] = sellerAddressCaptures;
   const raw = capture?.pages[0];
 
   it("parses every address and keeps only ids and flags", async () => {
     const result = await clientServing(raw).seller.getAddresses();
 
-    expect(result.supplierAddresses).toHaveLength(raw?.supplierAddresses.length ?? -1);
+    expect(result.supplierAddresses).toHaveLength(raw?.supplierAddresses?.length ?? -1);
     expect(result.supplierAddresses.length).toBeGreaterThan(0);
     expect(result.defaultShipmentAddress?.isShipmentAddress).toBe(true);
     expect(result.defaultInvoiceAddress?.isInvoiceAddress).toBe(true);
@@ -113,7 +112,7 @@ describe("captured location reference data", () => {
   });
 
   it("parses the cities and districts of a GULF country", async () => {
-    const cities = only((countryCityCaptures as unknown as Record<string, unknown>).AE);
+    const cities = only(countryCityCaptures.AE);
     const districts = only(countryDistrictCaptures);
 
     const parsedCities = await clientServing(cities).location.getCitiesByCountry("AE");
