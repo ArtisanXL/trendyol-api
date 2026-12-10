@@ -19,12 +19,24 @@ A set of endpoints that share one rate limit in Trendyol's published limits.
 _Avoid_: Rate bucket, endpoint group
 
 **Endpoint declaration**:
-What the client needs to call one Trendyol endpoint: method, path template, kind, pacing and response.
+What the client needs to call one Trendyol endpoint: method, path template, kind, pacing and response, and for a paged read its paging rules.
 _Avoid_: Route, operation
 
 **Kind**:
 Whether an endpoint is a read or a write, meaning whether a lost response leaves the outcome unknown. Declared per endpoint; it is not the HTTP verb.
 _Avoid_: Verb, method type
+
+**Paged read**:
+A read whose results come in numbered pages of a chosen size. Each one has its own paging rules: the largest, allowed and default page sizes, and whether pages past 10,000 items need a page token.
+_Avoid_: Paged listing, pagination, list endpoint
+
+**Page token**:
+An opaque value Trendyol returns so a paged read can continue past its first 10,000 items.
+_Avoid_: Cursor
+
+**Stream cursor**:
+The opaque position the order stream returns while more pages remain; valid only with the same filters.
+_Avoid_: Page token, offset
 
 **Stage**:
 Trendyol's test environment, where test orders can be created without touching real customers.
