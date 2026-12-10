@@ -175,6 +175,8 @@ import { type ForgivenField, TrendyolClient } from "@artisanxl/trendyol-api";
 
 // Any metrics counter works; this one is an OpenTelemetry counter from your own `meter`.
 const forgivenValues = meter.createCounter("trendyol.forgiven_values");
+// `path` is a diagnostic label that may change in a minor release; add it only while you investigate.
+const withPaths = process.env.TRENDYOL_FORGIVEN_PATHS === "1";
 
 const client = new TrendyolClient({
   sellerId,
@@ -183,7 +185,7 @@ const client = new TrendyolClient({
   onForgivenField: ({ operation, path, reason, count }: ForgivenField) => {
     // operation: "GET product/sellers/{sellerId}/products/approved", never a seller or record id
     // path: "content[].variants[].price", Trendyol's wire key names, [] for list items, no index
-    forgivenValues.add(count, { operation, reason, path });
+    forgivenValues.add(count, { operation, reason, ...(withPaths && { path }) });
   },
 });
 ```

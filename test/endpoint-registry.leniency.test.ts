@@ -422,7 +422,7 @@ const wirePath = (path: readonly Key[]) =>
     "",
   );
 
-describe("forgiven-value walker (#100)", () => {
+describe("forgiven-value plans and reports (#100)", () => {
   it("throws when building the plan of a zod type it does not handle, such as a union", () => {
     expect(() => planOf(z.object({ a: z.union([z.string(), z.number()]) }))).toThrow(/union/);
   });
@@ -454,7 +454,7 @@ describe("forgiven-value walker (#100)", () => {
   });
 });
 
-describe("walker", () => {
+describe("probe walker", () => {
   it("throws on a zod type it does not handle, such as a union", () => {
     expect(() => walkRoot(z.object({ a: z.union([z.string(), z.number()]) }))).toThrow(/union/);
   });

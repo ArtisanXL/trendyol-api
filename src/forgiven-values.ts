@@ -9,12 +9,12 @@
 // upgrade that breaks the walker fails CI.
 import type * as z from "zod/mini";
 import type { ForgivenField } from "./client.ts";
-import { isRecord, leniencyOf, markerOf } from "./schemas.ts";
+import { isRecord, leniencyOf, markerOf, present } from "./schemas.ts";
 
 type Schema = z.ZodMiniType;
 
 /** What the walker does at one schema position. */
-export type Plan =
+type Plan =
   | { readonly kind: "none" }
   | { readonly kind: "reader"; readonly lost: (value: unknown) => boolean }
   | { readonly kind: "entries"; readonly dropped: (entry: unknown) => boolean }
@@ -29,7 +29,11 @@ const NONE: Plan = { kind: "none" };
 // biome-ignore lint/suspicious/noExplicitAny: zod's def is read structurally
 const defOf = (schema: Schema): any => (schema as unknown as { _zod: { def: unknown } })._zod.def;
 
-const plans = new WeakMap<Schema, Plan>();
+/**
+ * Plans cached per schema, apart for a schema met inside an identity or structural field: there a plain leaf
+ * plans to nothing, elsewhere it throws, and one context's plan must never answer for the other.
+ */
+const plans = { forgiving: new WeakMap<Schema, Plan>(), checked: new WeakMap<Schema, Plan>() };
 
 /**
  * The walk plan of `schema`, built once and cached. Throws on a zod type the walker does not handle, or on a
@@ -39,44 +43,50 @@ export function planOf(schema: Schema): Plan {
   return build(schema, false);
 }
 
-function build(schema: Schema, checked: boolean): Plan {
-  const cached = plans.get(schema);
-  if (cached) return cached;
+/** `inCheckedField`: `schema` sits inside an identity or structural field, whose plain leaves are never forgiven. */
+function build(schema: Schema, inCheckedField: boolean): Plan {
   const marker = markerOf(schema);
-  const inChecked = checked || marker === "identity" || marker === "structural";
+  const checked = inCheckedField || marker === "identity" || marker === "structural";
+  const cache = inCheckedField ? plans.checked : plans.forgiving;
+  const cached = cache.get(schema);
+  if (cached) return cached;
+  const remember = (plan: Plan) => {
+    cache.set(schema, plan);
+    return plan;
+  };
   const leniency = leniencyOf(schema);
   if (leniency) {
     switch (leniency.kind) {
       case "reader":
-        return remember(schema, { kind: "reader", lost: leniency.lost });
+        return remember({ kind: "reader", lost: leniency.lost });
       case "entries":
-        return remember(schema, { kind: "entries", dropped: leniency.dropped });
+        return remember({ kind: "entries", dropped: leniency.dropped });
       case "list":
-        return remember(schema, {
+        return remember({
           kind: "list",
           item: build(leniency.item, false),
           forgiving: true,
         });
       case "droppable":
-        return remember(schema, {
+        return remember({
           kind: "droppable",
           schema: leniency.item,
           item: build(leniency.item, false),
         });
       case "nested":
-        return remember(schema, {
+        return remember({
           kind: "nested",
           schema: leniency.object,
           object: build(leniency.object, false),
         });
       case "unwrap":
-        return remember(schema, {
+        return remember({
           kind: "unwrap",
           key: leniency.key,
           inner: build(leniency.inner, false),
         });
       case "inner":
-        return remember(schema, build(leniency.inner, false));
+        return remember(build(leniency.inner, false));
     }
   }
 
@@ -85,18 +95,18 @@ function build(schema: Schema, checked: boolean): Plan {
     case "object": {
       // Cached before its fields are built, so a recursive shape (the category tree) ends.
       const fields: [string, Plan][] = [];
-      const plan = remember(schema, { kind: "object", fields });
+      const plan = remember({ kind: "object", fields });
       for (const [key, field] of Object.entries(def.shape as Record<string, Schema>)) {
-        const fieldPlan = build(field, inChecked);
+        const fieldPlan = build(field, checked);
         if (fieldPlan !== NONE) fields.push([key, fieldPlan]);
       }
       return plan;
     }
     case "array":
-      return remember(schema, { kind: "list", item: build(def.element, false), forgiving: false });
+      return remember({ kind: "list", item: build(def.element, false), forgiving: false });
     case "pipe": {
       // A transform after the parse (`lenient`, a page rename) leaves the wire shape to the input side.
-      if (defOf(def.out).type === "transform") return remember(schema, build(def.in, inChecked));
+      if (defOf(def.out).type === "transform") return remember(build(def.in, checked));
       throw new Error(
         `forgiven-value walker: unhandled pipe (${defOf(def.in).type} -> ${defOf(def.out).type})`,
       );
@@ -105,19 +115,14 @@ function build(schema: Schema, checked: boolean): Plan {
     case "nullable":
     case "default":
     case "prefault":
-      return remember(schema, build(def.innerType, inChecked));
+      return remember(build(def.innerType, checked));
     case "lazy":
-      return remember(schema, build(def.getter(), inChecked));
+      return remember(build(def.getter(), checked));
     default:
       // A plain leaf is checked, never forgiven, inside an identity or structural field.
-      if (inChecked) return NONE;
+      if (checked) return NONE;
       throw new Error(`forgiven-value walker: unhandled zod type "${def.type}"`);
   }
-}
-
-function remember(schema: Schema, plan: Plan): Plan {
-  plans.set(schema, plan);
-  return plan;
 }
 
 type ForgivenReason = ForgivenField["reason"];
@@ -126,7 +131,6 @@ type Found = Map<string, { path: string; reason: ForgivenReason; count: number }
 
 const fieldPath = (path: string, key: string) => (path === "" ? key : `${path}.${key}`);
 const itemPath = (path: string) => `${path}[]`;
-const present = (value: unknown) => value !== undefined && value !== null;
 
 function add(found: Found, path: string, reason: ForgivenReason, count = 1): void {
   const key = `${reason} ${path}`;
@@ -199,7 +203,13 @@ export function reportForgivenValues(
   onForgivenField: (field: ForgivenField) => void,
 ): void {
   const found: Found = new Map();
-  walk(planOf(schema), payload, "", found);
+  try {
+    walk(planOf(schema), payload, "", found);
+  } catch {
+    // A walker bug (such as a zod type it does not know) must not break a read that parsed. The leniency
+    // tests build the plan of every declared schema, so this stays a safety net.
+    return;
+  }
   for (const { path, reason, count } of found.values()) {
     try {
       const returned: unknown = onForgivenField({ operation, path, reason, count });

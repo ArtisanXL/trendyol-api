@@ -86,7 +86,7 @@ export function lenient<T extends z.ZodMiniType>(schema: T) {
 }
 
 /** Neither absent nor null: the only values that can be forgiven (GLOSSARY "Forgiven value"). */
-const present = (value: unknown) => value !== undefined && value !== null;
+export const present = (value: unknown) => value !== undefined && value !== null;
 
 /**
  * A forgiving field: `read` returns the value, or `undefined` for anything it does not accept. Never fails. By
@@ -121,6 +121,10 @@ function idStringOf(value: unknown): string | undefined {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
 }
 
+/** An id value that carried something unreadable; `""` is Trendyol's "none", not a forgiven value. */
+const unreadableId = (value: unknown) =>
+  present(value) && value !== "" && idStringOf(value) === undefined;
+
 export const forgivingString = reader((value) => (typeof value === "string" ? value : undefined));
 
 /** Only a JSON boolean; `"true"` is not coerced. */
@@ -139,11 +143,7 @@ export const forgivingInt = reader((value) => {
  * A key that points at another record, read like an id: a string or a number becomes a string; `""`, an object
  * or anything else becomes undefined (never `"[object Object]"`).
  */
-export const forgivingId = reader(idStringOf, {
-  kind: "reader",
-  // `""` is Trendyol's "none", not a forgiven value.
-  lost: (value) => present(value) && value !== "" && idStringOf(value) === undefined,
-});
+export const forgivingId = reader(idStringOf, { kind: "reader", lost: unreadableId });
 
 /** A date sent as a string or as a number, kept as received. */
 export const forgivingDate = reader((value) =>
@@ -168,10 +168,7 @@ export const forgivingStringList = reader(
 /** A list of ids, each read like {@link forgivingId}: a non-array becomes an empty array, bad entries are dropped. */
 export const forgivingIdList = reader(
   (value) => (Array.isArray(value) ? value.flatMap((entry) => idStringOf(entry) ?? []) : []),
-  {
-    kind: "entries",
-    dropped: (entry) => present(entry) && entry !== "" && idStringOf(entry) === undefined,
-  },
+  { kind: "entries", dropped: unreadableId },
 );
 
 /** Ids arrive as numbers or strings depending on the endpoint; they are normalized to strings. Checked. */

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
 import * as walker from "../src/forgiven-values.ts";
 import {
   type ForgivenField,
@@ -26,6 +27,7 @@ const BATCH = "GET /product/sellers/{sellerId}/products/batch-requests/{batchReq
 const SPLIT = "POST /order/sellers/{sellerId}/shipment-packages/{packageId}/split";
 const WAREHOUSE = "PUT /order/sellers/{sellerId}/shipment-packages/{packageId}/warehouse";
 const SELLER_ADDRESSES = "GET /sellers/{sellerId}/addresses";
+const STREAM = "GET /order/sellers/{sellerId}/orders/stream";
 
 let fake: FakeTrendyol;
 let reports: ForgivenField[];
@@ -304,6 +306,32 @@ describe("onForgivenField", () => {
     ]);
   });
 
+  it("reports every stream page separately, with the same operation", async () => {
+    const now = Date.now();
+    const pkg = (id: number) => ({
+      shipmentPackageId: id,
+      orderNumber: `O-${id}`,
+      lines: [{ lineId: id, lineUnitPrice: "a lot" }],
+    });
+    fake.script(
+      STREAM,
+      jsonResponse({ content: [pkg(1)], hasMore: true, nextCursor: "c1" }),
+      jsonResponse({ content: [pkg(2), pkg(3)], hasMore: false }),
+    );
+
+    for await (const _ of client.orders.iteratePackagesStream({
+      lastModifiedStartDate: now - 86_400_000,
+      lastModifiedEndDate: now,
+    })) {
+      // Walk every page.
+    }
+
+    expect(reports.map(({ operation, path, count }) => [operation, path, count])).toEqual([
+      ["GET order/sellers/{sellerId}/orders/stream", "content[].lines[].lineUnitPrice", 1],
+      ["GET order/sellers/{sellerId}/orders/stream", "content[].lines[].lineUnitPrice", 2],
+    ]);
+  });
+
   it("reports on every batch-completion poll", async () => {
     const polled = (status: string) =>
       jsonResponse({ batchRequestId: "b-1", status, itemCount: 1, items: [{ status: 3 }] });
@@ -327,6 +355,14 @@ describe("onForgivenField", () => {
     await client.get(`/product/sellers/${client.sellerId}/products/approved/inventory-and-price`);
 
     expect(reports).toEqual([]);
+  });
+
+  it("reports nothing, and never throws, when the walker cannot plan a schema", () => {
+    const callback = vi.fn();
+    const unknown = z.object({ a: z.union([z.string(), z.number()]) });
+
+    expect(() => walker.reportForgivenValues(unknown, { a: 1 }, "op", callback)).not.toThrow();
+    expect(callback).not.toHaveBeenCalled();
   });
 
   it("never walks an answer when no callback is set", async () => {

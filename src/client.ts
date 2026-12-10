@@ -109,7 +109,7 @@ export interface ForgivenField {
   /**
    * Where in the answer, in dot notation with Trendyol's wire key names (before any renaming by the client);
    * `[]` marks list items, with no index and no value. A paged answer's envelope appears as sent, such as
-   * `content[].lines[].price`.
+   * `content[].lines[].lineUnitPrice`.
    */
   path: string;
   /**
