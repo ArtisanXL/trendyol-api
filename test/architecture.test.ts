@@ -422,18 +422,18 @@ describe("architecture", () => {
     expect(importers).toEqual([]);
   });
 
-  it("imports the client context only from the client, the *Api modules and the stage module", () => {
-    // ADR-0012: the context is the internal route to a client's clock, look-back and base URL.
+  it("imports the client context only from the client, the endpoint module, the *Api modules and the stage module", () => {
+    // ADR-0012: the context is the internal route to a client's clock, look-back, base URL and executor.
     const context = srcPath("client-context.ts");
     const apiModules = sourceFiles.filter((name) => /^export class \w+Api\b/m.test(read(name)));
     expect(apiModules).toEqual(expect.arrayContaining(["orders.ts", "stage.ts", "webhooks.ts"]));
-    const allowed = new Set(["client.ts", ...apiModules]);
+    const allowed = new Set(["client.ts", "endpoint.ts", ...apiModules]);
     const importers = sourceFiles.filter((name) =>
       importSpecifiers(read(name)).some(
         (specifier) => resolveImport(srcPath(name), specifier) === context,
       ),
     );
-    expect(importers).toContain("client.ts");
+    expect(importers).toEqual(expect.arrayContaining(["client.ts", "endpoint.ts"]));
     expect(importers.filter((name) => !allowed.has(name))).toEqual([]);
   });
 

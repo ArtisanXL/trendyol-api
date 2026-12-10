@@ -1,6 +1,7 @@
 import type * as z from "zod/mini";
 import type { CallOptions } from "./call-options.ts";
 import type { HttpMethod, QueryValue, TrendyolClient } from "./client.ts";
+import { contextOf } from "./client-context.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
   type PagedContent,
@@ -171,12 +172,11 @@ export type PagedInput<P extends string> = ParamsInput<P> & {
   headers?: Record<string, string>;
 };
 
-/** Internal key of the client's executor. Not re-exported from `index.ts`, so it is not public API. */
-export const EXECUTE: unique symbol = Symbol("trendyol.execute");
-
 /**
- * Calls a declared endpoint. The client owns everything behind it: path building, pacing (keyed by the
- * template), the `kind` policy for `outcomeUnknown`, retry on 429, error mapping and response parsing.
+ * Calls a declared endpoint through the executor in the client's context (ADR-0010, ADR-0012). The client owns
+ * everything behind it: path building, pacing (keyed by the template), the `kind` policy for `outcomeUnknown`,
+ * retry on 429, error mapping and response parsing. Throws `TrendyolConfigError` for a client this copy of the
+ * package did not create.
  */
 export function callEndpoint<P extends string, Out>(
   client: TrendyolClient,
@@ -184,7 +184,7 @@ export function callEndpoint<P extends string, Out>(
   input: CallInput<P>,
   options?: CallOptions,
 ): Promise<Out> {
-  return client[EXECUTE](endpoint, input, options);
+  return contextOf(client).execute(endpoint, input, options);
 }
 
 /**

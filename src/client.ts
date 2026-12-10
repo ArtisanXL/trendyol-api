@@ -5,14 +5,7 @@ import { ClaimsApi } from "./claims.ts";
 import { contextOf, registerContext } from "./client-context.ts";
 import { type Clock, resolveClock } from "./clock.ts";
 import { MAX_LOOKBACK_DAYS } from "./dates.ts";
-import {
-  type CallInput,
-  type Endpoint,
-  type EndpointKind,
-  EXECUTE,
-  type ResponseMode,
-  raw,
-} from "./endpoint.ts";
+import { type EndpointKind, type ResponseMode, raw } from "./endpoint.ts";
 import {
   TrendyolConfigError,
   TrendyolMalformedResponseError,
@@ -279,7 +272,13 @@ export class TrendyolClient {
     this.#maxRetries = maxRetries;
     this.#pacingConfig = { rateLimit, pacing: options.pacing };
     const clock = resolveClock(options);
-    registerContext(this, { clock, lookbackDays: maxLookbackDays, baseUrl });
+    registerContext(this, {
+      clock,
+      lookbackDays: maxLookbackDays,
+      baseUrl,
+      execute: (endpoint, input, callOptions = {}) =>
+        this.#execute(endpoint, input as ExecuteInput, callOptions),
+    });
     this.#transport = createTransport({
       fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
       clock,
@@ -326,18 +325,6 @@ export class TrendyolClient {
     // `RequestOptions` carries both the call input (query, body, form, headers) and the call options.
     const input: ExecuteInput = options;
     return (await this.#execute(declaration, input, options)) as T;
-  }
-
-  /**
-   * Executor behind `callEndpoint`. Symbol-keyed so it stays out of the public API.
-   * @internal
-   */
-  async [EXECUTE]<P extends string, Out>(
-    endpoint: Endpoint<P, Out>,
-    input: CallInput<P>,
-    options: CallOptions = {},
-  ): Promise<Out> {
-    return this.#execute(endpoint, input as ExecuteInput, options);
   }
 
   /** The one send path: path and URL, input checks, pacing windows, transport and response parsing. */
