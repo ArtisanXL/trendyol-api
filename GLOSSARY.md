@@ -34,6 +34,10 @@ _Avoid_: Unverified, beta, unstable
 Whether an endpoint is a read or a write, meaning whether a lost response leaves the outcome unknown. Declared per endpoint; it is not the HTTP verb.
 _Avoid_: Verb, method type
 
+**Accepted write**:
+A write Trendyol answered with a 2xx status, so it took effect (for a batch request: was queued) even when its answer cannot be read. It is never sent again; the seller reads it back instead, allowing for it not being visible yet.
+_Avoid_: Successful write, completed write, confirmed write
+
 **Paged read**:
 A read whose results come in numbered pages of a chosen size. Each one has its own paging rules: the largest, allowed and default page sizes, and whether pages past 10,000 items need a page token.
 _Avoid_: Paged listing, pagination, list endpoint
