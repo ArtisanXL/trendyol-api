@@ -284,6 +284,9 @@ export const categoryTreeReads: Record<string, CapturedPages<Wire<typeof Trendyo
     ae: [
       {
         params: {},
+        headers: {
+          storefrontcode: "AE",
+        },
         pages: [
           {
             categories: [

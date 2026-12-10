@@ -8,6 +8,7 @@ import {
   TrendyolRedirectError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
+import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
 import { stageSplitSamePackage } from "../src/testing/captures/stage-errors.ts";
 import {
   batchResultCaptures,
@@ -321,6 +322,27 @@ describe("fake Trendyol captures", () => {
     await expect(
       client.claims.getClaims({ ...query, claimItemStatus: "Created" }, { page: 0, size: 200 }),
     ).rejects.toBeInstanceOf(TrendyolNetworkError);
+    expect(() => fake.assertDone()).toThrow(/no capture covers GET/);
+  });
+
+  it("serves a capture only for the headers it was captured with", async () => {
+    const { fake, client } = setup();
+    const [all] = categoryTreeReads.all ?? [];
+    const [ae] = categoryTreeReads.ae ?? [];
+    const rootNames = (page: unknown) =>
+      (page as { categories: { name: string }[] }).categories.map((root) => root.name);
+
+    const tree = await client.catalog.getCategoryTree();
+    const aeTree = await client.catalog.getCategoryTree({ storefrontCode: "AE" });
+
+    expect(tree.map((root) => root.name)).toEqual(rootNames(all?.pages[0]));
+    expect(aeTree.map((root) => root.name)).toEqual(rootNames(ae?.pages[0]));
+    expect(aeTree.map((root) => root.name)).not.toEqual(tree.map((root) => root.name));
+    fake.assertDone();
+
+    await expect(client.catalog.getCategoryTree({ storefrontCode: "SA" })).rejects.toBeInstanceOf(
+      TrendyolNetworkError,
+    );
     expect(() => fake.assertDone()).toThrow(/no capture covers GET/);
   });
 

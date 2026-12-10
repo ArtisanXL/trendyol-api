@@ -170,7 +170,8 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
   const basePath = splitPath(new URL(baseUrl).pathname);
   const requests: FakeRequest[] = [];
   const failures = new Map<FakeRequest, string>();
-  const polls = new Map<CaptureSource, number>();
+  /** How many times each `polls` capture was read, to serve its pages in turn. */
+  const captureReads = new Map<CaptureSource, number>();
   const routes = new Map<string, Route>();
 
   const addRoute = (route: string): Route => {
@@ -211,8 +212,10 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
   };
 
   const fromCaptures = (route: Route, request: FakeRequest): Reply => {
-    for (const source of route.captures ?? []) {
-      const page = capturedPage(source, request, polls);
+    const captures = route.captures ?? [];
+    const selectors = new Set(captures.flatMap((source) => Object.keys(source.headers ?? {})));
+    for (const source of captures) {
+      const page = capturedPage(source, request, selectors, captureReads);
       if (page !== NO_PAGE) return { kind: "body", status: 200, headers: {}, body: page };
     }
     throw new Unmatched(`no capture covers ${describe(request)}`);
@@ -364,14 +367,20 @@ const NO_PAGE: unique symbol = Symbol("no page");
 
 /**
  * The page of `source` that answers `request`, or `NO_PAGE`. Path params and every captured query param must
- * match; the request may add only paging params. `nextCursor` picks the page after the one that returned it,
- * `page` counts from the captured `page` (default 0).
+ * match; the request may add only paging params. Each header in `selectors` (the headers any capture of the
+ * route was selected by) must carry the captured value, or be absent from both. `nextCursor` picks the page
+ * after the one that returned it, `page` counts from the captured `page` (default 0), and a `polls` capture
+ * serves its pages in turn, counted in `reads`.
  */
 function capturedPage(
   source: CaptureSource,
   request: FakeRequest,
-  polls: Map<CaptureSource, number>,
+  selectors: ReadonlySet<string>,
+  reads: Map<CaptureSource, number>,
 ): unknown {
+  for (const name of selectors) {
+    if (request.headers[name] !== source.headers?.[name]) return NO_PAGE;
+  }
   for (const [name, value] of Object.entries(source.params ?? {})) {
     if (request.params[name] !== String(value)) return NO_PAGE;
   }
@@ -386,8 +395,8 @@ function capturedPage(
   const { pages } = source;
   let index: number;
   if (source.polls) {
-    index = Math.min(polls.get(source) ?? 0, pages.length - 1);
-    polls.set(source, index + 1);
+    index = Math.min(reads.get(source) ?? 0, pages.length - 1);
+    reads.set(source, index + 1);
   } else if (request.query.nextCursor !== undefined) {
     index =
       pages.findIndex(

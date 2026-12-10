@@ -6,9 +6,13 @@ import type * as z from "zod/mini";
 /** The raw wire JSON a response schema accepts. */
 export type Wire<Schema extends z.ZodMiniType> = z.input<Schema>;
 
-/** One captured request: its query parameters and the raw response pages it returned, in order. */
+/**
+ * One captured request: its query parameters, the request headers that select a different answer (such as
+ * `storefrontcode`, lower-cased) when it sent any, and the raw response pages it returned, in order.
+ */
 export interface CapturedPages<Page, Params = Record<string, number | string>> {
   params: Params;
+  headers?: Record<string, string>;
   pages: Page[];
 }
 
