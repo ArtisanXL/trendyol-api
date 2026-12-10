@@ -1,24 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
 import { financeByPaymentOrderPages } from "../src/testing/captures/finance-by-payment-order.ts";
 import { paymentOrderPages } from "../src/testing/captures/payment-orders.ts";
+import { createFakeTrendyol, type FakeTrendyol } from "../src/testing.ts";
 
-// Sanitized captures of real responses (scripts/capture-fixtures.mjs), replayed through the real methods.
+// Sanitized captures of real responses (scripts/capture-fixtures.mjs), served by the fake Trendyol and read
+// through the real methods.
 
-function clientServing(pages: unknown[]) {
-  const queue = [...pages];
-  return new TrendyolClient({
-    sellerId: 1111,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: async () => {
-      const next = queue.shift();
-      if (next === undefined) throw new Error("fake fetch ran out of captured pages");
-      return new Response(JSON.stringify(next));
-    },
-  });
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
+
+beforeEach(() => {
+  fake = createFakeTrendyol();
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => {
+  fake.assertDone();
+});
 
 const rows = (pages: { content?: unknown[] | null | undefined }[]) =>
   pages.reduce((n, p) => n + (p.content?.length ?? 0), 0);
@@ -29,7 +28,7 @@ describe("captured payment orders", () => {
   it("parses every captured page and keeps every order", async () => {
     const pages = capture?.pages ?? [];
     const ids: string[] = [];
-    for await (const { page } of clientServing(pages).finance.iteratePaymentOrders({ size: 10 })) {
+    for await (const { page } of client.finance.iteratePaymentOrders({ size: 10 })) {
       ids.push(...page.content.map((o) => o.id));
       for (const order of page.content) expect(order.status).toBe("PAID");
     }
@@ -49,8 +48,8 @@ describe("captured finance by payment order", () => {
     async (variant) => {
       const selected = captures.filter((c) => c.variant === variant);
       expect(selected.length).toBeGreaterThan(0);
+      const { finance } = client;
       for (const { parentId, pages } of selected) {
-        const { finance } = clientServing(pages);
         const query =
           variant === "PlatformServiceFee"
             ? {

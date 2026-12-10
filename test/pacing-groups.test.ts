@@ -1,14 +1,22 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
-import { EXECUTE } from "../src/endpoint.ts";
+import { describe, expect, it } from "vitest";
 import {
   ENDPOINT_PACING,
   GROUP_WINDOW_MS,
+  ORDER_STREAM_MIN_INTERVAL_MS,
   PACING_GROUPS,
+  type PacingGroup,
   STAGE_BASE_URL,
   TrendyolClient,
+  type TrendyolClientOptions,
 } from "../src/index.ts";
 import { StageApi } from "../src/stage.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  jsonResponse,
+  networkError,
+} from "../src/testing.ts";
 import { createItem } from "./fixtures/product-create-writes.ts";
 import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
 
@@ -242,57 +250,116 @@ function expectedFromDoc(cell: string): string {
 
 const docs = docGroups();
 
-interface Captured {
-  pacings: unknown[];
-  /** `METHOD path-template kind` of every declared endpoint the call reached. */
-  declarations: string[];
+/**
+ * A fake whose probed routes all answer 200 `{}`, so no call depends on a capture covering its arguments and
+ * `assertDone()` can hold every test to "matched a known route". Only the wire is read here, not the body.
+ */
+function probeFake(): FakeTrendyol {
+  const fake = createFakeTrendyol({ baseUrl: STAGE_BASE_URL });
+  for (const expected of Object.values(DECLARATIONS)) {
+    fake.route(expected.replace(/ (read|write)$/, ""), () => jsonResponse({}));
+  }
+  return fake;
 }
 
-async function capture(call: Call): Promise<Captured> {
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "k",
-    apiSecret: "s",
-    baseUrl: STAGE_BASE_URL,
-    sleep: async () => {},
-  });
-  const seen: unknown[] = [];
-  const declarations: string[] = [];
-  vi.spyOn(client, "request").mockImplementation(async (_method, _path, options) => {
-    seen.push(options?.pacing);
-    throw new Error("stop after capture");
-  });
-  // Declared endpoints reach the client through the executor; record the declaration's pacing.
-  vi.spyOn(client, EXECUTE).mockImplementation(async (endpoint) => {
-    const { pacing } = endpoint;
-    declarations.push(`${endpoint.method} ${endpoint.path} ${endpoint.kind}`);
-    seen.push(
-      pacing === ENDPOINT_PACING
-        ? pacing
-        : Array.isArray(pacing)
-          ? pacing.map((group) => ({ group }))
-          : { group: pacing },
-    );
-    throw new Error("stop after capture");
-  });
-  await call(client, new StageApi(client)).catch(() => {});
-  return { pacings: seen, declarations };
+type Connection = { client: TrendyolClient; stage: StageApi };
+
+function connect(fake: FakeTrendyol, options: Partial<TrendyolClientOptions>): Connection {
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { client, stage: new StageApi(client) };
 }
 
-/** The pacing a call hands to the request layer, one entry per HTTP request it makes. */
-async function pacingsOf(call: Call): Promise<unknown[]> {
-  return (await capture(call)).pacings;
+/** Runs `call` and returns what it threw, if anything: only what goes over the wire matters here. */
+function settle(call: Call, { client, stage }: Connection): Promise<unknown> {
+  return call(client, stage).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
+
+const GROUPS = Object.keys(PACING_GROUPS) as PacingGroup[];
+/**
+ * Windows of the probe client: every window allows one request and has its own length, longer than the
+ * order stream's minimum interval, so the gap between two calls names the window that held one back.
+ */
+const ENDPOINT_WINDOW_MS = ORDER_STREAM_MIN_INTERVAL_MS + 1_000;
+const GROUP_WINDOWS = new Map(
+  GROUPS.map((group, index) => [group, ENDPOINT_WINDOW_MS + (index + 1) * 1_000] as const),
+);
+const WINDOW_NAMES = new Map<number, string>([
+  [ENDPOINT_WINDOW_MS, ENDPOINT_PACING],
+  ...[...GROUP_WINDOWS].map(([group, windowMs]) => [windowMs, group] as const),
+]);
+
+/** Virtual time between the requests of two back-to-back calls, with the groups in `off` switched off. */
+async function gapOf(call: Call, off: ReadonlySet<PacingGroup>): Promise<number> {
+  const fake = probeFake();
+  const groups = Object.fromEntries(
+    GROUPS.map((group) => [
+      group,
+      off.has(group) ? false : { limit: 1, windowMs: GROUP_WINDOWS.get(group) as number },
+    ]),
+  );
+  const connection = connect(fake, {
+    rateLimit: { limit: 1, windowMs: ENDPOINT_WINDOW_MS },
+    pacing: { groups },
+  });
+  await settle(call, connection);
+  await settle(call, connection);
+  const [first, second] = fake.requests;
+  expect(fake.requests, "one request per call").toHaveLength(2);
+  fake.assertDone();
+  return (second?.at as number) - (first?.at as number);
 }
 
 /**
- * Method, path template and kind of every declaration, written out so a declaration cannot
- * change silently. `getCommonLabel` is a GET that is a read; the splits are writes on four paths.
+ * Every window a call passes, read from request timing alone. The gap names the window that held the second
+ * call back; switching that group off reveals the next one, until nothing holds the call back.
  */
-const P = "order/sellers/{sellerId}/shipment-packages/{packageId}";
-const PR = "product/sellers/{sellerId}";
-const FIN = "finance/che/sellers/{sellerId}";
-const WH = "webhook/sellers/{sellerId}/webhooks";
-const L = "sellers/{sellerId}/common-label/{cargoTrackingNumber}";
+async function pacingsOf(call: Call): Promise<string[]> {
+  const off = new Set<PacingGroup>();
+  const names: string[] = [];
+  for (;;) {
+    const gap = await gapOf(call, off);
+    if (gap === 0) return names;
+    const name = WINDOW_NAMES.get(gap);
+    if (name === undefined) throw new Error(`no window is ${gap} ms long`);
+    names.push(name);
+    // The per-endpoint window applies only to a call without a group, so nothing hides behind it.
+    if (name === ENDPOINT_PACING) return names;
+    off.add(name as PacingGroup);
+  }
+}
+
+/**
+ * `METHOD /path/template kind` of the requests a call sends. The route comes from the fake's own table, the
+ * kind from a lost response: only a write leaves its outcome unknown.
+ */
+async function wireShapeOf(call: Call): Promise<string[]> {
+  const fake = probeFake();
+  const connection = connect(fake, { rateLimit: false });
+  await settle(call, connection);
+  const routes = fake.requests.map((request) => String(request.route));
+  const [route] = routes;
+  if (routes.length !== 1 || route === undefined) return routes;
+  fake.script(route, networkError());
+  const error = await settle(call, connection);
+  const outcomeUnknown = (error as { outcomeUnknown?: unknown } | undefined)?.outcomeUnknown;
+  if (typeof outcomeUnknown !== "boolean") throw new Error(`no outcomeUnknown on ${String(error)}`);
+  expect(fake.requests.map((request) => request.route)).toEqual([route, route]);
+  fake.assertDone();
+  return [`${route} ${outcomeUnknown ? "write" : "read"}`];
+}
+
+/**
+ * Method, path template and kind of every call, written out so a declaration cannot change silently.
+ * `getCommonLabel` is a GET that is a read; the splits are writes on four paths.
+ */
+const P = "/order/sellers/{sellerId}/shipment-packages/{packageId}";
+const PR = "/product/sellers/{sellerId}";
+const FIN = "/finance/che/sellers/{sellerId}";
+const WH = "/webhook/sellers/{sellerId}/webhooks";
+const L = "/sellers/{sellerId}/common-label/{cargoTrackingNumber}";
 const DECLARATIONS: Record<string, string> = {
   // products
   createProducts: `POST ${PR}/v2/products write`,
@@ -306,7 +373,7 @@ const DECLARATIONS: Record<string, string> = {
   createBrand: `POST ${PR}/brands write`,
   // A POST that only reads: kind is read, so a lost response never sets outcomeUnknown.
   getBuyboxInformation: `POST ${PR}/products/buybox-information read`,
-  updatePriceAndInventory: "POST inventory/sellers/{sellerId}/products/price-and-inventory write",
+  updatePriceAndInventory: "POST /inventory/sellers/{sellerId}/products/price-and-inventory write",
   getBatchRequestResult: `GET ${PR}/products/batch-requests/{batchRequestId} read`,
   getUpdateAudits: `GET ${PR}/products/{contentId}/update-audits read`,
   getBase: `GET ${PR}/product/{barcode} read`,
@@ -314,13 +381,13 @@ const DECLARATIONS: Record<string, string> = {
   getUnapproved: `GET ${PR}/products/unapproved read`,
   getApprovedInventoryAndPrice: `GET ${PR}/products/approved/inventory-and-price read`,
   // catalog
-  getBrands: "GET product/brands read",
-  getBrandsByName: "GET product/brands/by-name read",
-  getCategoryTree: "GET product/product-categories read",
-  getCategoryAttributes: "GET product/categories/{categoryId}/attributes read",
+  getBrands: "GET /product/brands read",
+  getBrandsByName: "GET /product/brands/by-name read",
+  getCategoryTree: "GET /product/product-categories read",
+  getCategoryAttributes: "GET /product/categories/{categoryId}/attributes read",
   getCategoryAttributeValues:
-    "GET product/categories/{categoryId}/attributes/{attributeId}/values read",
-  getCargoProviders: "GET product/lookup/cargo-providers read",
+    "GET /product/categories/{categoryId}/attributes/{attributeId}/values read",
+  getCargoProviders: "GET /product/lookup/cargo-providers read",
   // finance
   getSettlements: `GET ${FIN}/settlements read`,
   getOtherFinancials: `GET ${FIN}/otherfinancials read`,
@@ -351,30 +418,34 @@ const DECLARATIONS: Record<string, string> = {
   manualDeliverByPackageId: `PUT ${P}/manual-deliver write`,
   manualReturnByPackageId: `PUT ${P}/manual-return write`,
   manualDeliverByTrackingNumber:
-    "PUT order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber} write",
+    "PUT /order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber} write",
   manualReturnByTrackingNumber:
-    "PUT order/sellers/{sellerId}/manual-return/{cargoTrackingNumber} write",
-  createClaim: "POST order/sellers/{sellerId}/claims/create write",
-  approveClaimLineItems: "PUT order/sellers/{sellerId}/claims/{claimId}/items/approve write",
-  createClaimIssue: "POST order/sellers/{sellerId}/claims/{claimId}/issue write",
-  sendInvoiceLink: "POST sellers/{sellerId}/seller-invoice-links write",
-  deleteInvoiceLink: "POST sellers/{sellerId}/seller-invoice-links/delete write",
-  uploadInvoiceFile: "POST sellers/{sellerId}/seller-invoice-file write",
-  getQuestions: "GET qna/sellers/{sellerId}/questions/filter read",
-  getQuestionById: "GET qna/sellers/{sellerId}/questions/{id} read",
-  answerQuestion: "POST qna/sellers/{sellerId}/questions/{id}/answers write",
-  createTestOrder: "POST test/order/orders/core write",
+    "PUT /order/sellers/{sellerId}/manual-return/{cargoTrackingNumber} write",
+  createClaim: "POST /order/sellers/{sellerId}/claims/create write",
+  approveClaimLineItems: "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve write",
+  createClaimIssue: "POST /order/sellers/{sellerId}/claims/{claimId}/issue write",
+  sendInvoiceLink: "POST /sellers/{sellerId}/seller-invoice-links write",
+  deleteInvoiceLink: "POST /sellers/{sellerId}/seller-invoice-links/delete write",
+  uploadInvoiceFile: "POST /sellers/{sellerId}/seller-invoice-file write",
+  getQuestions: "GET /qna/sellers/{sellerId}/questions/filter read",
+  getQuestionById: "GET /qna/sellers/{sellerId}/questions/{id} read",
+  answerQuestion: "POST /qna/sellers/{sellerId}/questions/{id}/answers write",
+  createTestOrder: "POST /test/order/orders/core write",
   updateTestOrderStatus:
-    "PUT test/order/sellers/{sellerId}/shipment-packages/{packageId}/status write",
+    "PUT /test/order/sellers/{sellerId}/shipment-packages/{packageId}/status write",
   updateTestClaimToWaitingInAction:
-    "PUT test/order/sellers/{sellerId}/claims/waiting-in-action write",
+    "PUT /test/order/sellers/{sellerId}/claims/waiting-in-action write",
 };
 
-describe("endpoint declarations", () => {
+describe("method, path template and kind on the wire", () => {
+  it("covers every call", () => {
+    expect(Object.keys(DECLARATIONS).sort()).toEqual(CALLS.map(([name]) => name).sort());
+  });
+
   it.each(Object.entries(DECLARATIONS))("%s", async (op, expected) => {
     const call = CALLS.find(([name]) => name === op)?.[1];
     if (!call) throw new Error(`no CALLS entry for ${op}`);
-    expect((await capture(call)).declarations).toEqual([expected]);
+    expect(await wireShapeOf(call)).toEqual([expected]);
   });
 });
 
@@ -406,19 +477,23 @@ describe("pacing group of every paced method", () => {
   });
 
   it.each(CALLS)("%s", async (op, call) => {
-    const seen = await pacingsOf(call);
-    expect(seen.length).toBeGreaterThan(0);
     const expected = WEBHOOK_OPS.has(op)
-      ? { group: "webhooks" }
+      ? "webhooks"
       : STAGE_OPS.has(op) || DEFAULT_WINDOW_OPS.has(op)
         ? ENDPOINT_PACING
         : (() => {
             const cell = docs.get(op);
             if (cell === undefined) throw new Error(`docs/endpoints.md has no group row for ${op}`);
-            const group = expectedFromDoc(cell);
-            return group === ENDPOINT_PACING ? ENDPOINT_PACING : { group };
+            return expectedFromDoc(cell);
           })();
-    for (const pacing of seen) expect(pacing).toEqual(expected);
+    expect(await pacingsOf(call)).toEqual([expected]);
+  });
+
+  it("gives every probe window its own length, longer than the order stream's minimum interval", () => {
+    expect(WINDOW_NAMES.size).toBe(GROUPS.length + 1);
+    for (const windowMs of WINDOW_NAMES.keys()) {
+      expect(windowMs).toBeGreaterThan(ORDER_STREAM_MIN_INTERVAL_MS);
+    }
   });
 
   it("keeps webhooks untiered at 50 per 10 seconds", () => {
