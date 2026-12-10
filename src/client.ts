@@ -1,5 +1,6 @@
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
+import { type Clock, resolveClock } from "./clock.ts";
 import { MAX_LOOKBACK_DAYS } from "./dates.ts";
 import { type CallInput, type CallOptions, type Endpoint, EXECUTE } from "./endpoint.ts";
 import {
@@ -95,11 +96,17 @@ export interface TrendyolClientOptions {
    */
   headers?: Record<string, string>;
   fetch?: typeof globalThis.fetch;
-  /** Injectable for tests. */
+  /**
+   * Source of time: `now`, every sleep (retry backoff, pacing, `wait`) and the per-attempt timeout
+   * signal. Default: a real clock (`Date.now`, `setTimeout`, `AbortSignal.timeout`). Pass the virtual
+   * clock from `./testing` in tests. Cannot be combined with `now` or `sleep`.
+   */
+  clock?: Clock;
+  /** Injectable for tests. Superseded by `clock`, which also owns the timeout. */
   sleep?: (ms: number) => Promise<void>;
   /** Returns a number in [0, 1), like `Math.random`. Injectable for tests. */
   random?: () => number;
-  /** Returns epoch milliseconds. Injectable for tests. */
+  /** Returns epoch milliseconds. Injectable for tests. Superseded by `clock`. */
   now?: () => number;
   /**
    * How many days back a `startDate` may reach in the order stream, claims and finance windows.
@@ -186,9 +193,8 @@ export class TrendyolClient {
   readonly #defaultHeaders: Record<string, string>;
   readonly #defaultRateLimit: RateLimit | undefined;
   readonly #fetch: typeof globalThis.fetch;
-  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #clock: Clock;
   readonly #random: () => number;
-  readonly #now: () => number;
 
   constructor(options: TrendyolClientOptions) {
     const sellerId = String(options.sellerId).trim();
@@ -236,6 +242,9 @@ export class TrendyolClient {
     if (forbidden) {
       throw new TrendyolConfigError(`\`headers\` must not set ${forbidden}`);
     }
+    if (options.clock && (options.now !== undefined || options.sleep !== undefined)) {
+      throw new TrendyolConfigError("Pass either `clock` or `now`/`sleep`, not both");
+    }
 
     this.sellerId = sellerId;
     this.maxLookbackDays = maxLookbackDays;
@@ -246,11 +255,15 @@ export class TrendyolClient {
     this.#maxRetries = maxRetries;
     this.#maxResponseBytes = maxResponseBytes;
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    this.#sleep =
-      options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const clock = resolveClock(options);
+    this.#clock = clock;
     this.#random = options.random ?? Math.random;
-    this.#now = options.now ?? Date.now;
-    this.#pacer = rateLimit ? new Pacer(this.#now, this.#sleep) : undefined;
+    this.#pacer = rateLimit
+      ? new Pacer(
+          () => clock.now(),
+          (ms) => clock.sleep(ms),
+        )
+      : undefined;
     this.#defaultRateLimit = rateLimit || undefined;
     this.#pacing = options.pacing;
     this.#defaultHeaders = { ...options.headers };
@@ -263,7 +276,7 @@ export class TrendyolClient {
 
   /** Epoch milliseconds from the injected clock. */
   now(): number {
-    return this.#now();
+    return this.#clock.now();
   }
 
   /**
@@ -375,7 +388,7 @@ export class TrendyolClient {
       }
       plan.signal?.throwIfAborted();
 
-      const timeout = AbortSignal.timeout(this.#timeoutMs);
+      const timeout = this.#clock.timeout(this.#timeoutMs);
       const signal = plan.signal ? AbortSignal.any([plan.signal, timeout]) : timeout;
       const failure = (error: unknown): unknown => {
         if (plan.signal?.aborted) return error;
@@ -411,7 +424,7 @@ export class TrendyolClient {
       if (response.status === 429 && retry < maxRetries) {
         const retryAfter = response.headers.get("retry-after");
         await discard(response);
-        await this.#sleep(this.#backoffMs(retry, retryAfter));
+        await this.#clock.sleep(this.#backoffMs(retry, retryAfter));
         continue;
       }
 
@@ -434,11 +447,9 @@ export class TrendyolClient {
     }
   }
 
-  /** Waits `ms` on the client's (injectable) timer. For polling helpers; rejects early when `signal` aborts. */
+  /** Waits `ms` on the client's clock. For polling helpers; rejects as soon as `signal` aborts, even mid-sleep. */
   async wait(ms: number, signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
-    await this.#sleep(ms);
-    signal?.throwIfAborted();
+    await this.#clock.sleep(ms, signal);
   }
 
   get<T = unknown>(path: string, options?: Omit<RequestOptions, "body">): Promise<T> {

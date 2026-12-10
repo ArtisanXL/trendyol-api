@@ -55,6 +55,7 @@ export {
   STAGE_BASE_URL,
   TrendyolClient,
 } from "./client.ts";
+export type { Clock } from "./clock.ts";
 export type { DateWindow } from "./dates.ts";
 export { DAY_MS, MAX_LOOKBACK_DAYS, orderDateToUtc } from "./dates.ts";
 export type { EndpointKind, WriteOptions } from "./endpoint.ts";
