@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertWindow } from "../src/dates.ts";
 import {
   DAY_MS,
@@ -7,24 +7,33 @@ import {
   TrendyolConfigError,
   TrendyolRequestError,
 } from "../src/index.ts";
+import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 const now = Date.UTC(2026, 11, 3);
 
-function setup(maxLookbackDays?: number) {
-  const urls: URL[] = [];
-  const client = new TrendyolClient({
-    sellerId: 123456,
-    apiKey: "key",
-    apiSecret: "secret",
+let fake: FakeTrendyol;
+
+beforeEach(() => {
+  fake = createFakeTrendyol({ sellerId: 123456, clock: { start: now } });
+  const empty = () => jsonResponse({ content: [], hasMore: false, totalPages: 0 });
+  for (const route of [
+    "GET /order/sellers/{sellerId}/orders/stream",
+    "GET /order/sellers/{sellerId}/claims",
+    "GET /finance/che/sellers/{sellerId}/settlements",
+    "GET /finance/che/sellers/{sellerId}/otherfinancials",
+  ]) {
+    fake.route(route, empty);
+  }
+});
+
+afterEach(() => fake.assertDone());
+
+function clientWith(maxLookbackDays?: number) {
+  return new TrendyolClient({
+    ...fake.clientOptions(),
     rateLimit: false,
-    now: () => now,
     ...(maxLookbackDays === undefined ? {} : { maxLookbackDays }),
-    fetch: async (input) => {
-      urls.push(new URL(String(input)));
-      return new Response(JSON.stringify({ content: [], hasMore: false, totalPages: 0 }));
-    },
   });
-  return { client, urls };
 }
 
 const windowAt = (daysBack: number) => ({
@@ -56,42 +65,42 @@ const calls = {
 
 describe("maxLookbackDays", () => {
   it("defaults to 85", () => {
-    expect(setup().client.maxLookbackDays).toBe(MAX_LOOKBACK_DAYS);
+    expect(clientWith().maxLookbackDays).toBe(MAX_LOOKBACK_DAYS);
     expect(MAX_LOOKBACK_DAYS).toBe(85);
   });
 
   it.each(Object.entries(calls))(
     "%s: the default still rejects a window older than 85 days",
     async (_, call) => {
-      const { client, urls } = setup();
+      const client = clientWith();
 
       await expect(call(client, 90)).rejects.toBeInstanceOf(TrendyolRequestError);
-      expect(urls).toHaveLength(0);
+      expect(fake.requests).toHaveLength(0);
     },
   );
 
   it.each(Object.entries(calls))(
     "%s: a larger limit lets an older window through",
     async (_, call) => {
-      const { client, urls } = setup(400);
+      const client = clientWith(400);
 
       await call(client, 150);
-      expect(urls).toHaveLength(1);
+      expect(fake.requests).toHaveLength(1);
     },
   );
 
   it.each(Object.entries(calls))(
     "%s: a window older than the configured limit is still rejected",
     async (_, call) => {
-      const { client, urls } = setup(400);
+      const client = clientWith(400);
 
       await expect(call(client, 401)).rejects.toBeInstanceOf(TrendyolRequestError);
-      expect(urls).toHaveLength(0);
+      expect(fake.requests).toHaveLength(0);
     },
   );
 
   it("keeps the other window rules when the limit is raised", async () => {
-    const { client, urls } = setup(400);
+    const client = clientWith(400);
     const old = windowAt(150);
 
     await expect(
@@ -106,7 +115,7 @@ describe("maxLookbackDays", () => {
         { page: 0, size: 50 },
       ),
     ).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(urls).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("names the configured limit in the error", () => {
@@ -116,6 +125,6 @@ describe("maxLookbackDays", () => {
   });
 
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejects %s at construction", (value) => {
-    expect(() => setup(value)).toThrow(TrendyolConfigError);
+    expect(() => clientWith(value)).toThrow(TrendyolConfigError);
   });
 });

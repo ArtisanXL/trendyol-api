@@ -1,37 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 const now = Date.UTC(2026, 5, 1);
 const query = { lastModifiedStartDate: now - 7 * DAY_MS, lastModifiedEndDate: now };
+const STREAM = "GET /order/sellers/{sellerId}/orders/stream";
 
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body));
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
 
-function setup(steps: Response[], rateLimit: false | { limit: number; windowMs: number } = false) {
-  const queue = [...steps];
-  const urls: URL[] = [];
-  const sleeps: number[] = [];
-  let clock = now;
-  const client = new TrendyolClient({
-    sellerId: 123456,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit,
-    now: () => clock,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
-    },
-    fetch: async (input) => {
-      urls.push(new URL(String(input)));
-      const step = queue.shift();
-      if (!step) throw new Error("fake fetch ran out of scripted responses");
-      return step;
-    },
-  });
-  return { client, urls, sleeps };
-}
+beforeEach(() => {
+  fake = createFakeTrendyol({ sellerId: 123456, clock: { start: now } });
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => fake.assertDone());
 
 const pkg = {
   shipmentPackageId: 3330111111,
@@ -62,7 +45,7 @@ const pkg = {
 
 describe("orders stream", () => {
   it("sends the window, statuses, size and cursor to the stream endpoint", async () => {
-    const { client, urls } = setup([json({ content: [], hasMore: false })]);
+    fake.script(STREAM, jsonResponse({ content: [], hasMore: false }));
 
     await client.orders.getPackagesStream({
       ...query,
@@ -71,7 +54,7 @@ describe("orders stream", () => {
       nextCursor: "abc",
     });
 
-    const url = urls[0] as URL;
+    const url = fake.requests[0]?.url as URL;
     expect(url.pathname).toBe("/integration/order/sellers/123456/orders/stream");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       lastModifiedStartDate: String(query.lastModifiedStartDate),
@@ -83,7 +66,7 @@ describe("orders stream", () => {
   });
 
   it("keeps unknown statuses as strings and drops customer data", async () => {
-    const { client } = setup([json({ content: [pkg], hasMore: false, size: 1 })]);
+    fake.script(STREAM, jsonResponse({ content: [pkg], hasMore: false, size: 1 }));
 
     const page = await client.orders.getPackagesStream(query);
 
@@ -106,15 +89,17 @@ describe("orders stream", () => {
   });
 
   it("spaces stream calls at least five seconds apart", async () => {
-    const { client, sleeps } = setup(
-      [json({ content: [], hasMore: false }), json({ content: [], hasMore: false })],
-      { limit: 50, windowMs: 10_000 },
-    );
+    const empty = jsonResponse({ content: [], hasMore: false });
+    fake.script(STREAM, empty, empty);
+    const paced = new TrendyolClient({
+      ...fake.clientOptions(),
+      rateLimit: { limit: 50, windowMs: 10_000 },
+    });
 
-    await client.orders.getPackagesStream(query);
-    await client.orders.getPackagesStream(query);
+    await paced.orders.getPackagesStream(query);
+    await paced.orders.getPackagesStream(query);
 
-    expect(sleeps).toEqual([5000]);
+    expect(fake.requests.map((r) => r.at - now)).toEqual([0, 5000]);
   });
 
   it.each([
@@ -127,30 +112,29 @@ describe("orders stream", () => {
     ["with an empty cursor", { ...query, nextCursor: "" }],
     ["with a comma in a status", { ...query, packageItemStatuses: ["A,B"] }],
   ])("rejects a request %s before calling Trendyol", async (_, bad) => {
-    const { client, urls } = setup([]);
-
     await expect(client.orders.getPackagesStream(bad)).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(urls).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("iterates by cursor with the maximum size", async () => {
-    const { client, urls } = setup([
-      json({ content: [pkg], hasMore: true, nextCursor: "c1" }),
-      json({ content: [pkg], hasMore: false, nextCursor: "" }),
-    ]);
+    fake.script(
+      STREAM,
+      jsonResponse({ content: [pkg], hasMore: true, nextCursor: "c1" }),
+      jsonResponse({ content: [pkg], hasMore: false, nextCursor: "" }),
+    );
 
     const cursors: (string | undefined)[] = [];
     for await (const { cursor } of client.orders.iteratePackagesStream(query)) cursors.push(cursor);
 
     expect(cursors).toEqual([undefined, "c1"]);
-    expect(urls.map((u) => u.searchParams.get("size"))).toEqual(["200", "200"]);
-    expect(urls.map((u) => u.searchParams.get("nextCursor"))).toEqual([null, "c1"]);
+    expect(fake.requests.map((r) => r.url.searchParams.get("size"))).toEqual(["200", "200"]);
+    expect(fake.requests.map((r) => r.url.searchParams.get("nextCursor"))).toEqual([null, "c1"]);
   });
 });
 
 describe("package shipping fields", () => {
   async function parse(extra: Record<string, unknown>) {
-    const { client } = setup([json({ content: [{ ...pkg, ...extra }], hasMore: false })]);
+    fake.script(STREAM, jsonResponse({ content: [{ ...pkg, ...extra }], hasMore: false }));
     const page = await client.orders.getPackagesStream(query);
     return page.content[0] as NonNullable<(typeof page.content)[number]>;
   }
