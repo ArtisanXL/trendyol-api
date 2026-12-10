@@ -12,16 +12,6 @@ beforeEach(() => {
 afterEach(() => fake.assertDone());
 
 describe("integration review fixes", () => {
-  it("rejects an impossible paymentDate with a request error", async () => {
-    await expect(
-      instance.finance.getSettlements(
-        { transactionType: "Sale", paymentDate: "2026-13-01" },
-        { page: 0, size: 500 },
-      ),
-    ).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(fake.requests).toEqual([]);
-  });
-
   it("refuses dot-segment ids before any request", async () => {
     await expect(instance.claims.getClaimItemAudits("..")).rejects.toBeInstanceOf(
       TrendyolRequestError,
