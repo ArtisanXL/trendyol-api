@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   PRODUCT_BARCODE_MAX_LENGTH,
   PRODUCT_IMAGES_MAX,
@@ -28,34 +28,60 @@ import {
   stageUpdateAuditsEmpty,
   stageVariantUpdateDone,
 } from "../src/testing/captures/product-create-writes.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  networkError,
+  type Reply,
+  rateLimited,
+  stageError,
+  status,
+} from "../src/testing.ts";
 import { auditPage, createItem } from "./fixtures/product-create-writes.ts";
 import { batchAccepted } from "./fixtures/product-writes.ts";
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const PRODUCTS = "/product/sellers/{sellerId}";
+const CREATE = `POST ${PRODUCTS}/v2/products`;
+const UNAPPROVED = `POST ${PRODUCTS}/products/unapproved-bulk-update`;
+const CONTENT = `POST ${PRODUCTS}/products/content-bulk-update`;
+const VARIANT = `POST ${PRODUCTS}/products/variant-bulk-update`;
+const DELIVERY = `POST ${PRODUCTS}/products/delivery-info-bulk-update`;
+const BATCH_RESULT = `GET ${PRODUCTS}/products/batch-requests/{batchRequestId}`;
+const UPDATE_AUDITS = `GET ${PRODUCTS}/products/{contentId}/update-audits`;
+const PRICE_AND_INVENTORY = "POST /inventory/sellers/{sellerId}/products/price-and-inventory";
+const BUYBOX = `POST ${PRODUCTS}/products/buybox-information`;
+const BATCH_WRITES = [CREATE, UNAPPROVED, CONTENT, VARIANT, DELIVERY];
 
-function make(
-  respond?: Parameters<typeof createRecordingFetch>[0],
-  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
-) {
-  const recorder = createRecordingFetch(respond);
-  let clock = 0;
-  const sleeps: number[] = [];
-  const client = new TrendyolClient({
-    sellerId: 12345,
-    apiKey: "key",
-    apiSecret: "secret",
-    fetch: recorder.fetch,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
-    },
-    now: () => clock,
-    random: () => 0,
-    ...options,
-  });
-  return { client, sleeps, ...recorder };
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+function make(options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {}) {
+  const fake = createFakeTrendyol({ sellerId: 12345 });
+  fakes.push(fake);
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, client, requests: fake.requests };
 }
+
+/** A fake whose `routes` always answer `reply`. */
+function answering(
+  routes: string | readonly string[],
+  reply: Reply,
+  options?: Parameters<typeof make>[0],
+) {
+  const made = make(options);
+  for (const route of typeof routes === "string" ? [routes] : routes) {
+    made.fake.route(route, () => reply);
+  }
+  return made;
+}
+
+/** Virtual time between successive requests. */
+const gaps = (fake: FakeTrendyol) =>
+  fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
 
 const base = "https://apigw.trendyol.com/integration/product/sellers/12345";
 
@@ -72,6 +98,7 @@ const writes = [
 ] as const;
 
 describe.each(writes)("products.%s", (method, path, item) => {
+  const route = `POST ${PRODUCTS}/${path}`;
   const call = (client: TrendyolClient, items: unknown, options?: object) =>
     (client.products[method] as (items: unknown, options?: object) => Promise<unknown>).call(
       client.products,
@@ -80,57 +107,53 @@ describe.each(writes)("products.%s", (method, path, item) => {
     );
 
   it("posts the items and returns the batch id", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     await expect(call(client, [item])).resolves.toEqual({ batchRequestId: "batch-1" });
-    expect(requests[0]).toMatchObject({
-      method: "POST",
-      url: `${base}/${path}`,
-      body: JSON.stringify({ items: [item] }),
-    });
+    expect(requests[0]?.method).toBe("POST");
+    expect(requests[0]?.url.href).toBe(`${base}/${path}`);
+    expect(JSON.stringify(requests[0]?.body)).toBe(JSON.stringify({ items: [item] }));
   });
 
   it("merges `extra` into the item, typed fields win a clash, unknown keys outside `extra` are dropped", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     const clash = Object.fromEntries(Object.keys(item).map((key) => [key, "from-extra"]));
     await call(client, [
       { ...item, extra: { origin: "TR", ...clash } },
       { ...item, stray: 1 },
     ]);
-    const sent = JSON.parse(String(requests[0]?.body)).items;
+    const sent = (requests[0]?.body as { items: unknown[] } | undefined)?.items ?? [];
     expect(sent[0]).toEqual({ origin: "TR", ...item });
     expect(sent[1]).toEqual(item);
   });
 
   it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    for (const status of [500, 502, 504]) {
-      const { client, requests } = make(() => json({}, status));
+    for (const code of [500, 502, 504]) {
+      const { client, requests } = answering(route, status(code, {}));
       await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolApiError);
       expect(requests).toHaveLength(1);
     }
-    const network = make(() => {
-      throw new TypeError("socket hang up");
-    });
+    const network = answering(route, networkError("socket hang up"));
     const error = await call(network.client, [item]).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TrendyolNetworkError);
     expect(error).toMatchObject({ outcomeUnknown: true });
     expect(network.requests).toHaveLength(1);
 
-    const timeout = make(() => {
-      throw new DOMException("timed out", "TimeoutError");
-    });
+    const timeout = answering(route, hang(), { timeoutMs: 5 });
     const timeoutError = await call(timeout.client, [item]).catch((e: unknown) => e);
     expect(timeoutError).toMatchObject({ outcomeUnknown: true });
     expect(timeout.requests).toHaveLength(1);
   });
 
   it("retries 429 with an identical body, and not with retry: false", async () => {
-    const limited = () => new Response("{}", { status: 429 });
-    const retried = make((_r, i) => (i === 0 ? limited() : json(batchAccepted)));
+    const retried = make();
+    retried.fake.script(route, rateLimited(), jsonResponse(batchAccepted));
     await call(retried.client, [item]);
     expect(retried.requests).toHaveLength(2);
-    expect(retried.requests[1]?.body).toBe(retried.requests[0]?.body);
+    expect(JSON.stringify(retried.requests[1]?.body)).toBe(
+      JSON.stringify(retried.requests[0]?.body),
+    );
 
-    const off = make(limited);
+    const off = answering(route, rateLimited());
     await expect(call(off.client, [item], { retry: false })).rejects.toBeInstanceOf(
       TrendyolRateLimitError,
     );
@@ -138,16 +161,16 @@ describe.each(writes)("products.%s", (method, path, item) => {
   });
 
   it("is paced by the product-write group", async () => {
-    const { client, sleeps } = make(() => json(batchAccepted), {
+    const { fake, client } = answering(route, jsonResponse(batchAccepted), {
       pacing: { groups: { "product-write": { limit: 1 } } },
     });
     await call(client, [item]);
     await call(client, [item]);
-    expect(sleeps).toEqual([60_000]);
+    expect(gaps(fake)).toEqual([60_000]);
   });
 
   it("accepts exactly 1000 items and refuses 1001 before sending", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(route, jsonResponse(batchAccepted));
     await call(
       client,
       Array.from({ length: PRODUCT_WRITE_MAX_ITEMS }, () => item),
@@ -174,12 +197,12 @@ describe.each(writes)("products.%s", (method, path, item) => {
   // The seam test covers "schema rejects the body"; this pins that each batch declaration wires the
   // strict batch-id schema (an answer without a batch id is not a success).
   it("throws a malformed-response error when the answer has no batch id", async () => {
-    const { client } = make(() => json({}));
+    const { client } = answering(route, jsonResponse({}));
     await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
   });
 
   it("surfaces a 400 with Trendyol's error body", async () => {
-    const { client } = make(() => json(stageBusinessError, 400));
+    const { client } = answering(route, stageError(stageBusinessError));
     const error = await call(client, [item]).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TrendyolApiError);
     expect(error).toMatchObject({ status: 400 });
@@ -188,7 +211,7 @@ describe.each(writes)("products.%s", (method, path, item) => {
 
 describe("documented hard limits", () => {
   it("checks barcode and title lengths on create and unapproved update", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(CREATE, jsonResponse(batchAccepted));
     const longBarcode = "B".repeat(PRODUCT_BARCODE_MAX_LENGTH + 1);
     const longTitle = "T".repeat(PRODUCT_TITLE_MAX_LENGTH + 1);
     for (const method of ["createProducts", "updateUnapprovedProducts"] as const) {
@@ -211,7 +234,7 @@ describe("documented hard limits", () => {
   });
 
   it("checks the image count on create, unapproved update and content update", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(CONTENT, jsonResponse(batchAccepted));
     const images = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://x/${i}` }));
     await expect(
       client.products.createProducts([{ ...createItem, images: images(PRODUCT_IMAGES_MAX + 1) }]),
@@ -248,7 +271,7 @@ describe("documented hard limits", () => {
 
 describe("unapproved update null semantics", () => {
   it("sends null to delete a stored value and omits undefined fields", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(UNAPPROVED, jsonResponse(batchAccepted));
     await client.products.updateUnapprovedProducts([
       {
         barcode: "A",
@@ -257,7 +280,7 @@ describe("unapproved update null semantics", () => {
         ...({ title: undefined } as object),
       },
     ]);
-    expect(requests[0]?.body).toBe(
+    expect(JSON.stringify(requests[0]?.body)).toBe(
       '{"items":[{"barcode":"A","locationBasedDelivery":null,"lotNumber":null}]}',
     );
   });
@@ -265,14 +288,14 @@ describe("unapproved update null semantics", () => {
 
 describe("write errors seen on stage", () => {
   it("surfaces the 500 of a body without attributes as an API error", async () => {
-    const { client } = make(() => json(stageMissingAttributesError, 500));
+    const { client } = answering(CREATE, stageError(stageMissingAttributesError, { status: 500 }));
     await expect(client.products.createProducts([createItem])).rejects.toMatchObject({
       status: 500,
     });
   });
 
   it("surfaces the 400 for more than 8 images", async () => {
-    const { client } = make(() => json(stageImageLimitError, 400));
+    const { client } = answering(CONTENT, stageError(stageImageLimitError));
     await expect(client.products.updateContentBulk([{ contentId: 1 }])).rejects.toMatchObject({
       status: 400,
     });
@@ -291,7 +314,7 @@ describe("batch results of the new writes (stage captures)", () => {
   ] as const;
 
   it.each(cases)("parses the %s batch", async (_name, capture, type, failed) => {
-    const { client } = make(() => json(capture));
+    const { client } = answering(BATCH_RESULT, jsonResponse(capture));
     const result = await client.products.getBatchRequestResult("b");
     expect(result).toMatchObject({ batchRequestType: type, failedItemCount: failed });
     expect(result.items).toHaveLength(result.itemCount ?? -1);
@@ -300,13 +323,16 @@ describe("batch results of the new writes (stage captures)", () => {
   });
 
   it("keeps polling while a COMPLETED batch still lists no items", async () => {
-    const answers = [
-      stageCreateInProgress,
-      stageCreateCompletedWithoutItems,
-      stageCreateCompletedWithoutItems,
-      stageCreateDone,
-    ];
-    const { client, requests } = make(() => json(answers.shift()));
+    const { fake, client, requests } = make();
+    fake.route(
+      BATCH_RESULT,
+      [
+        stageCreateInProgress,
+        stageCreateCompletedWithoutItems,
+        stageCreateCompletedWithoutItems,
+        stageCreateDone,
+      ].map((answer) => jsonResponse(answer)),
+    );
     const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 1000 });
     expect(requests).toHaveLength(4);
     expect(result.items).toHaveLength(1);
@@ -315,7 +341,7 @@ describe("batch results of the new writes (stage captures)", () => {
 
 describe("products.getUpdateAudits", () => {
   it("reads one page with the documented query and headers", async () => {
-    const { client, requests } = make(() => json(auditPage));
+    const { client, requests } = answering(UPDATE_AUDITS, jsonResponse(auditPage));
     const page = await client.products.getUpdateAudits(5001, {
       page: 1,
       size: 10,
@@ -323,24 +349,24 @@ describe("products.getUpdateAudits", () => {
       storefrontCode: "TR",
       acceptLanguage: "tr",
     });
-    expect(requests[0]).toMatchObject({
-      method: "GET",
-      url: `${base}/products/5001/update-audits?page=1&size=10&status=FAIL`,
-    });
+    expect(requests[0]?.method).toBe("GET");
+    expect(requests[0]?.url.href).toBe(
+      `${base}/products/5001/update-audits?page=1&size=10&status=FAIL`,
+    );
     expect(requests[0]?.headers).toMatchObject({ storefrontcode: "TR", "accept-language": "tr" });
     expect(page.content[0]?.updates).toHaveLength(2);
     expect(page.content[0]?.updates[1]?.rejectReasons[0]).toMatchObject({ type: "IMAGE" });
   });
 
   it("sends no optional query or header when none is given", async () => {
-    const { client, requests } = make(() => json(auditPage));
+    const { client, requests } = answering(UPDATE_AUDITS, jsonResponse(auditPage));
     await client.products.getUpdateAudits(5001);
-    expect(requests[0]?.url).toBe(`${base}/products/5001/update-audits`);
+    expect(requests[0]?.url.href).toBe(`${base}/products/5001/update-audits`);
     expect(requests[0]?.headers).not.toHaveProperty("storefrontcode");
   });
 
   it("parses the stage capture: ISO dates, 1-based page, unknown fields dropped", async () => {
-    const { client } = make(() => json(stageUpdateAudits));
+    const { client } = answering(UPDATE_AUDITS, jsonResponse(stageUpdateAudits));
     const page = await client.products.getUpdateAudits(5001);
     expect(page).toMatchObject({ page: 1, totalPage: 1 });
     const update = page.content[0]?.updates[0];
@@ -351,17 +377,20 @@ describe("products.getUpdateAudits", () => {
   });
 
   it("parses an empty page and null lists leniently", async () => {
-    const { client } = make(() => json(stageUpdateAuditsEmpty));
+    const { client } = answering(UPDATE_AUDITS, jsonResponse(stageUpdateAuditsEmpty));
     await expect(client.products.getUpdateAudits(5001)).resolves.toMatchObject({ content: [] });
-    const lenient = make(() =>
-      json({ content: [{ barcode: null, updates: [{ type: "NEW_KIND", rejectReasons: null }] }] }),
+    const lenient = answering(
+      UPDATE_AUDITS,
+      jsonResponse({
+        content: [{ barcode: null, updates: [{ type: "NEW_KIND", rejectReasons: null }] }],
+      }),
     );
     const page = await lenient.client.products.getUpdateAudits(5001);
     expect(page.content[0]?.updates[0]).toMatchObject({ type: "NEW_KIND", rejectReasons: [] });
   });
 
   it("validates ids and paging before sending", async () => {
-    const { client, requests } = make(() => json("nope"));
+    const { client, requests } = make();
     for (const id of [0, -1, 1.5, "../x"]) {
       await expect(client.products.getUpdateAudits(id as never)).rejects.toBeInstanceOf(
         TrendyolRequestError,
@@ -378,7 +407,6 @@ describe("products.getUpdateAudits", () => {
 });
 
 describe("retry option and pacing of the stock/price and buybox writes", () => {
-  const limited = () => new Response("{}", { status: 429 });
   const calls = [
     [
       "updatePriceAndInventory",
@@ -392,7 +420,7 @@ describe("retry option and pacing of the stock/price and buybox writes", () => {
   ] as const;
 
   it.each(calls)("%s accepts retry: false", async (_name, run) => {
-    const { client, requests } = make(limited);
+    const { client, requests } = answering([PRICE_AND_INVENTORY, BUYBOX], rateLimited());
     await expect(run(client, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
     expect(requests).toHaveLength(1);
   });
@@ -407,7 +435,7 @@ describe("limits of the other text fields and of merged `extra`", () => {
   ] as const;
 
   it.each(limits)("%s is capped on create and unapproved update", async (key, max) => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(BATCH_WRITES, jsonResponse(batchAccepted));
     for (const method of ["createProducts", "updateUnapprovedProducts"] as const) {
       await expect(
         client.products[method]([{ ...createItem, [key]: "x".repeat(max + 1) }]),
@@ -420,7 +448,7 @@ describe("limits of the other text fields and of merged `extra`", () => {
   });
 
   it("caps stockCode and lotNumber on variant update and description on content update", async () => {
-    const { client } = make(() => json(batchAccepted));
+    const { client } = answering(BATCH_WRITES, jsonResponse(batchAccepted));
     await expect(
       client.products.updateVariantBulk([{ barcode: "A", stockCode: "x".repeat(101) }]),
     ).rejects.toBeInstanceOf(TrendyolRequestError);
@@ -433,7 +461,7 @@ describe("limits of the other text fields and of merged `extra`", () => {
   });
 
   it("cannot be bypassed through `extra`", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(BATCH_WRITES, jsonResponse(batchAccepted));
     const rejected: [() => Promise<unknown>][] = [
       [
         () =>
@@ -456,7 +484,7 @@ describe("limits of the other text fields and of merged `extra`", () => {
   });
 
   it("rejects a null or missing barcode and non-array images, attributes and extra", async () => {
-    const { client, requests } = make(() => json(batchAccepted));
+    const { client, requests } = answering(BATCH_WRITES, jsonResponse(batchAccepted));
     const bad: unknown[] = [
       { ...createItem, barcode: null },
       { ...createItem, barcode: undefined },
@@ -478,7 +506,7 @@ describe("limits of the other text fields and of merged `extra`", () => {
   });
 
   it("names the failing item index and never a value", async () => {
-    const { client } = make(() => json(batchAccepted));
+    const { client } = answering(BATCH_WRITES, jsonResponse(batchAccepted));
     const secret = "S".repeat(101);
     const error = await client.products
       .createProducts([createItem, { ...createItem, title: secret }])
@@ -491,11 +519,11 @@ describe("limits of the other text fields and of merged `extra`", () => {
 
 describe("waitForBatch with a COMPLETED batch that lists too few items", () => {
   const completed = (items: unknown[], itemCount: number | undefined) =>
-    json({ batchRequestId: "b", status: "COMPLETED", itemCount, items });
+    jsonResponse({ batchRequestId: "b", status: "COMPLETED", itemCount, items });
   const item = { requestItem: {}, status: "SUCCESS", failureReasons: [] };
 
   it("returns the last result after 5 polls with an unchanged item count", async () => {
-    const { client, requests } = make(() => completed([item], 3));
+    const { client, requests } = answering(BATCH_RESULT, completed([item], 3));
     const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
     expect(requests).toHaveLength(6);
     expect(result.items).toHaveLength(1);
@@ -504,8 +532,10 @@ describe("waitForBatch with a COMPLETED batch that lists too few items", () => {
 
   it("restarts the count while items keep arriving", async () => {
     const lengths = [0, 1, 1, 1, 1, 1, 2, 3];
-    const { client, requests } = make((_r, i) =>
-      completed(new Array(lengths[i] ?? 3).fill(item), 3),
+    const { fake, client, requests } = make();
+    fake.route(
+      BATCH_RESULT,
+      lengths.map((length) => completed(new Array(length).fill(item), 3)),
     );
     const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
     expect(result.items).toHaveLength(3);
@@ -514,14 +544,17 @@ describe("waitForBatch with a COMPLETED batch that lists too few items", () => {
 
   it("is done at once with itemCount 0 or without itemCount", async () => {
     for (const itemCount of [0, undefined]) {
-      const { client, requests } = make(() => completed([], itemCount));
+      const { client, requests } = answering(BATCH_RESULT, completed([], itemCount));
       await client.products.waitForBatch("b", { intervalMs: 10 });
       expect(requests).toHaveLength(1);
     }
   });
 
   it("still times out while the batch is IN_PROGRESS", async () => {
-    const { client } = make(() => json({ batchRequestId: "b", status: "IN_PROGRESS", items: [] }));
+    const { client } = answering(
+      BATCH_RESULT,
+      jsonResponse({ batchRequestId: "b", status: "IN_PROGRESS", items: [] }),
+    );
     await expect(
       client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 50 }),
     ).rejects.toBeInstanceOf(TrendyolTimeoutError);
