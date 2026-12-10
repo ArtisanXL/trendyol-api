@@ -46,25 +46,52 @@ const products = await client.get(`/product/sellers/${client.sellerId}/products`
 
 ### Options
 
-| Option                   | Default                                  | Description                                                                |
-| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------- |
-| `sellerId`               | required                                 | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits.                |
-| `apiKey`                 | required                                 | API key from the Trendyol seller panel.                                    |
-| `apiSecret`              | required                                 | API secret from the Trendyol seller panel.                                 |
-| `integratorName`         | `SelfIntegration`                        | Integrator name used in the `User-Agent`.                                  |
-| `baseUrl`                | `https://apigw.trendyol.com/integration` | Override for proxies or test environments (`STAGE_BASE_URL` is exported).  |
-| `timeoutMs`              | `30000`                                  | Per-attempt timeout, including reading the body.                           |
-| `maxRetries`             | `4`                                      | How often a `429` is retried.                                              |
-| `maxResponseBytes`       | `20000000`                               | Larger responses are refused.                                              |
-| `rateLimit`              | `{ limit: 50, windowMs: 10000 }`         | Per-endpoint pacing; `false` disables all pacing, group pacing included.   |
-| `pacing`                 | `{ tier: "50k" }`                        | Service-group pacing: `tier`, `groups` (see "Rate limits and retries").    |
-| `maxLookbackDays`        | `85`                                     | How far back `startDate` may reach in stream, claim and finance windows.   |
-| `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
-| `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
-| `clock`                  | real clock                               | Time, sleeps, timeouts; `createVirtualClock()` from `./testing`.           |
-| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests. `clock` excludes `sleep` and `now`.    |
+| Option                   | Default                          | Description                                                                |
+| ------------------------ | -------------------------------- | -------------------------------------------------------------------------- |
+| `sellerId`               | required                         | Your numeric Trendyol seller (supplier) ID, 1 to 12 digits.                |
+| `apiKey`                 | required                         | API key from the Trendyol seller panel.                                    |
+| `apiSecret`              | required                         | API secret from the Trendyol seller panel.                                 |
+| `integratorName`         | `SelfIntegration`                | Integrator name used in the `User-Agent`.                                  |
+| `baseUrl`                | `DEFAULT_BASE_URL` (production)  | Absolute `http(s)` URL; see "Environments" below.                          |
+| `timeoutMs`              | `30000`                          | Per-attempt timeout, including reading the body.                           |
+| `maxRetries`             | `4`                              | How often a `429` is retried.                                              |
+| `maxResponseBytes`       | `20000000`                       | Larger responses are refused.                                              |
+| `rateLimit`              | `{ limit: 50, windowMs: 10000 }` | Per-endpoint pacing; `false` disables all pacing, group pacing included.   |
+| `pacing`                 | `{ tier: "50k" }`                | Service-group pacing: `tier`, `groups` (see "Rate limits and retries").    |
+| `maxLookbackDays`        | `85`                             | How far back `startDate` may reach in stream, claim and finance windows.   |
+| `headers`                | none                             | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
+| `fetch`                  | `globalThis.fetch`               | Custom `fetch` implementation.                                             |
+| `clock`                  | real clock                       | Time, sleeps, timeouts; `createVirtualClock()` from `./testing`.           |
+| `sleep`, `random`, `now` | real timers                      | Injectable for deterministic tests. `clock` excludes `sleep` and `now`.    |
 
 Redirects are never followed, so credentials cannot be sent to another host.
+
+### Environments
+
+`DEFAULT_BASE_URL` (`https://apigw.trendyol.com/integration`, production) is the default; `STAGE_BASE_URL`
+(`https://stageapigw.trendyol.com/integration`) points at Trendyol's stage environment. Any other absolute
+`http:` or `https:` URL works too, such as a forwarder or `http://localhost:8080`. The constructor throws
+`TrendyolConfigError` for a `baseUrl` that is not one, or that contains credentials, a query string or a
+fragment (ADR-0001).
+
+```ts
+import { DEFAULT_BASE_URL, STAGE_BASE_URL, TrendyolClient } from "@artisanxl/trendyol-api";
+
+const baseUrl = process.env.TRENDYOL_STAGE === "1" ? STAGE_BASE_URL : DEFAULT_BASE_URL;
+const client = new TrendyolClient({ sellerId, apiKey, apiSecret, baseUrl });
+```
+
+### Public surface
+
+Each entry exports only what you need to build a valid request or read a response: the client, its errors,
+the input limits it enforces (`*_MAX_LENGTH`, `*_MAX_SIZE`, `*_MAX_ITEMS`, ...), the window limits, the
+documented code lists, the base URLs, `ENDPOINT_PACING` and `orderDateToUtc`, plus the types of their
+signatures. Everything else, such as option defaults, the pacing tables and the `*Api` classes as values, is
+internal and may change in a minor release. Reach the API groups through `client.orders`, `client.products`
+and the rest; their classes are exported as types only. `CallOptions` is the per-call options type
+(`signal`, `retry`). `WriteOptions`, `WriteCallOptions` and `ProductWriteOptions` are deprecated aliases of it
+and will be removed in 0.7.0. The rule is in [ADR-0012](docs/adr/0012-deliberate-public-surface.md);
+`test/index.exports.test.ts` holds the full list.
 
 ### Rate limits and retries
 
@@ -809,7 +836,7 @@ from a handler or a script step.
 ### Virtual clock
 
 `createVirtualClock({ start?, auto? })` is a clock for the client's `clock` option: `now`, sleeps (retry
-backoff, pacing, `client.wait`) and the per-attempt timeout. Time starts at 2026-01-01T00:00:00Z unless
+backoff, pacing, `waitForBatch` polls) and the per-attempt timeout. Time starts at 2026-01-01T00:00:00Z unless
 `start` says otherwise. Whenever a sleep is pending, the clock moves toward the earliest sleep deadline by
 itself, firing each timer due on the way, so concurrent callers wake in deadline order. A negative or NaN
 duration counts as 0, like real timers. `auto: false` leaves time still until `advance(ms)` is called.

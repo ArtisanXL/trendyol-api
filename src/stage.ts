@@ -2,8 +2,11 @@
 // Every method here changes data on Trendyol's test environment, so the constructor refuses a client that
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
-import { TrendyolClient } from "./client.ts";
-import { callEndpoint, type WriteOptions } from "./endpoint.ts";
+import { STAGE_HOST } from "./base-urls.ts";
+import type { CallOptions } from "./call-options.ts";
+import type { TrendyolClient } from "./client.ts";
+import { tryContextOf } from "./client-context.ts";
+import { callEndpoint } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
   boolean,
@@ -23,8 +26,6 @@ import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
-const STAGE_HOST = "stageapigw.trendyol.com";
-
 /**
  * Refuses `trendyol.com` and every host under it except the stage host. Trailing dots are removed first, so
  * `apigw.trendyol.com.` (and its `%2e` spelling, which `URL` decodes) cannot slip past. A forwarder host is not
@@ -35,12 +36,6 @@ function isRefusedHost(baseUrl: string): boolean {
   while (host.endsWith(".")) host = host.slice(0, -1);
   return host !== STAGE_HOST && (host === "trendyol.com" || host.endsWith(".trendyol.com"));
 }
-
-// The prototype getter reads the private `#baseUrl` that requests are built from. Going through it, not
-// through `client.baseUrl`, keeps an own property defined on the instance from steering the guard.
-const readBaseUrl = Object.getOwnPropertyDescriptor(TrendyolClient.prototype, "baseUrl")?.get as (
-  this: TrendyolClient,
-) => string;
 
 /** Statuses `updateTestOrderStatus` documents. Trendyol documents forward-only moves; stage also accepted others. */
 export const TEST_ORDER_STATUSES = [
@@ -200,16 +195,13 @@ export class StageApi {
   readonly #client: TrendyolClient;
 
   constructor(client: TrendyolClient) {
-    if (!(client instanceof TrendyolClient)) {
-      throw new TrendyolConfigError("`StageApi` needs a TrendyolClient");
+    // The context holds the base URL requests are built from, so an own `baseUrl` property defined on the
+    // instance cannot steer the guard. A miss means a lookalike or a client from another copy of the package.
+    const context = tryContextOf(client);
+    if (context === undefined) throw new TrendyolConfigError("`StageApi` needs a TrendyolClient");
+    if (isRefusedHost(context.baseUrl)) {
+      throw new TrendyolConfigError("Stage-only APIs refuse the production host");
     }
-    let refused: boolean;
-    try {
-      refused = isRefusedHost(readBaseUrl.call(client));
-    } catch {
-      throw new TrendyolConfigError("The client `baseUrl` is not a valid URL");
-    }
-    if (refused) throw new TrendyolConfigError("Stage-only APIs refuse the production host");
     this.#client = client;
   }
 
@@ -220,7 +212,7 @@ export class StageApi {
    */
   async createTestOrder(
     input: CreateTestOrderInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolTestOrderCreated> {
     const body = createTestOrderBody(input, this.#client.sellerId);
     return callEndpoint(this.#client, STAGE_ENDPOINTS.createTestOrder, { body }, options);
@@ -235,7 +227,7 @@ export class StageApi {
   async updateTestOrderStatus(
     packageId: string | number,
     input: UpdateTestOrderStatusInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const packageIdNumber = parseInput(looseId, packageId, "packageId");
     const body = statusBody(input);
@@ -255,7 +247,7 @@ export class StageApi {
    */
   async moveTestClaimToWaitingInAction(
     shipmentPackageId: string | number,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const packageNumber = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
     await callEndpoint(

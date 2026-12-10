@@ -1,12 +1,7 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import {
-  type CallOptions,
-  callEndpoint,
-  defineEndpoint,
-  json,
-  pagedReads,
-  type WriteOptions,
-} from "./endpoint.ts";
+import { contextOf } from "./client-context.ts";
+import { callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { TrendyolTimeoutError } from "./errors.ts";
 import {
   bytes,
@@ -96,16 +91,13 @@ export interface UpdateAuditsOptions {
   signal?: AbortSignal;
 }
 
-/** @deprecated Use {@link WriteOptions}. */
-export type ProductWriteOptions = WriteOptions;
-
 export interface CreateBrandInput {
   name: string;
   /** 1 to 3 logo files. */
   images: readonly (Blob | Uint8Array)[];
 }
 
-export interface CreateBrandOptions extends WriteOptions {
+export interface CreateBrandOptions extends CallOptions {
   /** Header `storefrontcode`, 2 to 8 ASCII letters; default `TR`. */
   storefrontCode?: string;
 }
@@ -308,6 +300,7 @@ export class ProductsApi {
   readonly #inventoryAndPrice: PagedPages<TrendyolInventoryPage>;
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.products`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
     this.#approved = pagedReads(client, PRODUCT_ENDPOINTS.filterApprovedProducts, {});
@@ -335,7 +328,7 @@ export class ProductsApi {
    */
   async updatePriceAndInventory(
     items: readonly PriceAndInventoryItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -359,7 +352,7 @@ export class ProductsApi {
    */
   async createProducts(
     items: readonly CreateProductItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -387,7 +380,7 @@ export class ProductsApi {
    */
   async deleteProducts(
     items: readonly BarcodeItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -405,7 +398,7 @@ export class ProductsApi {
    */
   async archiveProducts(
     items: readonly ArchiveItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -428,7 +421,7 @@ export class ProductsApi {
    */
   async unlockProducts(
     items: readonly BarcodeItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -482,7 +475,7 @@ export class ProductsApi {
    */
   async updateUnapprovedProducts(
     items: readonly UpdateUnapprovedProductItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -505,7 +498,7 @@ export class ProductsApi {
    */
   async updateContentBulk(
     items: readonly UpdateContentItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -522,7 +515,7 @@ export class ProductsApi {
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -538,7 +531,7 @@ export class ProductsApi {
    */
   async updateDeliveryInfoBulk(
     items: readonly UpdateDeliveryInfoItem[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
@@ -614,7 +607,8 @@ export class ProductsApi {
     const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
     parseInput(finite({ min: 1 }), intervalMs, "intervalMs");
     parseInput(finite({ min: 1 }), timeoutMs, "timeoutMs");
-    const deadline = this.#client.now() + timeoutMs;
+    const { clock } = contextOf(this.#client);
+    const deadline = clock.now() + timeoutMs;
     let stalePolls = 0;
     let listed = -1;
     for (;;) {
@@ -628,8 +622,8 @@ export class ProductsApi {
         listed = result.items.length;
         if (stalePolls >= COMPLETED_STALE_POLLS) return result;
       }
-      if (this.#client.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
-      await this.#client.wait(intervalMs, options.signal);
+      if (clock.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
+      await clock.sleep(intervalMs, options.signal);
     }
   }
 
@@ -639,7 +633,7 @@ export class ProductsApi {
    */
   async getBuyboxInformation(
     barcodes: readonly string[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
     parseInput(list(barcodeRule, { max: BUYBOX_MAX_BARCODES }), barcodes, "barcodes");
     const { buyboxInfo } = await callEndpoint(

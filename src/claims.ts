@@ -1,3 +1,4 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClaimIssueReason, TrendyolClaimItemAudit } from "./claim-extras-schemas.ts";
 import {
   TrendyolClaimIssueReasons,
@@ -6,15 +7,8 @@ import {
 } from "./claim-extras-schemas.ts";
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import {
-  type CallOptions,
-  callEndpoint,
-  defineEndpoint,
-  json,
-  noBody,
-  pagedReads,
-  type WriteOptions,
-} from "./endpoint.ts";
+import { contextOf } from "./client-context.ts";
+import { callEndpoint, defineEndpoint, json, noBody, pagedReads } from "./endpoint.ts";
 import {
   blob,
   boolean,
@@ -76,9 +70,6 @@ export interface CreateClaimIssueInput {
   /** Attachments, each at most 5 MB. A `File` keeps its name; a plain `Blob` is sent as "file". */
   files?: readonly Blob[];
 }
-
-/** @deprecated Use {@link WriteOptions}; it already carries `signal` and `retry`. */
-export type WriteCallOptions = WriteOptions;
 
 /** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const CLAIM_ENDPOINTS = {
@@ -216,6 +207,7 @@ export interface ClaimsQuery {
 export class ClaimsApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.claims`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -282,7 +274,7 @@ export class ClaimsApi {
    */
   async createClaim(
     input: CreateClaimInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolCreatedClaim> {
     const body = parseInput(claimBodyRule, input, "input");
     return callEndpoint(this.#client, CLAIM_ENDPOINTS.createClaim, { body }, options);
@@ -304,7 +296,7 @@ export class ClaimsApi {
     claimId: string,
     claimLineItemIds: readonly (string | number)[],
     params: Record<string, string> = {},
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const claimLineItemIdList = parseInput(
@@ -340,7 +332,7 @@ export class ClaimsApi {
   async createClaimIssue(
     claimId: string,
     input: CreateClaimIssueInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
     const {
@@ -376,7 +368,7 @@ export class ClaimsApi {
 
   #listing(query: ClaimsQuery): PagedPages<TrendyolClaimPage> {
     const { startDate, endDate } = parseInput(
-      dateWindow({ lookback: lookbackOf(this.#client) }),
+      dateWindow({ lookback: lookbackOf(contextOf(this.#client)) }),
       query,
       "query",
     );

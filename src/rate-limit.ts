@@ -105,7 +105,8 @@ export class Pacer {
   }
 }
 
-const TIERS = ["50k", "75k", "150k", "500k", "unlimited"] as const;
+/** The listing tiers, in order. Exported for the client's tier error message (and its test); no entry point exposes it. */
+export const TIERS = ["50k", "75k", "150k", "500k", "unlimited"] as const;
 
 export type PacingTier = (typeof TIERS)[number];
 
@@ -147,7 +148,10 @@ export const PACING_GROUPS = {
 /** Every service-group name the client paces by; the only source of group names. */
 export type PacingGroup = keyof typeof PACING_GROUPS;
 
-/** Window of a group whose limit is not per minute. Groups not listed use `PACING_WINDOW_MS`. */
+/**
+ * Window of a group whose limit is not per minute. Groups not listed use `PACING_WINDOW_MS`. Internal
+ * (ADR-0012): callers read these values in the JSDoc of `PacingOptions.groups`, which must list each one.
+ */
 export const GROUP_WINDOW_MS: Readonly<Partial<Record<PacingGroup, number>>> = {
   webhooks: 10_000,
 };
@@ -177,7 +181,10 @@ export function assertPacingGroup(value: unknown, option?: string): asserts valu
 export interface PacingOptions {
   /** Listing tier that picks the built-in group limits. Default `"50k"`. */
   tier?: PacingTier;
-  /** Replaces the limit of a group; `windowMs` defaults to the group's own window (one minute, 10 s for `webhooks`). */
+  /**
+   * Replaces the limit of a group; `false` turns that group's pacing off. `windowMs` defaults to the group's
+   * own window: 60_000 ms, except `webhooks`: 10_000 ms.
+   */
   groups?: Partial<Record<PacingGroup, { limit: number; windowMs?: number } | false>>;
 }
 

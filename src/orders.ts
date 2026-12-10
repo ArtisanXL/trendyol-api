@@ -1,13 +1,7 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import {
-  type CallOptions,
-  callEndpoint,
-  defineEndpoint,
-  json,
-  noBody,
-  raw,
-  type WriteOptions,
-} from "./endpoint.ts";
+import { contextOf } from "./client-context.ts";
+import { callEndpoint, defineEndpoint, json, noBody, raw } from "./endpoint.ts";
 import {
   boolean,
   dateWindow,
@@ -232,7 +226,7 @@ export const ORDER_ENDPOINTS = {
   getCommonLabel: defineEndpoint({
     method: "GET",
     path: "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
-    // A plain read: a lost response leaves nothing unknown. It still takes `WriteOptions` (signal, retry),
+    // A plain read: a lost response leaves nothing unknown. It still takes `CallOptions` (signal, retry),
     // which are valid for reads too.
     kind: "read",
     pacing: "common-label",
@@ -329,6 +323,7 @@ export const ORDER_ENDPOINTS = {
 export class OrdersApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.orders`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -383,7 +378,7 @@ export class OrdersApi {
         required: true,
         keys: ["lastModifiedStartDate", "lastModifiedEndDate"],
         maxDays: ORDER_STREAM_MAX_WINDOW_DAYS,
-        lookback: lookbackOf(this.#client),
+        lookback: lookbackOf(contextOf(this.#client)),
       }),
       query,
       "query",
@@ -410,7 +405,7 @@ export class OrdersApi {
   async updatePackageStatus(
     packageId: number | string,
     input: UpdatePackageStatusInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const { status, lines, invoiceNumber } = parseInput(
       refine(
@@ -447,7 +442,7 @@ export class OrdersApi {
   async cancelOrderPackageItem(
     packageId: number | string,
     input: CancelPackageItemInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const { lines, reasonId } = parseInput(
       object({ lines: packageLines, reasonId: positiveId }),
@@ -472,7 +467,7 @@ export class OrdersApi {
   async updateBoxInfo(
     packageId: number | string,
     input: BoxInfoInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const { deci, boxQuantity } = parseInput(
       refine(
@@ -504,7 +499,7 @@ export class OrdersApi {
   async changeCargoProvider(
     packageId: number | string,
     cargoProvider: OpenCargoProvider,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     parseInput(
       pattern(CARGO_PROVIDER_PATTERN, "an upper-case provider code"),
@@ -526,7 +521,7 @@ export class OrdersApi {
   async updateWarehouse(
     packageId: number | string,
     warehouseId: number,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     parseInput(positiveId, warehouseId, "warehouseId");
     await callEndpoint(
@@ -550,7 +545,7 @@ export class OrdersApi {
   async updateLaborCosts(
     packageId: number | string,
     costs: readonly LaborCost[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const body = parseInput(
       list(object({ orderLineId: looseId, laborCostPerItem: nonNegative }), { min: 1 }),
@@ -579,7 +574,7 @@ export class OrdersApi {
   async createCommonLabel(
     cargoTrackingNumber: number | string,
     input: CreateCommonLabelInput = {},
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const {
       format = "ZPL",
@@ -615,7 +610,7 @@ export class OrdersApi {
    */
   async getCommonLabel(
     cargoTrackingNumber: number | string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolCommonLabel[]> {
     const response = await callEndpoint(
       this.#client,
@@ -649,7 +644,7 @@ export class OrdersApi {
   async splitPackageByLines(
     packageId: number | string,
     groups: readonly (readonly LineId[])[],
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolSplitResult> {
     const lineIdGroups = parseInput(list(list(looseId, { min: 1 }), { min: 1 }), groups, "groups");
     const [only, ...rest] = lineIdGroups;
@@ -691,7 +686,7 @@ export class OrdersApi {
   async splitPackageByQuantity(
     packageId: number | string,
     input: SplitByQuantityInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<TrendyolSplitResult> {
     const { packages, lineQuantities } = parseInput(
       refine(
@@ -744,7 +739,7 @@ export class OrdersApi {
    * Kolay Gelsin package; other carriers were not tried.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
-  async deliveredByService(packageId: number | string, options: WriteOptions = {}): Promise<void> {
+  async deliveredByService(packageId: number | string, options: CallOptions = {}): Promise<void> {
     await callEndpoint(
       this.#client,
       ORDER_ENDPOINTS.deliveredByService,
@@ -768,7 +763,7 @@ export class OrdersApi {
   async processAlternativeDelivery(
     packageId: number | string,
     input: AlternativeDeliveryInput,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     const { isPhoneNumber, trackingInfo, boxQuantity, deci, digitalCode } = parseInput(
       refine(
@@ -817,7 +812,7 @@ export class OrdersApi {
    */
   async manualDeliverByPackageId(
     packageId: number | string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     await callEndpoint(
       this.#client,
@@ -836,7 +831,7 @@ export class OrdersApi {
    */
   async manualDeliverByTrackingNumber(
     cargoTrackingNumber: number | string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     await callEndpoint(
       this.#client,
@@ -852,7 +847,7 @@ export class OrdersApi {
    */
   async manualReturnByPackageId(
     packageId: number | string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     await callEndpoint(
       this.#client,
@@ -870,7 +865,7 @@ export class OrdersApi {
    */
   async manualReturnByTrackingNumber(
     cargoTrackingNumber: number | string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     await callEndpoint(
       this.#client,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DAY_MS } from "../src/dates.ts";
 import {
   COMPENSATION_TICKETS_MAX_SIZE,
-  DAY_MS,
   TrendyolClient,
   TrendyolRequestError,
 } from "../src/index.ts";

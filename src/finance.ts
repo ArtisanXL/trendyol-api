@@ -1,5 +1,7 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import { type CallOptions, defineEndpoint, json, pagedReads } from "./endpoint.ts";
+import { contextOf } from "./client-context.ts";
+import { defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import {
   TrendyolCargoInvoicePage,
@@ -135,6 +137,7 @@ export interface OtherFinancialQuery extends FinancialQuery<OtherFinancialTransa
 export class FinanceApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.finance`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -220,7 +223,10 @@ export class FinanceApi {
     );
     parseInput(optional(isoDate), paymentDate, "paymentDate");
     const { startDate, endDate } = parseInput(
-      dateWindow({ maxDays: FINANCE_MAX_WINDOW_DAYS, lookback: lookbackOf(this.#client) }),
+      dateWindow({
+        maxDays: FINANCE_MAX_WINDOW_DAYS,
+        lookback: lookbackOf(contextOf(this.#client)),
+      }),
       query,
       "query",
     );

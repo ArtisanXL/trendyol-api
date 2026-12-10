@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { STAGE_HOST } from "../src/base-urls.ts";
 import {
   DEFAULT_BASE_URL,
   TrendyolApiError,
@@ -26,6 +27,7 @@ import {
 } from "./fixtures/stage.ts";
 
 const STAGE = "https://stage.example.test/integration";
+const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
 const CREATE_TEST_ORDER = "POST /test/order/orders/core";
 const TEST_ORDER_STATUS = "PUT /test/order/sellers/{sellerId}/shipment-packages/{packageId}/status";
 const WAITING_IN_ACTION = "PUT /test/order/sellers/{sellerId}/claims/waiting-in-action";
@@ -69,13 +71,22 @@ describe("production refusal", () => {
     ["the www host", "https://www.trendyol.com/x"],
     ["the bare domain", "https://trendyol.com/x"],
     ["any other trendyol.com subdomain", "https://anything.trendyol.com/x"],
-    ["userinfo naming the stage host", "https://stageapigw.trendyol.com@apigw.trendyol.com/x"],
   ])("refuses %s before any request", (_name, baseUrl) => {
     const fake = fakeTrendyol();
     const { baseUrl: _default, ...options } = fake.clientOptions();
     const client = new TrendyolClient({ ...options, ...(baseUrl !== undefined && { baseUrl }) });
     expect(() => new StageApi(client)).toThrow(TrendyolConfigError);
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it("never gets a client whose userinfo names the stage host", () => {
+    // The client refuses credentials in `baseUrl` itself, so this spelling cannot reach the guard.
+    const baseUrl = "https://stageapigw.trendyol.com@apigw.trendyol.com/x";
+    expect(() => new TrendyolClient({ ...credentials, baseUrl })).toThrow(TrendyolConfigError);
+  });
+
+  it("pins the stage host it accepts", () => {
+    expect(STAGE_HOST).toBe("stageapigw.trendyol.com");
   });
 
   it("knows the default base URL is production", () => {
@@ -122,7 +133,16 @@ describe("guard cannot be steered after construction", () => {
 
   it("refuses a lookalike that is not a TrendyolClient", () => {
     const fake = { baseUrl: STAGE, sellerId: "1" };
-    expect(() => new StageApi(fake as never)).toThrow(TrendyolConfigError);
+    expect(() => new StageApi(fake as never)).toThrow("`StageApi` needs a TrendyolClient");
+  });
+
+  it("refuses a client built by another copy of the package modules", async () => {
+    // A second module graph has its own client context, so this `StageApi` cannot see that client.
+    vi.resetModules();
+    const other = await import("../src/client.ts");
+    const client = new other.TrendyolClient({ ...credentials, baseUrl: STAGE });
+    expect(client).not.toBeInstanceOf(TrendyolClient);
+    expect(() => new StageApi(client as never)).toThrow("`StageApi` needs a TrendyolClient");
   });
 
   it("is not exported from the main entry", async () => {

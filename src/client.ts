@@ -1,11 +1,12 @@
 import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-urls.ts";
+import type { CallOptions } from "./call-options.ts";
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
+import { contextOf, registerContext } from "./client-context.ts";
 import { type Clock, resolveClock } from "./clock.ts";
 import { MAX_LOOKBACK_DAYS } from "./dates.ts";
 import {
   type CallInput,
-  type CallOptions,
   type Endpoint,
   type EndpointKind,
   EXECUTE,
@@ -38,12 +39,14 @@ import {
   type PacingSpec,
   pacingWindows,
   type RateLimit,
+  TIERS,
 } from "./rate-limit.ts";
 import { SellerApi } from "./seller.ts";
 import { createTransport, type Transport } from "./transport.ts";
 import { WebhooksApi } from "./webhooks.ts";
 
 export { DEFAULT_BASE_URL, STAGE_BASE_URL } from "./base-urls.ts";
+// Option defaults. Internal (ADR-0012): the README documents the values, and they may change in a minor release.
 export const DEFAULT_INTEGRATOR_NAME = "SelfIntegration";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 4;
@@ -51,6 +54,41 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 20_000_000;
 
 const SELLER_ID_PATTERN = /^[0-9]{1,12}$/;
 const PROTECTED_HEADERS = new Set(["authorization", "user-agent", "content-type"]);
+
+/**
+ * `value` if it is a usable base URL: absolute, `http:` or `https:`, and free of credentials, query string
+ * and fragment (an empty `?` or `#` counts). Otherwise throws `TrendyolConfigError` at construction, so a bad
+ * `baseUrl` never waits for the first request.
+ */
+function checkBaseUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TrendyolConfigError("`baseUrl` must be an absolute URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new TrendyolConfigError("`baseUrl` must use http or https");
+  }
+  if (url.username !== "" || url.password !== "") {
+    throw new TrendyolConfigError("`baseUrl` must not contain credentials");
+  }
+  // `href` keeps an empty `#` or `?` that `hash` and `search` report as "". With the fragment refused first,
+  // any `?` left in `href` starts the query.
+  if (url.href.includes("#"))
+    throw new TrendyolConfigError("`baseUrl` must not contain a fragment");
+  if (url.href.includes("?")) {
+    throw new TrendyolConfigError("`baseUrl` must not contain a query string");
+  }
+  return value;
+}
+
+/** `a, b or c`. */
+function listOf(values: readonly string[]): string {
+  return values.length < 2
+    ? values.join("")
+    : `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`;
+}
 
 function protectedHeader(headers: Record<string, string> | undefined): string | undefined {
   return Object.keys(headers ?? {}).find((name) => PROTECTED_HEADERS.has(name.toLowerCase()));
@@ -168,6 +206,10 @@ const passThrough = raw((payload: unknown) => payload);
 
 export class TrendyolClient {
   readonly sellerId: string;
+  /**
+   * The resolved `maxLookbackDays` option: how many days back a `startDate` may reach in the order stream,
+   * claims and finance windows. Public on purpose (ADR-0012), so callers can build windows that pass.
+   */
   readonly maxLookbackDays: number;
   readonly products: ProductsApi = new ProductsApi(this);
   readonly orders: OrdersApi = new OrdersApi(this);
@@ -179,10 +221,8 @@ export class TrendyolClient {
   readonly location: LocationApi = new LocationApi(this);
   readonly catalog: CatalogApi = new CatalogApi(this);
   readonly webhooks: WebhooksApi = new WebhooksApi(this);
-  readonly #baseUrl: string;
   readonly #maxRetries: number;
   readonly #pacingConfig: PacingConfig;
-  readonly #clock: Clock;
   readonly #transport: Transport;
 
   constructor(options: TrendyolClientOptions) {
@@ -209,13 +249,14 @@ export class TrendyolClient {
     if (!Number.isFinite(maxLookbackDays) || maxLookbackDays <= 0) {
       throw new TrendyolConfigError("`maxLookbackDays` must be a positive number");
     }
+    const baseUrl = stripTrailingSlashes(checkBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL));
     const rateLimit = options.rateLimit ?? DEFAULT_RATE_LIMIT;
     if (rateLimit && (!(rateLimit.limit >= 1) || !(rateLimit.windowMs > 0))) {
       throw new TrendyolConfigError("`rateLimit` needs a limit >= 1 and a positive windowMs");
     }
 
     if (options.pacing?.tier !== undefined && !isPacingTier(options.pacing.tier)) {
-      throw new TrendyolConfigError("`pacing.tier` must be 50k, 75k, 150k, 500k or unlimited");
+      throw new TrendyolConfigError(`\`pacing.tier\` must be ${listOf(TIERS)}`);
     }
     for (const [group, limit] of Object.entries(options.pacing?.groups ?? {})) {
       assertPacingGroup(group, "pacing.groups");
@@ -235,11 +276,10 @@ export class TrendyolClient {
 
     this.sellerId = sellerId;
     this.maxLookbackDays = maxLookbackDays;
-    this.#baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
     this.#maxRetries = maxRetries;
     this.#pacingConfig = { rateLimit, pacing: options.pacing };
     const clock = resolveClock(options);
-    this.#clock = clock;
+    registerContext(this, { clock, lookbackDays: maxLookbackDays, baseUrl });
     this.#transport = createTransport({
       fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
       clock,
@@ -262,12 +302,7 @@ export class TrendyolClient {
 
   /** The effective base URL, without trailing slashes. Read-only: it is the very value requests are built from. */
   get baseUrl(): string {
-    return this.#baseUrl;
-  }
-
-  /** Epoch milliseconds from the injected clock. */
-  now(): number {
-    return this.#clock.now();
+    return contextOf(this).baseUrl;
   }
 
   /**
@@ -364,11 +399,6 @@ export class TrendyolClient {
     }
   }
 
-  /** Waits `ms` on the client's clock. For polling helpers; rejects as soon as `signal` aborts, even mid-sleep. */
-  async wait(ms: number, signal?: AbortSignal): Promise<void> {
-    await this.#clock.sleep(ms, signal);
-  }
-
   get<T = unknown>(path: string, options?: Omit<RequestOptions, "body">): Promise<T> {
     return this.request<T>("GET", path, options);
   }
@@ -391,7 +421,7 @@ export class TrendyolClient {
 
   #buildUrl(path: string, query?: Record<string, QueryValue>): string {
     assertSafePath(path);
-    const url = new URL(`${this.#baseUrl}/${path.replace(/^\/+/, "")}`);
+    const url = new URL(`${contextOf(this).baseUrl}/${path.replace(/^\/+/, "")}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }

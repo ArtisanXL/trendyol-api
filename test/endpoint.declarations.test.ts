@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CallOptions } from "../src/endpoint.ts";
 import { ENDPOINTS } from "../src/endpoint-registry.ts";
 import {
+  type CallOptions,
   ENDPOINT_PACING,
-  GROUP_WINDOW_MS,
   type IterateOptions,
-  ORDER_STREAM_MIN_INTERVAL_MS,
-  PACING_GROUPS,
   type PacingGroup,
   type PageRequest,
   STAGE_BASE_URL,
@@ -15,8 +12,9 @@ import {
   TrendyolMalformedResponseError,
   TrendyolRateLimitError,
   TrendyolRequestError,
-  type WriteOptions,
 } from "../src/index.ts";
+import { ORDER_STREAM_MIN_INTERVAL_MS } from "../src/orders.ts";
+import { GROUP_WINDOW_MS, PACING_GROUPS } from "../src/rate-limit.ts";
 import { StageApi } from "../src/stage.ts";
 import {
   createFakeTrendyol,
@@ -29,6 +27,8 @@ import { createItem } from "./fixtures/products.create.ts";
 import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
 
 const DAY_MS = 86_400_000;
+/** Where the fake Trendyol's virtual clock starts by default: 2026-01-01T00:00:00Z. */
+const FAKE_START = Date.UTC(2026, 0, 1);
 const PDF = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const LINES = [{ lineId: 11, quantity: 2 }];
@@ -38,7 +38,7 @@ const WEBHOOK = {
   apiKey: "fake-api-key-0001",
 } as const;
 
-type Call = (client: TrendyolClient, stage: StageApi, options?: WriteOptions) => Promise<unknown>;
+type Call = (client: TrendyolClient, stage: StageApi, options?: CallOptions) => Promise<unknown>;
 
 /**
  * One call per operation, the only thing that drives the real methods. The first entry is the operation's key
@@ -237,7 +237,7 @@ const CALLS: readonly (readonly [string, Call])[] = [
     "getShipmentPackagesStream",
     (c, _s, o) =>
       c.orders.getPackagesStream(
-        { lastModifiedStartDate: c.now() - DAY_MS, lastModifiedEndDate: c.now() },
+        { lastModifiedStartDate: FAKE_START - DAY_MS, lastModifiedEndDate: FAKE_START },
         o,
       ),
   ],
@@ -285,7 +285,7 @@ function connect(fake: FakeTrendyol, options: Partial<TrendyolClientOptions>): C
 function settle(
   call: Call,
   { client, stage }: Connection,
-  options?: WriteOptions,
+  options?: CallOptions,
 ): Promise<unknown> {
   return call(client, stage, options).then(
     () => undefined,
@@ -730,7 +730,7 @@ const ITERATIONS: readonly (readonly [
       body: { content: [STREAM_ITEM], hasMore: true, nextCursor: "next-1" },
       iterate: (client, signal) =>
         client.orders.iteratePackagesStream(
-          { lastModifiedStartDate: client.now() - DAY_MS, lastModifiedEndDate: client.now() },
+          { lastModifiedStartDate: FAKE_START - DAY_MS, lastModifiedEndDate: FAKE_START },
           { signal },
         ),
     },
@@ -784,7 +784,7 @@ describe("an input error before an aborted signal", () => {
     controller.abort(new Error("caller gave up"));
 
     const iteration = client.orders.iteratePackagesStream(
-      { lastModifiedStartDate: client.now(), lastModifiedEndDate: client.now() - DAY_MS },
+      { lastModifiedStartDate: FAKE_START, lastModifiedEndDate: FAKE_START - DAY_MS },
       { signal: controller.signal },
     );
 
