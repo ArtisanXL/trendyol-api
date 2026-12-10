@@ -297,6 +297,62 @@ describe("fake Trendyol on the virtual clock", () => {
     );
     expect(fake.requests[0]?.outcome).toBe("aborted");
   });
+
+  it.each([
+    ["hang", hang()],
+    ["hangBody", hangBody()],
+  ])("settles %s when the signal aborted while the handler ran", async (_, reply) => {
+    const fake = createFakeTrendyol();
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    fake.route("PUT /custom", async () => {
+      controller.abort(reason);
+      return reply;
+    });
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", {
+        method: "PUT",
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fake.requests[0]?.outcome).toBe("aborted");
+    fake.assertDone();
+  });
+
+  it("rejects with the abort reason when the signal aborts while an async handler runs", async () => {
+    const fake = createFakeTrendyol();
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    void fake.clock.sleep(50).then(() => controller.abort(reason));
+    fake.route("PUT /custom", async () => {
+      await fake.clock.sleep(100);
+      return status(200);
+    });
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", {
+        method: "PUT",
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fake.requests[0]?.outcome).toBe("aborted");
+  });
+
+  it.each([
+    ["hang", hang()],
+    ["hangBody", hangBody()],
+    ["a delayed hang", delay(100, hang())],
+  ])("refuses %s on a request without a signal, which could never settle", async (_, reply) => {
+    const fake = createFakeTrendyol();
+    fake.route("PUT /custom", () => reply);
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", { method: "PUT" }),
+    ).rejects.toThrow(/without a signal/);
+    expect(fake.requests[0]?.outcome).toBe("unmatched");
+    expect(() => fake.assertDone()).toThrow(/without a signal/);
+  });
 });
 
 describe("fake Trendyol captures", () => {

@@ -4,7 +4,7 @@
 
 import { DEFAULT_BASE_URL } from "../base-urls.ts";
 import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
-import { isReply, type Reply } from "./replies.ts";
+import { isReply, jsonResponse, type Reply } from "./replies.ts";
 import {
   createVirtualClock,
   type VirtualClock,
@@ -109,7 +109,31 @@ interface Route {
   steps: FakeStep[];
 }
 
+/**
+ * The fake cannot answer the request: no route, reply or capture covers it, or a hanging reply has no
+ * signal that could ever end it. The request is logged as `unmatched` and reported by `assertDone`.
+ */
 class Unmatched extends Error {}
+
+/** `promise`, or a rejection with `signal.reason` as soon as `signal` aborts, whichever comes first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 function parseRoute(route: string): { method: string; segments: string[]; key: string } {
   const match = /^([A-Z]+) +(\S+)$/.exec(route.trim());
@@ -227,7 +251,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     const selectors = new Set(captures.flatMap((source) => Object.keys(source.headers ?? {})));
     for (const source of captures) {
       const page = capturedPage(source, request, selectors, captureReads);
-      if (page !== NO_PAGE) return { kind: "body", status: 200, headers: {}, body: page };
+      if (page !== NO_PAGE) return jsonResponse(page);
     }
     throw new Unmatched(`no capture covers ${describe(request)}`);
   };
@@ -237,7 +261,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     const step = route.steps.shift() ?? nextQueued(route, request);
     if (step !== undefined) return typeof step === "function" ? step(request) : step;
     if (route.captures) return fromCaptures(route, request);
-    if (builtIn.has(route.key)) return { kind: "body", status: 200, headers: {}, body: {} };
+    if (builtIn.has(route.key)) return jsonResponse({});
     throw new Unmatched(`no reply for ${describe(request)} on ${route.key}`);
   };
 
@@ -254,12 +278,22 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     request.outcome = outcome;
   };
 
+  /**
+   * Turns `reply` into the `Response` (or rejection) `fetch` hands back. A signal that is already aborted
+   * rejects at once, as real `fetch` does. A hanging reply settles only through `signal`, so on a request
+   * without one it is refused (as unmatched) instead of hanging the test.
+   */
   const serve = async (
     request: LoggedRequest,
     reply: Reply | Response,
     signal: AbortSignal | undefined,
   ): Promise<Response> => {
+    signal?.throwIfAborted();
     if (!isReply(reply)) return reply;
+    const neverSettles = () =>
+      new Unmatched(
+        `${reply.kind} on ${describe(request)}, a request without a signal, would never settle`,
+      );
     switch (reply.kind) {
       case "body": {
         const headers: Record<string, string> =
@@ -275,15 +309,15 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
         await clock.sleep(reply.ms, signal);
         return serve(request, reply.reply, signal);
       case "hang":
+        if (!signal) throw neverSettles();
         return new Promise<Response>((_, reject) => {
-          if (!signal) return;
           clock.hang(signal);
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
       case "hang-body": {
+        if (!signal) throw neverSettles();
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
-            if (!signal) return;
             clock.hang(signal);
             signal.addEventListener(
               "abort",
@@ -325,7 +359,9 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     try {
       signal?.throwIfAborted();
       if (!matched) throw new Unmatched(`no route for ${describe(request)}`);
-      const response = await serve(request, await answerFor(matched.route, request), signal);
+      // Like real `fetch`, an abort rejects at once, even while an async handler is still working.
+      const reply = await untilAborted(answerFor(matched.route, request), signal);
+      const response = await serve(request, reply, signal);
       if (request.outcome === "pending") settle(request, "answered");
       return response;
     } catch (error) {
