@@ -1,25 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
 import { createClaimCapture } from "../src/testing/captures/claim-create.ts";
 import { questionByIdCapture, questionPageCaptures } from "../src/testing/captures/questions.ts";
+import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
-// Sanitized stage captures (see the header of the fixture), replayed through the real methods.
+// Sanitized stage captures (see the header of the fixture), served by the fake Trendyol and read through the
+// real methods.
 
-function clientServing(body: unknown) {
-  return new TrendyolClient({
-    sellerId: 1111,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: async () => new Response(JSON.stringify(body), { status: 200 }),
-  });
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
+
+beforeEach(() => {
+  fake = createFakeTrendyol();
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => {
+  fake.assertDone();
+});
 
 describe("captured questions", () => {
   it("parses every captured page without personal fields", async () => {
     expect(questionPageCaptures.length).toBeGreaterThan(0);
-    for (const { params, pages } of questionPageCaptures) {
-      const page = await clientServing(pages[0]).questions.getQuestions(
+    for (const { params } of questionPageCaptures) {
+      const page = await client.questions.getQuestions(
         { status: params.status },
         { page: params.page, size: params.size },
       );
@@ -33,23 +37,20 @@ describe("captured questions", () => {
 
   it("keeps the answer of an answered question and the undocumented UNANSWERED status", async () => {
     const answered = questionPageCaptures.find((c) => c.params.status === "ANSWERED");
-    const page = await clientServing(answered?.pages[0]).questions.getQuestions(
-      {},
-      { page: 0, size: 3 },
-    );
+    expect(answered).toBeDefined();
+    const page = await client.questions.getQuestions({ status: "ANSWERED" }, { page: 0, size: 3 });
     expect(page.content.every((q) => q.answer !== undefined)).toBe(true);
     expect(questionPageCaptures.some((c) => c.params.status === "UNANSWERED")).toBe(true);
   });
 
   it("parses a single question", async () => {
-    const q = await clientServing(questionByIdCapture.pages[0]).questions.getQuestionById(
-      questionByIdCapture.params.id,
-    );
+    const q = await client.questions.getQuestionById(questionByIdCapture.params.id);
     expect(q.id).toBe(String(questionByIdCapture.params.id));
   });
 
   it("parses the captured createClaim answer", async () => {
-    const result = await clientServing(createClaimCapture).claims.createClaim({
+    fake.script("POST /order/sellers/{sellerId}/claims/create", jsonResponse(createClaimCapture));
+    const result = await client.claims.createClaim({
       orderNumber: "1",
       claimItems: [{ barcode: "b", quantity: 1, reasonId: 401 }],
     });

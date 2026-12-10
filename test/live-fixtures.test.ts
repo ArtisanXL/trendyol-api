@@ -4,24 +4,17 @@ import { cargoInvoiceItemPages } from "../src/testing/captures/cargo-invoices.ts
 import { claimWindows } from "../src/testing/captures/claims.ts";
 import { financeWindows } from "../src/testing/captures/finance.ts";
 import { orderStreamWindows } from "../src/testing/captures/orders-stream.ts";
+import { createFakeTrendyol } from "../src/testing.ts";
 
-// Sanitized captures of real responses (scripts/capture-fixtures.mjs). They prove the schemas accept
-// what Trendyol really sends, including nulls, undocumented fields and unlisted statuses.
+// Sanitized captures of real responses (scripts/capture-fixtures.mjs), served by the fake Trendyol. They
+// prove the schemas accept what Trendyol really sends, including nulls, undocumented fields and unlisted
+// statuses.
 
-function clientServing(pages: unknown[], now: number) {
-  const queue = [...pages];
-  return new TrendyolClient({
-    sellerId: 1111,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    now: () => now,
-    fetch: async () => {
-      const next = queue.shift();
-      if (next === undefined) throw new Error("fake fetch ran out of captured pages");
-      return new Response(JSON.stringify(next));
-    },
-  });
+/** A fake whose clock starts at `start` (a day after the captured window, inside the lookback limits). */
+function connect(start?: number) {
+  const fake = createFakeTrendyol(start === undefined ? {} : { clock: { start } });
+  const client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+  return { fake, client };
 }
 
 const rows = (pages: { content?: unknown[] | null | undefined }[]) =>
@@ -33,7 +26,7 @@ describe("captured order stream", () => {
   it("parses every captured page and keeps every package", async () => {
     let packages = 0;
     for (const { params, pages } of windows) {
-      const client = clientServing(pages, Number(params.lastModifiedEndDate) + DAY_MS);
+      const { fake, client } = connect(Number(params.lastModifiedEndDate) + DAY_MS);
       const query = {
         lastModifiedStartDate: Number(params.lastModifiedStartDate),
         lastModifiedEndDate: Number(params.lastModifiedEndDate),
@@ -48,6 +41,7 @@ describe("captured order stream", () => {
       }
       expect(count).toBe(rows(pages));
       packages += count;
+      fake.assertDone();
     }
     expect(packages).toBeGreaterThan(0);
   });
@@ -57,14 +51,15 @@ describe("captured claims", () => {
   it("parses every captured page, including empty ones with null content", async () => {
     const windows = claimWindows;
     let claims = 0;
-    for (const { params, pages } of windows) {
-      const client = clientServing(pages, Number(params.endDate) + DAY_MS);
+    for (const { params } of windows) {
+      const { fake, client } = connect(Number(params.endDate) + DAY_MS);
       for await (const { page } of client.claims.iterateClaims({
         startDate: Number(params.startDate),
         endDate: Number(params.endDate),
       })) {
         claims += page.content.length;
       }
+      fake.assertDone();
     }
     expect(claims).toBe(windows.reduce((n, w) => n + rows(w.pages), 0));
   });
@@ -76,8 +71,8 @@ describe("captured finance", () => {
   it.each(Object.keys(byType))("parses every captured %s page", async (type) => {
     const settlement = type === "Sale" || type === "Return";
     let total = 0;
-    for (const { params, pages } of byType[type] ?? []) {
-      const client = clientServing(pages, Number(params.endDate) + DAY_MS);
+    for (const { params } of byType[type] ?? []) {
+      const { fake, client } = connect(Number(params.endDate) + DAY_MS);
       const query = {
         transactionType: type,
         startDate: Number(params.startDate),
@@ -88,6 +83,7 @@ describe("captured finance", () => {
         ? client.finance.iterateSettlements(query as never, { size: query.size })
         : client.finance.iterateOtherFinancials(query as never, { size: query.size });
       for await (const { page } of iterate) total += page.content.length;
+      fake.assertDone();
     }
     expect(total).toBe((byType[type] ?? []).reduce((n, w) => n + rows(w.pages), 0));
   });
@@ -95,13 +91,14 @@ describe("captured finance", () => {
 
 describe("captured cargo invoices", () => {
   it("parses every captured invoice", async () => {
+    const { fake, client } = connect();
     for (const { parentId, pages } of cargoInvoiceItemPages) {
-      const client = clientServing(pages, Date.now());
       let count = 0;
       for await (const { page } of client.finance.iterateCargoInvoiceItems(String(parentId))) {
         count += page.content.length;
       }
       expect(count).toBe(rows(pages));
     }
+    fake.assertDone();
   });
 });
