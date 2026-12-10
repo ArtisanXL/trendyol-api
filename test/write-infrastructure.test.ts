@@ -12,7 +12,6 @@ import {
 import { buildPath, numericPathId, pathSegment } from "../src/path.ts";
 import {
   createFakeTrendyol,
-  createVirtualClock,
   type FakeTrendyol,
   hang,
   jsonResponse,
@@ -20,8 +19,6 @@ import {
   rateLimited,
   status,
 } from "../src/testing.ts";
-
-const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
 
 const fakes: FakeTrendyol[] = [];
 afterEach(() => {
@@ -165,41 +162,6 @@ describe("write retries", () => {
     expect(readError).toBeInstanceOf(TrendyolTimeoutError);
     expect((readError as TrendyolTimeoutError).outcomeUnknown).toBe(false);
     expect(fake.clock.now() - start).toBe(60_000);
-  });
-});
-
-describe("clock option", () => {
-  it("cannot be combined with now or sleep", () => {
-    const clock = createVirtualClock();
-    expect(() => new TrendyolClient({ ...credentials, clock, now: () => 0 })).toThrow(
-      TrendyolConfigError,
-    );
-    expect(() => new TrendyolClient({ ...credentials, clock, sleep: async () => {} })).toThrow(
-      TrendyolConfigError,
-    );
-  });
-
-  it("drives client.now() and pacing sleeps", async () => {
-    const { client } = make(
-      { pacing: { groups: { "product-write": { limit: 1, windowMs: 1_000 } } } },
-      "POST /a",
-      "POST /b",
-    );
-    await client.post("/a", { pacing: { group: "product-write" } });
-    await client.post("/b", { pacing: { group: "product-write" } });
-    expect(client.now()).toBe(1_000);
-  });
-
-  it("lets client.wait reject mid-sleep when its signal aborts", async () => {
-    const clock = createVirtualClock({ start: 0, auto: false });
-    const client = new TrendyolClient({ ...credentials, clock });
-    const controller = new AbortController();
-    const reason = new Error("stop");
-    const waiting = client.wait(10_000, controller.signal);
-    await clock.advance(4_000);
-    controller.abort(reason);
-    await expect(waiting).rejects.toBe(reason);
-    expect(clock.now()).toBe(4_000);
   });
 });
 
