@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import * as z from "zod/mini";
 import {
   type CallOptions,
@@ -19,7 +19,16 @@ import {
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
-import { createRecordingFetch, type RecordedRequest } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeHandler,
+  type FakeRequest,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  networkError,
+  rateLimited,
+} from "../src/testing.ts";
 
 const Item = z.object({ id: z.number() });
 
@@ -78,25 +87,52 @@ const HEADERS = defineEndpoint({
   headers: ({ sellerId }) => ({ sellerID: sellerId, "X-Default": "endpoint" }),
 });
 
-const ok = (body: unknown = {}) => new Response(JSON.stringify(body), { status: 200 });
+const ok = (body: unknown = {}) => jsonResponse(body);
 
+const START = 1_000_000;
+const WRITE_ROUTE = "POST /things/{sellerId}/item";
+/** Every route the test endpoints above (and the raw front door calls below) reach. */
+const ROUTES = [
+  "GET /things/{sellerId}/item/{itemId}",
+  WRITE_ROUTE,
+  "POST /things/{sellerId}/lookup",
+  "DELETE /things/{sellerId}/item/{itemId}",
+  "POST /things/{sellerId}/split",
+  "GET /things/raw-throws",
+  "GET /things/{sellerId}/headers",
+  "GET /things/spaced",
+  "POST /things/a",
+  "POST /things/b",
+  "GET /typed",
+  "GET /x",
+  "POST /x",
+];
+
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
+
+/** A client on a fresh fake whose test routes all answer with `answer`; pacing is off unless overridden. */
 function setup(
-  respond: (request: RecordedRequest, index: number) => Response | Promise<Response> = () => ok(),
+  answer: FakeHandler = () => ok(),
   options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
 ) {
-  const { fetch, requests } = createRecordingFetch(respond);
-  const client = new TrendyolClient({
-    sellerId: 123456,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch,
-    ...options,
-  });
-  return { client, requests };
+  const fake = createFakeTrendyol({ sellerId: 123456, clock: { start: START } });
+  fakes.push(fake);
+  for (const route of ROUTES) fake.route(route, answer);
+  const client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false, ...options });
+  return { fake, client, requests: fake.requests };
 }
 
-const pathOf = (request: RecordedRequest | undefined) => new URL(request?.url ?? "").pathname;
+const pathOf = (request: FakeRequest | undefined) => request?.url.pathname;
+
+/** Virtual time between consecutive requests: the pacing waits. */
+const gaps = (fake: FakeTrendyol) =>
+  fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
+
+/** The waits the client slept between requests (gaps of zero are calls that went straight out). */
+const sleeps = (fake: FakeTrendyol) => gaps(fake).filter((gap) => gap > 0);
 
 describe("path and call input", () => {
   it("fills the template with the seller id and encoded params", async () => {
@@ -105,7 +141,7 @@ describe("path and call input", () => {
     await callEndpoint(client, READ, { params: { itemId: "a b" }, query: { x: 1, y: undefined } });
 
     expect(requests[0]?.method).toBe("GET");
-    expect(requests[0]?.url).toBe(
+    expect(requests[0]?.url.href).toBe(
       "https://apigw.trendyol.com/integration/things/123456/item/a%20b?x=1",
     );
   });
@@ -139,7 +175,7 @@ describe("path and call input", () => {
     const { client, requests } = setup(() => ok({ id: 2 }));
 
     await callEndpoint(client, WRITE, { body: { a: 1 } });
-    expect(requests[0]?.body).toBe('{"a":1}');
+    expect(requests[0]?.body).toEqual({ a: 1 });
     expect(requests[0]?.headers["content-type"]).toBe("application/json");
 
     await expect(
@@ -234,18 +270,11 @@ describe("response modes", () => {
   });
 });
 
-/** A fetch that never answers and rejects with the signal's reason once the signal aborts. */
-const hangUntilAborted: typeof globalThis.fetch = (_input, init) =>
-  new Promise<Response>((_resolve, reject) => {
-    const signal = init?.signal as AbortSignal;
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
-
 const oversized = () => new Response("{}", { status: 200, headers: { "content-length": "5000" } });
 
 describe("kind policy", () => {
   async function failureOf(endpoint: "read" | "write" | "post-read") {
-    const { client } = setup(() => Promise.reject(new TypeError("fetch failed")));
+    const { client } = setup(() => networkError());
     const call =
       endpoint === "read"
         ? callEndpoint(client, READ, { params: { itemId: 1 } })
@@ -268,7 +297,7 @@ describe("kind policy", () => {
 
   it("a timeout flags outcomeUnknown only for write endpoints", async () => {
     const slow = (endpoint: typeof WRITE | typeof POST_READ) => {
-      const { client } = setup(undefined, { timeoutMs: 5, fetch: hangUntilAborted });
+      const { client } = setup(() => hang(), { timeoutMs: 5 });
       return callEndpoint(client, endpoint, {}).catch((e: unknown) => e);
     };
     const write = await slow(WRITE);
@@ -280,7 +309,7 @@ describe("kind policy", () => {
   });
 
   it("raw front door keeps the verb rule: a POST timeout is outcomeUnknown", async () => {
-    const { client } = setup(() => Promise.reject(new TypeError("fetch failed")));
+    const { client } = setup(() => networkError());
     await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
     await expect(client.get("x")).rejects.toHaveProperty("outcomeUnknown", false);
   });
@@ -340,12 +369,10 @@ describe("kind policy", () => {
   });
 
   it("#43: a 429 with a large body is still retried on a write", async () => {
-    const { client, requests } = setup(
-      (_r, i) =>
-        i === 0
-          ? new Response("{}", { status: 429, headers: { "content-length": "5000" } })
-          : ok({ id: 1 }),
-      { maxResponseBytes: 1000, sleep: async () => undefined },
+    const { fake, client, requests } = setup(() => ok({ id: 1 }), { maxResponseBytes: 1000 });
+    fake.script(
+      WRITE_ROUTE,
+      new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
     );
     await expect(callEndpoint(client, WRITE, {})).resolves.toEqual({ id: 1 });
     expect(requests).toHaveLength(2);
@@ -361,17 +388,16 @@ describe("kind policy", () => {
 });
 
 describe("retry options", () => {
-  const limited = () => new Response("{}", { status: 429 });
-  const noSleep = { sleep: async () => undefined };
+  const limited = () => rateLimited();
 
   it("retry: false throws on the first 429, for writes and reads", async () => {
-    const write = setup(limited, noSleep);
+    const write = setup(limited);
     await expect(callEndpoint(write.client, WRITE, {}, { retry: false })).rejects.toBeInstanceOf(
       TrendyolRateLimitError,
     );
     expect(write.requests).toHaveLength(1);
 
-    const read = setup(limited, noSleep);
+    const read = setup(limited);
     await expect(
       callEndpoint(read.client, READ, { params: { itemId: 1 } }, { retry: false }),
     ).rejects.toBeInstanceOf(TrendyolRateLimitError);
@@ -385,14 +411,15 @@ describe("retry options", () => {
       { retry: undefined } as unknown as CallOptions,
       { retry: true },
     ]) {
-      const { client, requests } = setup((_r, i) => (i === 0 ? limited() : ok({ id: 1 })), noSleep);
+      const { fake, client, requests } = setup(() => ok({ id: 1 }));
+      fake.script(WRITE_ROUTE, limited());
       await callEndpoint(client, WRITE, {}, options);
       expect(requests).toHaveLength(2);
     }
   });
 
   it("throws TrendyolRateLimitError once the retries are exhausted", async () => {
-    const { client, requests } = setup(limited, { ...noSleep, maxRetries: 2 });
+    const { client, requests } = setup(limited, { maxRetries: 2 });
     await expect(callEndpoint(client, WRITE, {})).rejects.toBeInstanceOf(TrendyolRateLimitError);
     expect(requests).toHaveLength(3);
   });
@@ -414,11 +441,14 @@ describe("abort signal", () => {
 
   it("an abort mid-flight rejects with the original reason, not a wrapped outcomeUnknown error", async () => {
     const controller = new AbortController();
-    const { client } = setup(undefined, { fetch: hangUntilAborted });
+    const { fake, client } = setup(() => hang());
 
     const pending = callEndpoint(client, WRITE, {}, { signal: controller.signal }).catch(
       (e: unknown) => e,
     );
+    // 1 ms of virtual time, well inside the timeout: the request is on the wire when the caller aborts.
+    await fake.clock.sleep(1);
+    expect(fake.requests[0]?.outcome).toBe("pending");
     controller.abort(abortReason);
 
     // The caller aborted on purpose: the error is theirs, unwrapped, even for a write.
@@ -430,9 +460,9 @@ describe("abort signal", () => {
 
   it("an abort during the 429 backoff stops before the next attempt", async () => {
     const controller = new AbortController();
-    const { client, requests } = setup(() => new Response("{}", { status: 429 }), {
-      sleep: async () => controller.abort(abortReason),
-    });
+    const { fake, client, requests } = setup(() => rateLimited());
+    // Aborts 500 ms in, half-way through the first 1 s backoff.
+    void fake.clock.sleep(500).then(() => controller.abort(abortReason));
 
     await expect(callEndpoint(client, WRITE, {}, { signal: controller.signal })).rejects.toBe(
       abortReason,
@@ -490,15 +520,8 @@ describe("json() output typing", () => {
 
 describe("pacing key", () => {
   it("is the template: many ids share one window", async () => {
-    let now = 1_000_000;
-    const sleeps: number[] = [];
-    const { client, requests } = setup(() => ok({ id: 1 }), {
+    const { fake, client, requests } = setup(() => ok({ id: 1 }), {
       rateLimit: { limit: 50, windowMs: 10_000 },
-      now: () => now,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        now += ms;
-      },
     });
 
     for (let id = 1; id <= 51; id++) {
@@ -507,33 +530,24 @@ describe("pacing key", () => {
 
     expect(requests).toHaveLength(51);
     // One shared window: the 51st call inside the 10 s window waited, per-id windows would never wait.
-    expect(sleeps).toHaveLength(1);
-    expect(sleeps[0]).toBeGreaterThan(0);
+    expect(sleeps(fake)).toHaveLength(1);
+    expect(gaps(fake).at(-1)).toBeGreaterThan(0);
     expect(new Set(requests.map(pathOf)).size).toBe(51);
   });
 
   it("separates endpoints by method and template", async () => {
-    let now = 1_000_000;
-    const sleeps: number[] = [];
-    const { client } = setup(() => ok({ id: 1 }), {
+    const { fake, client } = setup(() => ok({ id: 1 }), {
       rateLimit: { limit: 1, windowMs: 10_000 },
-      now: () => now,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        now += ms;
-      },
     });
 
     await callEndpoint(client, READ, { params: { itemId: 1 } });
     await callEndpoint(client, WRITE, {});
-    expect(sleeps).toHaveLength(0);
+    expect(sleeps(fake)).toHaveLength(0);
     await callEndpoint(client, READ, { params: { itemId: 2 } });
-    expect(sleeps).toHaveLength(1);
+    expect(sleeps(fake)).toHaveLength(1);
   });
 
   it("declared minIntervalMs spaces two calls", async () => {
-    let now = 1_000_000;
-    const sleeps: number[] = [];
     const spaced = defineEndpoint({
       method: "GET",
       path: "things/spaced",
@@ -542,24 +556,17 @@ describe("pacing key", () => {
       response: noBody,
       minIntervalMs: 500,
     });
-    const { client } = setup(() => ok(), {
+    const { fake, client } = setup(() => ok(), {
       rateLimit: { limit: 50, windowMs: 10_000 },
-      now: () => now,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        now += ms;
-      },
     });
 
     await callEndpoint(client, spaced, {});
     await callEndpoint(client, spaced, {});
 
-    expect(sleeps).toEqual([500]);
+    expect(sleeps(fake)).toEqual([500]);
   });
 
   it("a service group window is shared across endpoints of the group", async () => {
-    let now = 1_000_000;
-    const sleeps: number[] = [];
     const grouped = (path: string) =>
       defineEndpoint({
         method: "POST",
@@ -570,20 +577,15 @@ describe("pacing key", () => {
       });
     const a = grouped("things/a");
     const b = grouped("things/b");
-    const { client } = setup(() => ok(), {
+    const { fake, client } = setup(() => ok(), {
       rateLimit: { limit: 50, windowMs: 10_000 },
       pacing: { groups: { "claims-approve": { limit: 1 } } },
-      now: () => now,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-        now += ms;
-      },
     });
 
     await callEndpoint(client, a, {});
     await callEndpoint(client, b, {});
 
-    expect(sleeps).toHaveLength(1);
+    expect(sleeps(fake)).toHaveLength(1);
   });
 });
 

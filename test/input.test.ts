@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import {
   blob,
@@ -23,7 +23,7 @@ import {
   text,
   trimmedId,
 } from "../src/input.ts";
-import { createRecordingFetch } from "../src/testing.ts";
+import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 function messageOf(run: () => unknown): string {
   try {
@@ -241,17 +241,13 @@ describe("input rules never put input values in messages (ADR-0005)", () => {
 });
 
 describe("domain modules use the input module for lists and items", () => {
-  function make(respond?: Parameters<typeof createRecordingFetch>[0]) {
-    const recorder = createRecordingFetch(respond);
-    const client = new TrendyolClient({
-      sellerId: 12345,
-      apiKey: "key",
-      apiSecret: "secret",
-      fetch: recorder.fetch,
-      sleep: async () => {},
-      random: () => 0,
-    });
-    return { client, ...recorder };
+  let fake: FakeTrendyol;
+  afterEach(() => fake.assertDone());
+
+  function make() {
+    fake = createFakeTrendyol({ sellerId: 12345 });
+    const client = new TrendyolClient(fake.clientOptions());
+    return { fake, client, requests: fake.requests };
   }
   const messageFrom = async (promise: Promise<unknown>) => {
     const error = (await promise.catch((e: unknown) => e)) as Error;
@@ -308,8 +304,10 @@ describe("domain modules use the input module for lists and items", () => {
   });
 
   it("keeps null valid where it passed before, and the old hints", async () => {
-    const { client, requests } = make(() => new Response(JSON.stringify({ content: [] })));
-    const to = Date.now();
+    const { fake, client, requests } = make();
+    fake.script("GET /order/sellers/{sellerId}/orders/stream", jsonResponse({ content: [] }));
+    fake.script("GET /order/sellers/{sellerId}/claims", jsonResponse({ content: [] }));
+    const to = fake.clock.now();
     await expect(
       client.orders.getPackagesStream({
         lastModifiedStartDate: to - 1000,
