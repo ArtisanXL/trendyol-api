@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type TrendyolCategory, TrendyolClient } from "../src/index.ts";
 import { brandPages } from "../src/testing/captures/brands.ts";
 import { brandsByNameReads } from "../src/testing/captures/brands-by-name.ts";
@@ -7,32 +7,36 @@ import { categoryAttributeValueReads } from "../src/testing/captures/category-at
 import { categoryAttributeReads } from "../src/testing/captures/category-attributes.ts";
 import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
 import { productBaseReads } from "../src/testing/captures/product-base.ts";
+import {
+  type CapturedPages,
+  createFakeTrendyol,
+  type FakeTrendyol,
+  jsonResponse,
+} from "../src/testing.ts";
 
-// Sanitized captures of real reference-data responses (scripts/capture-fixtures.mjs): they prove the schemas
-// accept what Trendyol really sends. Reference lists are trimmed, so counts are those of the capture.
+// Sanitized captures of real reference-data responses (scripts/capture-fixtures.mjs), served by the fake
+// Trendyol: they prove the schemas accept what Trendyol really sends. Reference lists are trimmed, so counts
+// are those of the capture.
 
-interface Read {
-  params: Record<string, number | string>;
-  pages: unknown[];
-}
+const CATEGORY_TREE = "GET /product/product-categories";
 
-function clientServing(pages: unknown[]) {
-  const queue = [...pages];
-  return new TrendyolClient({
-    sellerId: 1111,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: async () => {
-      const next = queue.shift();
-      if (next === undefined) throw new Error("fake fetch ran out of captured pages");
-      return new Response(JSON.stringify(next));
-    },
-  });
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
 
-function reads(value: unknown): [string, Read][] {
-  return Object.entries(value as Record<string, Read[]>).map(([key, [read]]) => {
+beforeEach(() => {
+  fake = createFakeTrendyol();
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => {
+  fake.assertDone();
+});
+
+/** The single capture under each key. */
+function reads<Page>(
+  record: Record<string, CapturedPages<Page>[]>,
+): [string, CapturedPages<Page>][] {
+  return Object.entries(record).map(([key, [read]]) => {
     if (!read) throw new Error(`empty capture ${key}`);
     return [key, read];
   });
@@ -46,8 +50,8 @@ describe("captured product base reads", () => {
   it("parses every captured barcode lookup", async () => {
     const captured = productBaseReads;
     expect(captured.length).toBeGreaterThan(0);
-    for (const { parentId, pages } of captured) {
-      const result = await clientServing(pages).products.getBase(String(parentId));
+    for (const { parentId } of captured) {
+      const result = await client.products.getBase(String(parentId));
       expect(result.barcode).toBe(String(parentId));
     }
   });
@@ -56,11 +60,11 @@ describe("captured product base reads", () => {
 describe("captured brands", () => {
   it("parses every captured page, including the null one past the end", async () => {
     for (const [key, read] of reads(brandPages)) {
-      const page = await clientServing(read.pages).catalog.getBrands({
+      const page = await client.catalog.getBrands({
         page: Number(read.params.page),
         size: Number(read.params.size),
       });
-      const raw = (read.pages[0] as { brands: unknown[] | null }).brands;
+      const raw = read.pages[0]?.brands;
       expect(page.content).toHaveLength(raw?.length ?? 0);
       if (key === "past-the-end") expect(page.content).toEqual([]);
       else expect(page.content.length).toBeGreaterThan(0);
@@ -70,8 +74,8 @@ describe("captured brands", () => {
   it("parses the by-name lookups and finds no match for the nonsense name", async () => {
     let matches = 0;
     for (const [name, read] of reads(brandsByNameReads)) {
-      const result = await clientServing(read.pages).catalog.getBrandsByName(name);
-      expect(result).toHaveLength((read.pages[0] as unknown[]).length);
+      const result = await client.catalog.getBrandsByName(name);
+      expect(result).toHaveLength(read.pages[0]?.length ?? -1);
       matches += result.length;
       if (name === "zzzzqqxx") expect(result).toEqual([]);
     }
@@ -82,8 +86,15 @@ describe("captured brands", () => {
 describe("captured categories", () => {
   it("parses every captured tree and keeps the nesting", async () => {
     for (const [key, read] of reads(categoryTreeReads)) {
-      const tree = await clientServing(read.pages).catalog.getCategoryTree();
-      const raw = (read.pages[0] as { categories: unknown[] }).categories;
+      // The fake matches captures by path and query only, so the `storefrontcode: AE` capture (same path
+      // and query as `all`) is scripted explicitly.
+      if (key === "ae") fake.script(CATEGORY_TREE, jsonResponse(read.pages[0]));
+      const tree = await client.catalog.getCategoryTree({
+        ...(typeof read.params.name === "string" ? { name: read.params.name } : {}),
+        ...(key === "ae" ? { storefrontCode: "AE" } : {}),
+      });
+      const first = read.pages[0];
+      const raw = Array.isArray(first) ? first : (first?.categories ?? []);
       expect(tree).toHaveLength(raw.length);
       expect(countNodes(tree), key).toBeGreaterThan(tree.length);
       for (const root of tree) expect(root.parentId).toBeUndefined();
@@ -94,7 +105,7 @@ describe("captured categories", () => {
     const captured = categoryAttributeReads;
     expect(captured.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captured) {
-      const result = await clientServing(pages).catalog.getCategoryAttributes(Number(parentId));
+      const result = await client.catalog.getCategoryAttributes(Number(parentId));
       const raw = pages[0]?.categoryAttributes ?? [];
       expect(result.categoryAttributes).toHaveLength(raw.length);
       for (const attribute of result.categoryAttributes) {
@@ -107,7 +118,6 @@ describe("captured categories", () => {
     const captured = categoryAttributeValueReads;
     expect(captured.length).toBeGreaterThan(0);
     for (const { categoryId, attributeId, pages } of captured) {
-      const client = clientServing(pages);
       for (const raw of pages) {
         const result = await client.catalog.getCategoryAttributeValues(categoryId, attributeId, {
           page: raw.page ?? 0,
@@ -121,9 +131,9 @@ describe("captured categories", () => {
 
 describe("captured cargo providers", () => {
   it("parses the provider list", async () => {
-    const [[, read]] = reads(cargoProviderReads) as [[string, Read]];
-    const result = await clientServing(read.pages).catalog.getCargoProviders();
-    expect(result).toHaveLength((read.pages[0] as unknown[]).length);
+    const [entry] = reads(cargoProviderReads);
+    const result = await client.catalog.getCargoProviders();
+    expect(result).toHaveLength(entry?.[1].pages[0]?.length ?? -1);
     expect(result.length).toBeGreaterThan(0);
     for (const provider of result) expect(provider.code).not.toBe("");
   });

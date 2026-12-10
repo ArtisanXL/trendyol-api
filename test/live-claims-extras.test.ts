@@ -1,31 +1,30 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
 import { claimIssueReasonCaptures } from "../src/testing/captures/claim-issue-reasons.ts";
 import { claimItemAuditCaptures } from "../src/testing/captures/claim-item-audits.ts";
 import { compensationTicketWindows } from "../src/testing/captures/compensation-tickets.ts";
+import { createFakeTrendyol, type FakeTrendyol } from "../src/testing.ts";
 
-// Sanitized captures of real responses (scripts/capture-fixtures.mjs), replayed through the real methods.
+// Sanitized captures of real responses (scripts/capture-fixtures.mjs), served by the fake Trendyol and read
+// through the real methods.
 
-function clientServing(pages: unknown[]) {
-  const queue = [...pages];
-  return new TrendyolClient({
-    sellerId: 1111,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: async () => {
-      const next = queue.shift();
-      if (next === undefined) throw new Error("fake fetch ran out of captured pages");
-      return new Response(JSON.stringify(next));
-    },
-  });
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
+
+beforeEach(() => {
+  fake = createFakeTrendyol();
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => {
+  fake.assertDone();
+});
 
 describe("captured claim issue reasons", () => {
   it("parses the reference list", async () => {
     const [capture] = claimIssueReasonCaptures;
     const pages = capture?.pages ?? [];
-    const reasons = await clientServing(pages).claims.getClaimIssueReasons();
+    const reasons = await client.claims.getClaimIssueReasons();
     expect(reasons).toHaveLength(pages[0]?.length ?? 0);
     expect(reasons.length).toBeGreaterThan(0);
     for (const reason of reasons) {
@@ -41,7 +40,7 @@ describe("captured claim item audits", () => {
   it("parses every captured trail without actor data", async () => {
     expect(captures.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captures) {
-      const audits = await clientServing(pages).claims.getClaimItemAudits(String(parentId));
+      const audits = await client.claims.getClaimItemAudits(String(parentId));
       expect(audits).toHaveLength(pages[0]?.length ?? 0);
       for (const audit of audits) {
         expect(audit.claimItemId).toBe(String(parentId));
@@ -58,7 +57,6 @@ describe("captured compensation tickets", () => {
     expect(windows.length).toBeGreaterThan(0);
     for (const { params, pages } of windows) {
       let count = 0;
-      const client = clientServing(pages);
       for await (const { page } of client.claims.iterateCompensationTickets({
         startDate: params.startDate,
         endDate: params.endDate,
