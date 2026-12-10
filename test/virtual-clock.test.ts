@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { Pacer } from "../src/rate-limit.ts";
 import { createVirtualClock } from "../src/testing.ts";
@@ -103,6 +105,27 @@ describe("virtual clock", () => {
     clock.hang(signal);
     await aborted;
     expect(clock.now()).toBe(500);
+  });
+
+  it("still fires a hanging request's timeout after a garbage collection", async () => {
+    // A hanging request's timeout signal is reachable only through the clock, so the clock must hold it.
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    const clock = createVirtualClock({ start: 0 });
+    let fired = false;
+    (() => {
+      const signal = clock.timeout(10);
+      signal.addEventListener("abort", () => {
+        fired = true;
+      });
+      setImmediate(gc); // the turn before the clock first looks for a due timer
+      clock.hang(signal);
+    })();
+    for (let turns = 0; turns < 20 && !fired; turns++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(fired).toBe(true);
+    expect(clock.now()).toBe(10);
   });
 
   it("moves only on advance() in manual mode, firing what falls due on the way", async () => {
