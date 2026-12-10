@@ -4,6 +4,7 @@ import {
   TrendyolClient,
   TrendyolConfigError,
   TrendyolError,
+  TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
 import {
@@ -162,26 +163,69 @@ describe("clock option", () => {
     );
   });
 
-  it("drives client.now() and pacing sleeps", async () => {
-    const { client } = makeRouted(
+  it("drives pacing sleeps", async () => {
+    const { fake, client } = makeRouted(
       { pacing: { groups: { "product-write": { limit: 1, windowMs: 1_000 } } } },
       "POST /a",
       "POST /b",
     );
     await client.post("/a", { pacing: { group: "product-write" } });
     await client.post("/b", { pacing: { group: "product-write" } });
-    expect(client.now()).toBe(1_000);
+    expect(fake.clock.now()).toBe(1_000);
   });
 
-  it("lets client.wait reject mid-sleep when its signal aborts", async () => {
-    const clock = createVirtualClock({ start: 0, auto: false });
-    const client = new TrendyolClient({ ...credentials, clock });
-    const controller = new AbortController();
-    const reason = new Error("stop");
-    const waiting = client.wait(10_000, controller.signal);
-    await clock.advance(4_000);
-    controller.abort(reason);
-    await expect(waiting).rejects.toBe(reason);
-    expect(clock.now()).toBe(4_000);
+  it("keeps the clock and its sleeps off the public client", () => {
+    const client = new TrendyolClient({ ...credentials, clock: createVirtualClock() });
+    expect("now" in client).toBe(false);
+    expect("wait" in client).toBe(false);
+  });
+});
+
+describe("baseUrl option", () => {
+  it.each([
+    ["an unparseable value", "not a url"],
+    ["a relative path", "/integration"],
+    ["a non-http(s) protocol", "ftp://apigw.trendyol.com/integration"],
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["a user name", "https://user@apigw.trendyol.com/integration"],
+    ["a user name and password", "https://user:pass@apigw.trendyol.com/integration"],
+    ["a query string", "https://apigw.trendyol.com/integration?x=1"],
+    ["an empty query string", "https://apigw.trendyol.com/integration?"],
+    ["a fragment", "https://apigw.trendyol.com/integration#top"],
+    ["an empty fragment", "https://apigw.trendyol.com/integration#"],
+  ])("refuses a baseUrl with %s at construction", (_name, baseUrl) => {
+    expect(() => new TrendyolClient({ ...credentials, baseUrl })).toThrow(TrendyolConfigError);
+  });
+
+  it.each([
+    "http://localhost:8080",
+    "http://localhost:8080/integration/",
+    "https://stageapigw.trendyol.com/integration",
+  ])("accepts the baseUrl %s", (baseUrl) => {
+    expect(() => new TrendyolClient({ ...credentials, baseUrl })).not.toThrow();
+  });
+});
+
+describe("sub-modules", () => {
+  const DAY = 86_400_000;
+  // Far from the wall clock, so a sub-module that read `Date.now()` instead of the client's clock would refuse
+  // every window below as too old.
+  const start = Date.UTC(2020, 5, 1);
+
+  it("read the configured clock and look-back on their first call", async () => {
+    const fake = createFakeTrendyol({ sellerId: 12345, clock: { start } });
+    fakes.push(fake);
+    fake.route("GET /order/sellers/{sellerId}/claims", () =>
+      jsonResponse({ content: [], totalPages: 0 }),
+    );
+    const client = new TrendyolClient({ ...fake.clientOptions(), maxLookbackDays: 3 });
+
+    const inside = { startDate: start - 2 * DAY, endDate: start };
+    await expect(client.claims.getClaims(inside, { page: 0, size: 10 })).resolves.toBeDefined();
+    const beyond = { startDate: start - 4 * DAY, endDate: start - 3 * DAY };
+    await expect(client.claims.getClaims(beyond, { page: 0, size: 10 })).rejects.toThrow(
+      TrendyolRequestError,
+    );
+    expect(fake.requests).toHaveLength(1);
   });
 });

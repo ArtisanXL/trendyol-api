@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stripTrailingSlashes } from "../src/base-urls.ts";
+import { DAY_MS } from "../src/dates.ts";
 import {
-  DAY_MS,
   TrendyolApiError,
   TrendyolClient,
   TrendyolNetworkError,

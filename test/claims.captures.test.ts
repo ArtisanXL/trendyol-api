@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DAY_MS, TrendyolApiError, TrendyolClient } from "../src/index.ts";
+import { DAY_MS } from "../src/dates.ts";
+import { TrendyolApiError, TrendyolClient } from "../src/index.ts";
 import { claimIssueReasonCaptures } from "../src/testing/captures/claim-issue-reasons.ts";
 import { claimItemAuditCaptures } from "../src/testing/captures/claim-item-audits.ts";
 import { claimWriteResults } from "../src/testing/captures/claim-write-results.ts";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_MAX_RESPONSE_BYTES } from "../src/client.ts";
 import {
-  DEFAULT_MAX_RESPONSE_BYTES,
   STAGE_BASE_URL,
   TrendyolApiError,
   TrendyolClient,

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DAY_MS, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { DAY_MS } from "../src/dates.ts";
+import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 const now = Date.UTC(2026, 5, 1);

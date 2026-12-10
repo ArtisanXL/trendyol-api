@@ -1,5 +1,7 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, noBody, type WriteOptions } from "./endpoint.ts";
+import { contextOf } from "./client-context.ts";
+import { callEndpoint, defineEndpoint, noBody } from "./endpoint.ts";
 import {
   bytes,
   fail,
@@ -120,6 +122,7 @@ export const INVOICE_ENDPOINTS = {
 export class InvoicesApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.invoices`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -134,12 +137,12 @@ export class InvoicesApi {
    * moved between the two dates. The micro-export flow (`invoiceNumber` required) was not reachable.
    * Stage-checked on 2026-12-07 (ADR-0008).
    */
-  async sendInvoiceLink(input: SendInvoiceLinkInput, options: WriteOptions = {}): Promise<void> {
+  async sendInvoiceLink(input: SendInvoiceLinkInput, options: CallOptions = {}): Promise<void> {
     const { shipmentPackageId, invoiceLink, invoiceDateTime, invoiceNumber } = parseInput(
       object({
         shipmentPackageId: positiveId,
         invoiceLink: httpsLink,
-        ...invoiceFields(this.#client.now(), false),
+        ...invoiceFields(contextOf(this.#client).clock.now(), false),
       }),
       input,
       "input",
@@ -157,10 +160,7 @@ export class InvoicesApi {
    * stage answered 201 with an empty body.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
-  async deleteInvoiceLink(
-    input: DeleteInvoiceLinkInput,
-    options: WriteOptions = {},
-  ): Promise<void> {
+  async deleteInvoiceLink(input: DeleteInvoiceLinkInput, options: CallOptions = {}): Promise<void> {
     const { shipmentPackageId, customerId } = parseInput(
       object({ shipmentPackageId: positiveId, customerId: positiveId }),
       input,
@@ -187,14 +187,11 @@ export class InvoicesApi {
    * a large file on a slow link may need a higher value): read the package's invoice state before uploading again.
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
-  async uploadInvoiceFile(
-    input: UploadInvoiceFileInput,
-    options: WriteOptions = {},
-  ): Promise<void> {
+  async uploadInvoiceFile(input: UploadInvoiceFileInput, options: CallOptions = {}): Promise<void> {
     const { shipmentPackageId, file, invoiceDateTime, invoiceNumber } = parseInput(
       object({
         shipmentPackageId: positiveId,
-        ...invoiceFields(this.#client.now(), true),
+        ...invoiceFields(contextOf(this.#client).clock.now(), true),
         file: refine(bytes, (value) => {
           const size = value instanceof Blob ? value.size : value.byteLength;
           if (size === 0) return "must not be empty";

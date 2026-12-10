@@ -56,6 +56,7 @@ const countryCodeRule = pattern(COUNTRY_CODE_PATTERN, "two uppercase letters, li
 export class LocationApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.location`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }

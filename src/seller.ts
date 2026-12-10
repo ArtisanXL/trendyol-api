@@ -37,6 +37,7 @@ export interface SellerAddressesOptions {
 export class SellerApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.seller`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }

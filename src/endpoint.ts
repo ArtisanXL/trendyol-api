@@ -23,11 +23,6 @@ import {
  */
 export type EndpointKind = "read" | "write";
 
-export type { CallOptions };
-
-/** Options every write method accepts. Same type as {@link CallOptions}. */
-export type WriteOptions = CallOptions;
-
 // --- response modes ---------------------------------------------------------
 
 /** How the executor turns a 2xx payload into the method's result. */

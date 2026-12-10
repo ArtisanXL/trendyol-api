@@ -13,7 +13,7 @@ import {
   OPERATIONS,
   operationsOf,
 } from "../src/endpoint-registry.ts";
-import { PACING_GROUPS } from "../src/index.ts";
+import { PACING_GROUPS } from "../src/rate-limit.ts";
 import { API_CLASSES } from "./fixtures/jsdoc.ts";
 
 const keys = Object.keys(ENDPOINTS);

@@ -183,6 +183,8 @@ const TEST_AREAS = new Set([
   "declarations",
   "docs",
   "jsdoc",
+  "exports",
+  "build",
 ]);
 const WHOLE_TREE_TESTS = new Set(["architecture"]);
 
@@ -406,6 +408,33 @@ describe("architecture", () => {
       )
       .map((file) => relative(ROOT, file));
     expect(importers).toEqual([]);
+  });
+
+  it("imports the client context only from the client, the *Api modules and the stage module", () => {
+    // ADR-0012: the context is the internal route to a client's clock, look-back and base URL.
+    const context = srcPath("client-context.ts");
+    const apiModules = sourceFiles.filter((name) => /^export class \w+Api\b/m.test(read(name)));
+    expect(apiModules).toEqual(expect.arrayContaining(["orders.ts", "stage.ts", "webhooks.ts"]));
+    const allowed = new Set(["client.ts", ...apiModules]);
+    const importers = sourceFiles.filter((name) =>
+      importSpecifiers(read(name)).some(
+        (specifier) => resolveImport(srcPath(name), specifier) === context,
+      ),
+    );
+    expect(importers).toContain("client.ts");
+    expect(importers.filter((name) => !allowed.has(name))).toEqual([]);
+  });
+
+  it.each(PUBLISHED_ENTRIES)("does not re-export the client context from %s", (entry) => {
+    // `stage.ts` imports the context; no entry may hand it on. Comments are stripped, string contents kept.
+    const context = srcPath("client-context.ts");
+    const code = read(entry)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    const reExported = [...code.matchAll(/^export\b[^;]*?\bfrom\s*"([^"]+)"/gm)]
+      .map((match) => match[1] as string)
+      .filter((specifier) => resolveImport(srcPath(entry), specifier) === context);
+    expect(reExported).toEqual([]);
   });
 
   it("lists every package entry point among the published entries", () => {

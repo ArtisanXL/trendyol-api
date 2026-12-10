@@ -1,17 +1,17 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  ORDER_STREAM_MIN_INTERVAL_MS,
-  PACING_GROUPS,
-  TrendyolClient,
-  type TrendyolClientOptions,
-  TrendyolConfigError,
-} from "../src/index.ts";
+import { TrendyolClient, type TrendyolClientOptions, TrendyolConfigError } from "../src/index.ts";
+import { ORDER_STREAM_MIN_INTERVAL_MS } from "../src/orders.ts";
 import {
   assertPacingGroup,
+  GROUP_WINDOW_MS,
+  PACING_GROUPS,
+  PACING_WINDOW_MS,
   Pacer,
   type PacingConfig,
   type PacingWindow,
   pacingWindows,
+  TIERS,
 } from "../src/rate-limit.ts";
 import {
   createFakeTrendyol,
@@ -323,6 +323,33 @@ describe("group pacing", () => {
     await same.client.get("/o/1");
     await same.client.get("/o/1");
     expect(sleeps(same.fake)).toEqual([1000]);
+  });
+
+  it("lists exactly the tiers in the unknown-tier message", () => {
+    let message = "";
+    try {
+      make({ pacing: { tier: "1k" as never } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    const listed = message.slice(message.indexOf("must be ") + "must be ".length).split(/, | or /);
+    expect(listed).toEqual([...TIERS]);
+    expect(TIERS).toEqual(["50k", "75k", "150k", "500k", "unlimited"]);
+  });
+
+  it("documents every group window on PacingOptions.groups", () => {
+    // `GROUP_WINDOW_MS` is internal (ADR-0012); its values reach callers only through this JSDoc.
+    const source = readFileSync(new URL("../src/rate-limit.ts", import.meta.url), "utf8");
+    const options = source.slice(source.indexOf("export interface PacingOptions"));
+    const groups = options.slice(0, options.indexOf("groups?:"));
+    const doc = groups.slice(groups.lastIndexOf("/**"));
+    const ms = (value: number) => `${value.toLocaleString("en-US").replaceAll(",", "_")} ms`;
+    expect(doc).toContain(ms(PACING_WINDOW_MS));
+    const windows = Object.entries(GROUP_WINDOW_MS);
+    expect(windows.length).toBeGreaterThan(0);
+    for (const [group, windowMs] of windows) {
+      expect(doc).toContain(`\`${group}\`: ${ms(windowMs as number)}`);
+    }
   });
 
   it("rejects bad pacing options", () => {

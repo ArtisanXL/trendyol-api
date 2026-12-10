@@ -58,7 +58,6 @@ export const TrendyolCategoryAttributes = z.object({
   categoryAttributes: listOf(CategoryAttribute),
 });
 export type TrendyolCategoryAttributes = z.infer<typeof TrendyolCategoryAttributes>;
-export type TrendyolCategoryAttribute = z.infer<typeof CategoryAttribute>;
 
 export const TrendyolAttributeValuePage = nullablePagedOf(
   z.object({ attributeValueId: z.int(), attributeValue: z.string() }),

@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orderDateToUtc } from "../src/dates.ts";
-import {
-  DAY_MS,
-  MAX_LOOKBACK_DAYS,
-  TrendyolClient,
-  TrendyolConfigError,
-  TrendyolRequestError,
-} from "../src/index.ts";
+import { DAY_MS, MAX_LOOKBACK_DAYS, orderDateToUtc } from "../src/dates.ts";
+import { TrendyolClient, TrendyolConfigError, TrendyolRequestError } from "../src/index.ts";
 import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 describe("orderDateToUtc", () => {

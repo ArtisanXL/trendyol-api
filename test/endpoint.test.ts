@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import * as z from "zod/mini";
-import {
-  type CallOptions,
-  callEndpoint,
-  defineEndpoint,
-  json,
-  noBody,
-  pagedReads,
-  raw,
-} from "../src/endpoint.ts";
+import type { CallOptions } from "../src/call-options.ts";
+import { callEndpoint, defineEndpoint, json, noBody, pagedReads, raw } from "../src/endpoint.ts";
 import {
   ENDPOINT_PACING,
   TrendyolApiError,

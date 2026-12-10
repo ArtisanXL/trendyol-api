@@ -1,5 +1,6 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody } from "./endpoint.ts";
 import {
   fail,
   list,
@@ -131,6 +132,7 @@ function webhookBody(input: WebhookInput | WebhookUpdateInput, mode: "create" | 
 export class WebhooksApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.webhooks`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -139,7 +141,7 @@ export class WebhooksApi {
    * The registered webhooks: id, dates, status, authentication type and subscribed statuses. The callback URL
    * and every credential are dropped. Stage-checked on 2026-12-03: created webhooks were listed back (ADR-0008).
    */
-  async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
+  async list(options: Pick<CallOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
     const { signal } = options;
     return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.getWebhooks, {}, signal ? { signal } : {});
   }
@@ -150,7 +152,7 @@ export class WebhooksApi {
    * before creating again, or you may register it twice. `retry: false` disables the 429 retry.
    * Stage-checked on 2026-12-03: answered 201 `{ id }` and the webhook was listed back (ADR-0008).
    */
-  async create(input: WebhookInput, options: WriteOptions = {}): Promise<TrendyolWebhookCreated> {
+  async create(input: WebhookInput, options: CallOptions = {}): Promise<TrendyolWebhookCreated> {
     const body = webhookBody(input, "create");
     return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.createWebhook, { body }, options);
   }
@@ -163,7 +165,7 @@ export class WebhooksApi {
    * unverified (they cannot be read back), so resend them when in doubt.
    * Stage-checked on 2026-12-03: the full-replacement effect was observed (ADR-0008).
    */
-  async update(id: string, input: WebhookUpdateInput, options: WriteOptions = {}): Promise<void> {
+  async update(id: string, input: WebhookUpdateInput, options: CallOptions = {}): Promise<void> {
     const body = webhookBody(input, "update");
     await callEndpoint(
       this.#client,
@@ -177,7 +179,7 @@ export class WebhooksApi {
    * Deletes a webhook. A webhook that does not exist is a `TrendyolApiError` with status 404.
    * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
-  async delete(id: string, options: WriteOptions = {}): Promise<void> {
+  async delete(id: string, options: CallOptions = {}): Promise<void> {
     await callEndpoint(this.#client, WEBHOOK_ENDPOINTS.deleteWebhook, { params: { id } }, options);
   }
 
@@ -185,7 +187,7 @@ export class WebhooksApi {
    * Turns a webhook on (status `ACTIVE`). Activating an active one is a no-op.
    * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
-  async activate(id: string, options: WriteOptions = {}): Promise<void> {
+  async activate(id: string, options: CallOptions = {}): Promise<void> {
     await callEndpoint(
       this.#client,
       WEBHOOK_ENDPOINTS.activateWebhook,
@@ -198,7 +200,7 @@ export class WebhooksApi {
    * Turns a webhook off (status `PASSIVE`) without deleting it. Deactivating a passive one is a no-op.
    * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
-  async deactivate(id: string, options: WriteOptions = {}): Promise<void> {
+  async deactivate(id: string, options: CallOptions = {}): Promise<void> {
     await callEndpoint(
       this.#client,
       WEBHOOK_ENDPOINTS.deactivateWebhook,

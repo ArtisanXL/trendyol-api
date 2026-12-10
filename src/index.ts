@@ -1,21 +1,27 @@
+// The main entry. Every export here is deliberate and pinned by `test/index.exports.test.ts` (ADR-0012): a
+// value is public only if a caller needs it to build a valid request or interpret a response, and a type only
+// if it appears in the signature of a public value. Everything else is internal.
+
+export { DEFAULT_BASE_URL, STAGE_BASE_URL } from "./base-urls.ts";
 export type {
+  CallOptions,
+  ProductWriteOptions,
+  WriteCallOptions,
+  WriteOptions,
+} from "./call-options.ts";
+export type {
+  CatalogApi,
   CatalogOptions,
   CategoryAttributesOptions,
   CategoryTreeOptions,
 } from "./catalog.ts";
-export {
-  ATTRIBUTE_VALUES_MAX_SIZE,
-  BRANDS_DEFAULT_SIZE,
-  BRANDS_MAX_SIZE,
-  CatalogApi,
-} from "./catalog.ts";
+export { ATTRIBUTE_VALUES_MAX_SIZE, BRANDS_MAX_SIZE } from "./catalog.ts";
 export type {
   TrendyolAttributeValuePage,
   TrendyolBrand,
   TrendyolBrandPage,
   TrendyolCargoProvider,
   TrendyolCategory,
-  TrendyolCategoryAttribute,
   TrendyolCategoryAttributes,
 } from "./catalog-schemas.ts";
 export type {
@@ -26,18 +32,17 @@ export type {
 } from "./claim-extras-schemas.ts";
 export type { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 export type {
+  ClaimsApi,
   ClaimsQuery,
   CompensationTicketsQuery,
   CreateClaimInput,
   CreateClaimIssueInput,
   CreateClaimItem,
-  WriteCallOptions,
 } from "./claims.ts";
 export {
   CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH,
   CLAIM_ISSUE_FILE_MAX_BYTES,
   CLAIMS_MAX_SIZE,
-  ClaimsApi,
   COMPENSATION_TICKETS_MAX_SIZE,
 } from "./claims.ts";
 export type {
@@ -46,19 +51,9 @@ export type {
   RequestOptions,
   TrendyolClientOptions,
 } from "./client.ts";
-export {
-  DEFAULT_BASE_URL,
-  DEFAULT_INTEGRATOR_NAME,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_TIMEOUT_MS,
-  STAGE_BASE_URL,
-  TrendyolClient,
-} from "./client.ts";
+export { TrendyolClient } from "./client.ts";
 export type { Clock } from "./clock.ts";
-export type { DateWindow } from "./dates.ts";
-export { DAY_MS, MAX_LOOKBACK_DAYS, orderDateToUtc } from "./dates.ts";
-export type { EndpointKind, WriteOptions } from "./endpoint.ts";
+export { orderDateToUtc } from "./dates.ts";
 export type { TrendyolErrorCode } from "./errors.ts";
 export {
   TrendyolApiError,
@@ -75,13 +70,14 @@ export {
   TrendyolUnauthorizedError,
 } from "./errors.ts";
 export type {
+  FinanceApi,
   FinancialQuery,
   OtherFinancialQuery,
   OtherFinancialTransactionSubType,
   OtherFinancialTransactionType,
   SettlementTransactionType,
 } from "./finance.ts";
-export { FINANCE_MAX_WINDOW_DAYS, FinanceApi } from "./finance.ts";
+export { FINANCE_MAX_WINDOW_DAYS } from "./finance.ts";
 export type {
   TrendyolCargoInvoiceItem,
   TrendyolCargoInvoicePage,
@@ -92,11 +88,12 @@ export type {
 } from "./finance-schemas.ts";
 export type {
   DeleteInvoiceLinkInput,
+  InvoicesApi,
   SendInvoiceLinkInput,
   UploadInvoiceFileInput,
 } from "./invoices.ts";
-export { INVOICE_FILE_MAX_BYTES, INVOICE_NUMBER_PATTERN, InvoicesApi } from "./invoices.ts";
-export { LocationApi } from "./location.ts";
+export { INVOICE_FILE_MAX_BYTES, INVOICE_NUMBER_PATTERN } from "./invoices.ts";
+export type { LocationApi } from "./location.ts";
 export type {
   TrendyolCountry,
   TrendyolLocalizedLocation,
@@ -121,6 +118,7 @@ export type {
   LaborCost,
   LineId,
   OrderStreamQuery,
+  OrdersApi,
   PackageLineQuantity,
   SplitByQuantityInput,
   SplitByQuantityLines,
@@ -134,8 +132,6 @@ export {
   DIGITAL_CODE_MIN_LENGTH,
   ORDER_STREAM_MAX_SIZE,
   ORDER_STREAM_MAX_WINDOW_DAYS,
-  ORDER_STREAM_MIN_INTERVAL_MS,
-  OrdersApi,
   UNSUPPLIED_REASON_IDS,
 } from "./orders.ts";
 export type {
@@ -143,11 +139,10 @@ export type {
   PageCursor,
   PageRequest,
   PageResult,
-  PagingRules,
   StreamIterateOptions,
   StreamResult,
 } from "./pagination.ts";
-export { DEFAULT_MAX_PAGES, MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
+export { MAX_PAGE_SIZE, PAGE_TOKEN_THRESHOLD } from "./pagination.ts";
 export type {
   CreateProductItem,
   ProductAttribute,
@@ -189,22 +184,14 @@ export type {
   CreateBrandInput,
   CreateBrandOptions,
   PriceAndInventoryItem,
-  ProductWriteOptions,
+  ProductsApi,
   UpdateAuditsOptions,
   WaitForBatchOptions,
 } from "./products.ts";
-export {
-  PRICE_INVENTORY_MAX_QUANTITY,
-  ProductsApi,
-} from "./products.ts";
+export { PRICE_INVENTORY_MAX_QUANTITY } from "./products.ts";
 export type { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
-export type { QuestionsQuery } from "./questions.ts";
-export {
-  ANSWER_MAX_LENGTH,
-  ANSWER_MIN_LENGTH,
-  QUESTIONS_MAX_SIZE,
-  QuestionsApi,
-} from "./questions.ts";
+export type { QuestionsApi, QuestionsQuery } from "./questions.ts";
+export { ANSWER_MAX_LENGTH, ANSWER_MIN_LENGTH, QUESTIONS_MAX_SIZE } from "./questions.ts";
 export type {
   EndpointPacing,
   PacingGroup,
@@ -213,12 +200,7 @@ export type {
   PacingTier,
   RateLimit,
 } from "./rate-limit.ts";
-export {
-  DEFAULT_RATE_LIMIT,
-  ENDPOINT_PACING,
-  GROUP_WINDOW_MS,
-  PACING_GROUPS,
-} from "./rate-limit.ts";
+export { ENDPOINT_PACING } from "./rate-limit.ts";
 export type {
   TrendyolContent,
   TrendyolContentPage,
@@ -231,8 +213,7 @@ export type {
   TrendyolUnapprovedVariant,
   TrendyolVariant,
 } from "./schemas.ts";
-export type { SellerAddressesOptions } from "./seller.ts";
-export { SellerApi } from "./seller.ts";
+export type { SellerAddressesOptions, SellerApi } from "./seller.ts";
 export type {
   TrendyolSellerAddress,
   TrendyolSellerAddresses,
@@ -243,5 +224,7 @@ export type {
   WebhookAuthenticationType,
   WebhookInput,
   WebhookSubscribedStatus,
+  WebhooksApi,
+  WebhookUpdateInput,
 } from "./webhooks.ts";
-export { WEBHOOK_AUTHENTICATION_TYPES, WebhooksApi } from "./webhooks.ts";
+export { WEBHOOK_AUTHENTICATION_TYPES } from "./webhooks.ts";

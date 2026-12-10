@@ -1,5 +1,5 @@
 /**
- * The client's source of time: the current instant, sleeps (retry backoff, pacing, `client.wait`) and the
+ * The client's source of time: the current instant, sleeps (retry backoff, pacing, `waitForBatch` polls) and the
  * per-attempt timeout signal. Pass one as `TrendyolClientOptions.clock`; `./testing` has a virtual one.
  */
 export interface Clock {

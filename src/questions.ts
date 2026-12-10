@@ -1,13 +1,6 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
-import {
-  type CallOptions,
-  callEndpoint,
-  defineEndpoint,
-  json,
-  noBody,
-  pagedReads,
-  type WriteOptions,
-} from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, noBody, pagedReads } from "./endpoint.ts";
 import { dateWindow, object, optional, parseInput, string, text as textRule } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
@@ -76,6 +69,7 @@ const questionsQueryRule = object({
 export class QuestionsApi {
   readonly #client: TrendyolClient;
 
+  /** Built by `TrendyolClient`; use `client.questions`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
   }
@@ -116,7 +110,7 @@ export class QuestionsApi {
   async answerQuestion(
     questionId: string | number,
     text: string,
-    options: WriteOptions = {},
+    options: CallOptions = {},
   ): Promise<void> {
     parseInput(answerRule, text, "text");
     await callEndpoint(

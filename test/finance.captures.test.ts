@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DAY_MS, TrendyolClient } from "../src/index.ts";
+import { DAY_MS } from "../src/dates.ts";
+import { TrendyolClient } from "../src/index.ts";
 import { cargoInvoiceItemPages } from "../src/testing/captures/cargo-invoices.ts";
 import { financeWindows } from "../src/testing/captures/finance.ts";
 import { financeByPaymentOrderPages } from "../src/testing/captures/finance-by-payment-order.ts";

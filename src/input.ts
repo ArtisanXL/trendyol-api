@@ -236,18 +236,22 @@ export const blob: Rule<Blob> = (value, path) => {
 /** Any value; used for list entries whose content is passed on untouched. */
 export const unknown: Rule<unknown> = (value) => value;
 
-/** How far back a window may start, resolved by the client (`maxLookbackDays`, then `now()`). */
+/** How far back a window may start, resolved from the client's context (`maxLookbackDays`, then the clock). */
 export interface Lookback {
   days: number;
   now: number;
 }
 
 /**
- * The look-back limit of a client at this moment. The client resolves the `maxLookbackDays` default once,
- * at construction; this only reads it.
+ * The look-back limit of a client at this moment, read from its internal context (`client-context.ts`). The
+ * client resolves the `maxLookbackDays` default once, at construction; this only reads it and the clock. The
+ * parameter is structural so this module does not import the context module.
  */
-export function lookbackOf(client: { readonly maxLookbackDays: number; now(): number }): Lookback {
-  return { days: client.maxLookbackDays, now: client.now() };
+export function lookbackOf(context: {
+  readonly lookbackDays: number;
+  readonly clock: { now(): number };
+}): Lookback {
+  return { days: context.lookbackDays, now: context.clock.now() };
 }
 
 /** Per-endpoint limits of a {@link dateWindow}; only documented limits belong here (ADR-0003). */

@@ -9,7 +9,8 @@ import {
   OPERATIONS,
   type OperationEntry,
 } from "../src/endpoint-registry.ts";
-import { ENDPOINT_PACING, PACING_GROUPS } from "../src/index.ts";
+import { ENDPOINT_PACING } from "../src/index.ts";
+import { PACING_GROUPS } from "../src/rate-limit.ts";
 import { docRows, operationOf, pacingOf, sentAsOf, stateRows } from "./fixtures/endpoints-doc.ts";
 import { nameOf } from "./fixtures/jsdoc.ts";
 

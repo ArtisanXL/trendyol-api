@@ -16,8 +16,10 @@
 //   TRENDYOL_SUPPLIER_ID, TRENDYOL_API_KEY, TRENDYOL_API_SECRET   required stage credentials
 // Refuses the production host, like the library does.
 
-import { DAY_MS, TrendyolClient } from "../dist/index.js";
+import { TrendyolClient } from "../dist/index.js";
 import { StageApi } from "../dist/stage.js";
+
+const DAY_MS = 86_400_000;
 
 const env = process.env;
 const missing = [

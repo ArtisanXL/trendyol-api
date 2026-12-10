@@ -1,3 +1,4 @@
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolBrand, TrendyolCargoProvider, TrendyolCategory } from "./catalog-schemas.ts";
 import {
   TrendyolAttributeValuePage,
@@ -8,7 +9,7 @@ import {
   TrendyolCategoryTree,
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import { type CallOptions, callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
+import { callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { optional, parseInput, positiveId, storefrontHeaders, text } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
@@ -92,6 +93,7 @@ export class CatalogApi {
   readonly #client: TrendyolClient;
   readonly #brands: PagedPages<TrendyolBrandPage>;
 
+  /** Built by `TrendyolClient`; use `client.catalog`. @internal */
   constructor(client: TrendyolClient) {
     this.#client = client;
     this.#brands = pagedReads(client, CATALOG_ENDPOINTS.getBrands, {});

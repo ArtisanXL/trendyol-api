@@ -5,6 +5,8 @@
 export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
 /** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
 export const STAGE_BASE_URL = "https://stageapigw.trendyol.com/integration";
+/** The host of {@link STAGE_BASE_URL}: the one `trendyol.com` host the stage guard accepts. Not exported by any entry. */
+export const STAGE_HOST = new URL(STAGE_BASE_URL).hostname;
 
 /** `value` without its trailing `/`s. A plain loop, linear even on long runs of slashes (no regex). */
 export function stripTrailingSlashes(value: string): string {
