@@ -468,6 +468,23 @@ describe("abort signal", () => {
       abortReason,
     );
     expect(requests).toHaveLength(1);
+    // The backoff sleep itself rejects on the abort, without waiting out the rest of the second.
+    expect(fake.clock.now() - START).toBe(500);
+  });
+
+  it("an abort during a pacing wait rejects at once, before the next request", async () => {
+    const controller = new AbortController();
+    const { fake, client, requests } = setup(() => ok({ id: 1 }), {
+      rateLimit: { limit: 1, windowMs: 10_000 },
+    });
+    await callEndpoint(client, READ, { params: { itemId: "a" } });
+    void fake.clock.sleep(2_000).then(() => controller.abort(abortReason));
+
+    await expect(
+      callEndpoint(client, READ, { params: { itemId: "a" } }, { signal: controller.signal }),
+    ).rejects.toBe(abortReason);
+    expect(requests).toHaveLength(1);
+    expect(fake.clock.now() - START).toBe(2_000);
   });
 });
 

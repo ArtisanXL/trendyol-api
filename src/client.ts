@@ -254,7 +254,7 @@ export class TrendyolClient {
     this.#pacer = rateLimit
       ? new Pacer(
           () => clock.now(),
-          (ms) => clock.sleep(ms),
+          (ms, signal) => clock.sleep(ms, signal),
         )
       : undefined;
     this.#defaultRateLimit = rateLimit || undefined;
@@ -377,7 +377,7 @@ export class TrendyolClient {
     for (let retry = 0; ; retry++) {
       plan.signal?.throwIfAborted();
       for (const window of windows) {
-        await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs);
+        await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs, plan.signal);
       }
       plan.signal?.throwIfAborted();
 
@@ -417,7 +417,8 @@ export class TrendyolClient {
       if (response.status === 429 && retry < maxRetries) {
         const retryAfter = response.headers.get("retry-after");
         await discard(response);
-        await this.#clock.sleep(this.#backoffMs(retry, retryAfter));
+        // The caller's abort ends the backoff at once, with the same error as the check before the retry.
+        await this.#clock.sleep(this.#backoffMs(retry, retryAfter), plan.signal);
         continue;
       }
 
