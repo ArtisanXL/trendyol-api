@@ -206,6 +206,9 @@ fails the package.
 - `fastDelivery` (`boolean`) and `fastDeliveryType` (`string`; documented values `TodayDelivery`, `SameDayShipping`
   and `FastDelivery`, and `""` when none): the package's fast-delivery label.
 
+Lines carry `fastDelivery`, `fastDeliveryType` and `fastDeliveryOptions` (`string[]`, empty when absent) too, because
+Trendyol's OpenAPI puts them there while the guide sample puts the first two on the package; read both.
+
 Stage data does not show these fields (stage sends `deci` as 0 and no `whoPays`), so nothing here is stage-verified;
 the types follow Trendyol's documented samples. The client only passes the values on; it does not price or round.
 Claims keep `cargoTrackingLink` and `cargoSenderNumber` next to `cargoProviderName` and `cargoTrackingNumber`.

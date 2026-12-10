@@ -34,6 +34,19 @@ export const forgivingNumeric = forgivingBy((value) => {
   return typeof number === "number" && Number.isFinite(number) ? number : undefined;
 });
 
+/**
+ * A list of strings that never fails its parent: absent, null or a non-array becomes an empty array (as in `listOf`),
+ * and entries that are not strings are dropped, keeping the rest in order.
+ */
+export const forgivingStringList = z.pipe(
+  forgivingBy((value) =>
+    Array.isArray(value)
+      ? value.filter((entry): entry is string => typeof entry === "string")
+      : undefined,
+  ),
+  z.transform((value) => value ?? []),
+);
+
 /** Ids arrive as numbers or strings depending on the endpoint; they are normalized to strings. */
 export const anyId = z.pipe(
   z.union([z.string().check(z.minLength(1)), z.number()]),

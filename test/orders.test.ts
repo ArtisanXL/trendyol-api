@@ -242,4 +242,94 @@ describe("package shipping fields", () => {
 
     expect(parsed).toMatchObject({ shipmentPackageId: "3330111111", cargoDeci: 10 });
   });
+
+  async function parseLine(extra: Record<string, unknown>) {
+    const parsed = await parse({ lines: [{ ...pkg.lines[0], ...extra }] });
+    return { parsed, line: parsed.lines[0] as NonNullable<(typeof parsed.lines)[number]> };
+  }
+
+  it("keeps fastDelivery, fastDeliveryType and fastDeliveryOptions on lines when present", async () => {
+    const { line } = await parseLine({
+      fastDelivery: true,
+      fastDeliveryType: "TodayDelivery",
+      fastDeliveryOptions: ["TodayDelivery", "SameDayShipping"],
+    });
+
+    expect(line).toMatchObject({
+      fastDelivery: true,
+      fastDeliveryType: "TodayDelivery",
+      fastDeliveryOptions: ["TodayDelivery", "SameDayShipping"],
+    });
+  });
+
+  it("keeps a false line fastDelivery, an empty fastDeliveryType and empty options as sent", async () => {
+    const { line } = await parseLine({
+      fastDelivery: false,
+      fastDeliveryType: "",
+      fastDeliveryOptions: [],
+    });
+
+    expect(line.fastDelivery).toBe(false);
+    expect(line.fastDeliveryType).toBe("");
+    expect(line.fastDeliveryOptions).toEqual([]);
+  });
+
+  it("leaves line fastDelivery and fastDeliveryType undefined and options empty when absent", async () => {
+    const { line } = await parseLine({});
+
+    expect(line.fastDelivery).toBeUndefined();
+    expect(line.fastDeliveryType).toBeUndefined();
+    expect(line.fastDeliveryOptions).toEqual([]);
+  });
+
+  it("turns null line fields into undefined, and null options into an empty list", async () => {
+    const { line } = await parseLine({
+      fastDelivery: null,
+      fastDeliveryType: null,
+      fastDeliveryOptions: null,
+    });
+
+    expect(line.fastDelivery).toBeUndefined();
+    expect(line.fastDeliveryType).toBeUndefined();
+    expect(line.fastDeliveryOptions).toEqual([]);
+  });
+
+  it("turns malformed line fastDelivery and fastDeliveryType into undefined without failing the package", async () => {
+    const { parsed, line } = await parseLine({ fastDelivery: "true", fastDeliveryType: 7 });
+
+    expect(line.fastDelivery).toBeUndefined();
+    expect(line.fastDeliveryType).toBeUndefined();
+    expect(line.lineId).toBe("4765111111");
+    expect(parsed.shipmentPackageId).toBe("3330111111");
+  });
+
+  it.each(["TodayDelivery", 1, true, {}])(
+    "turns non-array fastDeliveryOptions %j into an empty list without failing the package",
+    async (sent) => {
+      const { parsed, line } = await parseLine({ fastDeliveryOptions: sent });
+
+      expect(line.fastDeliveryOptions).toEqual([]);
+      expect(line.quantity).toBe(2);
+      expect(parsed.shipmentPackageId).toBe("3330111111");
+    },
+  );
+
+  it("drops non-string fastDeliveryOptions entries and keeps the strings in order", async () => {
+    const { line } = await parseLine({
+      fastDeliveryOptions: ["FastDelivery", null, 3, "TodayDelivery", { a: 1 }, ["x"], ""],
+    });
+
+    expect(line.fastDeliveryOptions).toEqual(["FastDelivery", "TodayDelivery", ""]);
+  });
+
+  it("keeps the label on both the package and its lines when both carry it", async () => {
+    const parsed = await parse({
+      fastDelivery: true,
+      fastDeliveryType: "SameDayShipping",
+      lines: [{ ...pkg.lines[0], fastDelivery: true, fastDeliveryType: "SameDayShipping" }],
+    });
+
+    expect(parsed.fastDeliveryType).toBe("SameDayShipping");
+    expect(parsed.lines[0]?.fastDeliveryType).toBe("SameDayShipping");
+  });
 });

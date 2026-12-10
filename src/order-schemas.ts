@@ -4,6 +4,7 @@ import {
   forgivingFinite,
   forgivingNumeric,
   forgivingString,
+  forgivingStringList,
   anyId as id,
   lenient,
   listOf,
@@ -46,6 +47,13 @@ export const TrendyolOrderLine = z.object({
   cancelledBy: lenient(z.string()),
   cancelReason: lenient(z.string()),
   cancelReasonCode: lenient(z.int()),
+  /**
+   * Trendyol's OpenAPI puts the fast-delivery label on lines; its guide sample puts `fastDelivery` and
+   * `fastDeliveryType` on the package. Both are kept so the label survives wherever production sends it.
+   */
+  fastDelivery: forgivingBoolean,
+  fastDeliveryType: forgivingString,
+  fastDeliveryOptions: forgivingStringList,
 });
 export type TrendyolOrderLine = z.infer<typeof TrendyolOrderLine>;
 
