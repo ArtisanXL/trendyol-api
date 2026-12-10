@@ -224,7 +224,7 @@ function statusBody(input: UpdateTestOrderStatusInput) {
 /**
  * Test-order endpoints of Trendyol's stage environment. Construct it with a client whose `baseUrl` is the
  * stage host (or a forwarder to it); the constructor throws `TrendyolConfigError` for the production host.
- * @experimental Stage-checked on 2026-12-03 (see the README); stays experimental (ADR-0008).
+ * All three calls worked on stage on 2026-12-03 and served as fixtures in every later probe (ADR-0008).
  */
 export class StageApi {
   readonly #client: TrendyolClient;
@@ -247,7 +247,6 @@ export class StageApi {
    * Creates a test order for the client's seller (the `sellerID` header and `seller.sellerId` are both the
    * client's seller id). Resolves with the order number; read the order's packages from the order stream.
    * Not retried on 5xx or network errors: check `outcomeUnknown` before repeating, or you create a second order.
-   * @experimental
    */
   async createTestOrder(
     input: CreateTestOrderInput,
@@ -262,7 +261,6 @@ export class StageApi {
    * Trendyol documents "forward only", but stage accepted skipped, repeated and backward moves too. A package
    * created a moment ago can answer 404 for a few seconds; retry. `Returned` opens a claim that stage accepts
    * on its own within seconds, so it never rests in `WaitingInAction` (see {@link moveTestClaimToWaitingInAction}).
-   * @experimental
    */
   async updateTestOrderStatus(
     packageId: string | number,
@@ -284,7 +282,6 @@ export class StageApi {
    * `orderShipmentPackageId` from `getClaims`; it is NOT the order package's own `shipmentPackageId` (that
    * answers 404). Works on a claim made with `createClaim` on a `Delivered` test package; the claim a `Returned`
    * status opens is already accepted by the time it can be listed.
-   * @experimental
    */
   async moveTestClaimToWaitingInAction(
     shipmentPackageId: string | number,
