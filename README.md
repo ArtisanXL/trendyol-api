@@ -119,29 +119,78 @@ Writes (anything but `GET`, the buybox `POST` included) follow ADR-0002: `{ retr
 off even the `429` retry. A timeout or network failure on a write sets `outcomeUnknown: true` on the error,
 because the server may already have applied it. A 5xx does not set the flag, but it proves nothing either
 (stage answers 500 to some validation failures, and a split can succeed behind a 5xx). After either, read the
-resource back before sending again; creates and splits are not safe to repeat blindly.
+resource back before sending again; creates and splits are not safe to repeat blindly. A write Trendyol
+answered with a 2xx is an accepted write: when its answer cannot be read, the error carries
+`writeAccepted: true` and the write must never be sent again (see "Accepted writes").
 
 ### Errors
 
 Every error extends `TrendyolError` and carries a stable `code`.
 
-| Class                            | `code`               | When                                                                                            |
-| -------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
-| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                        |
-| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                   |
-| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked).   |
-| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                              |
-| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                            |
-| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                     |
-| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                       |
-| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write. |
-| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                 |
-| `TrendyolResponseTooLargeError`  | `response_too_large` | A 2xx body passed `maxResponseBytes`.                                                           |
-| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                                              |
+| Class                            | `code`               | When                                                                                               |
+| -------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| `TrendyolConfigError`            | `invalid_config`     | Unusable client options.                                                                           |
+| `TrendyolRequestError`           | `invalid_request`    | Bad paging or date-window input, rejected before any request.                                      |
+| `TrendyolApiError`               | `http_error`         | Any other non-2xx status. Exposes `status`, `method`, `body` and `url` (query values masked).      |
+| `TrendyolUnauthorizedError`      | `unauthorized`       | HTTP 401: wrong API key or secret.                                                                 |
+| `TrendyolForbiddenError`         | `forbidden`          | HTTP 403: IP or `User-Agent` rejected, or no access.                                               |
+| `TrendyolRateLimitError`         | `rate_limited`       | HTTP 429 after all retries.                                                                        |
+| `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                          |
+| `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write.    |
+| `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                    |
+| `TrendyolResponseTooLargeError`  | `response_too_large` | A 2xx body passed `maxResponseBytes`. `writeAccepted` and `outcomeUnknown` are `true` for a write. |
+| `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation. `writeAccepted` is `true` for a write.                          |
 
 The 401, 403 and 429 classes extend `TrendyolApiError`. Over `maxResponseBytes`, a non-2xx body is dropped:
 the status's class still surfaces, with `body: undefined`. Aborting through your own `AbortSignal`
 rejects with the signal's reason unchanged.
+
+`writeAccepted` is always present on these two classes and `false` for reads, a `POST` that only reads
+(`getBuyboxInformation`) included. The raw `client.post/put/patch/delete` front door sets it by verb. On an
+oversized write answer both flags are `true` for now (#109 drops `outcomeUnknown` there); `writeAccepted`
+takes precedence.
+
+### Accepted writes
+
+Trendyol answered the write with a 2xx, so it took effect (a batch request was queued) even though the client
+could not read the answer: an identity field was broken, the body was empty, not JSON, or over
+`maxResponseBytes`. The error says so with `writeAccepted: true`, and its message never contains an id, a
+path value or the body (ADR-0005). Never send the write again; read it back instead, and allow for it not
+being visible yet.
+
+```ts
+try {
+  await client.products.updatePriceAndInventory(items);
+} catch (error) {
+  const accepted =
+    (error instanceof TrendyolMalformedResponseError ||
+      error instanceof TrendyolResponseTooLargeError) &&
+    error.writeAccepted;
+  if (accepted) {
+    // Accepted: read back, do not resend.
+  }
+}
+```
+
+- Your own retry wrapper must not retry when `writeAccepted` is `true`, whatever else the error says.
+- Batch writes (`updatePriceAndInventory`, `createProducts`, `updateContentBulk`, `deleteProducts`, ...): the
+  `batchRequestId` is lost, so the batch cannot be polled and its item failures stay invisible. Read the
+  products back by barcode (`getApproved`, `getUnapproved`, `getApprovedInventoryAndPrice`, `getBase`) until
+  they show the change. Resending is not a fallback: Trendyol documents that it rejects an identical
+  stock/price request repeated within 15 minutes (documented, not exercised on stage as of 2026-12-07), and
+  stage refuses a delete for a barcode set already sent (400
+  `batchRequest.recurring.product.delete.not.allowed`, stage observation 2026-12-07).
+- `createBrand`: find the brand with `catalog.getBrandsByName`. The brand list lagged behind a creation on
+  stage, so retry the lookup after a delay (stage observation 2026-12-07); a resend with the same name answers
+  400 `brandAlreadyExists` (stage observation 2026-12-07).
+- `webhooks.create`: call `webhooks.list()` and look for ids your store does not know yet, matching on
+  `subscribedStatuses`, `authenticationType` and the newest `createdDate`. If more than one matches, decide
+  which to keep.
+- `claims.createClaim`: read `getClaims` for a window around now and match on `orderNumber`.
+- `createTestOrder` (stage): find the order in the order stream.
+
+Split writes are the exception: their answer is not the record of the write, so an odd body resolves as
+`newPackageIds: []` instead of throwing, and the order stream tells the outcome.
 
 ## Reading data
 
@@ -483,7 +532,7 @@ const buybox = await client.products.getBuyboxInformation(["ABC-1"]);
 ```
 
 A write is never retried after a 5xx or a network error (see "Rate limits and retries"): read the product
-back before sending again. Trendyol rejects an identical stock/price request repeated within
+back before sending again, and never resend after `writeAccepted` (see "Accepted writes"). Trendyol rejects an identical stock/price request repeated within
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
 
 ### Product create and update

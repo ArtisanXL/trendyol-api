@@ -159,6 +159,8 @@ export class ClaimsApi {
   /**
    * Creates a return claim for an order package that came without a return code. Not retried on 5xx or
    * network errors: if the error has `outcomeUnknown`, read the claims back before sending again.
+   * On `writeAccepted`, do not send it again: find the claim with {@link getClaims} around now, matched by
+   * `orderNumber`.
    * Stage-checked on 2026-12-07 (ADR-0008): success is HTTP 201 with `{ claimId, cargoTrackingNumber, claimItemIds }`
    * (`cargoTrackingNumber` is a JSON number there). `shipmentCompanyId` is required in practice (400
    * `create.claim.shipmentCompanyId.invalid` when missing or 0) though the docs call it optional; it is not

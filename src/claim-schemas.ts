@@ -39,8 +39,9 @@ import {
 // Customer names, the free-text notes and collection-point details are not listed, so they are dropped.
 // Actor fields of audits (`userInfoDocument`) and `requestedBy` of tickets can hold names or e-mail
 // addresses, so they are not listed either.
-// Leniency follows the one rule in schemas.ts: only `claimId`, a claim item's `id` and a claim issue reason's
-// `id` are checked. Keys of other records (order number, package and line ids) are forgiving.
+// Leniency follows the one rule in schemas.ts: only `claimId` (of a claim and of the `createClaim` answer), a
+// claim item's `id` and a claim issue reason's `id` are checked. Keys of other records (order number, package and
+// line ids) are forgiving.
 
 const ClaimReason = {
   name: forgivingString,
@@ -153,9 +154,12 @@ export const TrendyolCompensationTicketPage = z.pipe(
 );
 export type TrendyolCompensationTicketPage = z.infer<typeof TrendyolCompensationTicketPage>;
 
-/** Answer of `createClaim`. The docs type `cargoTrackingNumber` as int64 but show a string; both become a string. */
+/**
+ * Answer of `createClaim`. The docs type `cargoTrackingNumber` as int64 but show a string; both become a string.
+ * `claimId` is an identity field (#101): a broken one throws with `writeAccepted: true`.
+ */
 export const TrendyolCreatedClaim = z.object({
-  claimId: forgivingId,
+  claimId: identity(anyId),
   cargoTrackingNumber: forgivingId,
   claimItemIds: forgivingIdList,
 });

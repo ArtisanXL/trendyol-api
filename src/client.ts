@@ -419,7 +419,10 @@ export class TrendyolClient {
     if (response.mode === "none") return undefined as Out;
     if (response.mode === "raw") return response.parse(payload);
     const parsed = response.schema.safeParse(payload);
-    if (!parsed.success) throw new TrendyolMalformedResponseError();
+    // The transport hands over only a 2xx payload: an unreadable write answer is an accepted write (ADR-0002).
+    if (!parsed.success) {
+      throw new TrendyolMalformedResponseError({ writeAccepted: declaration.kind === "write" });
+    }
     if (this.#onForgivenField) {
       // Only declarations parse with a schema, so `declaration.path` is the unresolved template here.
       reportForgivenValues(

@@ -32,7 +32,10 @@ export type ResponseMode<Out> =
   | { readonly mode: "none" }
   | { readonly mode: "raw"; readonly parse: (payload: unknown) => Out };
 
-/** Parses the payload with `schema`; a payload it rejects throws `TrendyolMalformedResponseError`. */
+/**
+ * Parses the payload with `schema`; a payload it rejects throws `TrendyolMalformedResponseError`, with
+ * `writeAccepted: true` when the endpoint's kind is `write` (an accepted write, ADR-0002).
+ */
 export const json = <Out>(schema: z.ZodMiniType<Out>): ResponseMode<Out> => ({
   mode: "json",
   schema,
@@ -42,8 +45,9 @@ export const json = <Out>(schema: z.ZodMiniType<Out>): ResponseMode<Out> => ({
 export const noBody: ResponseMode<void> = { mode: "none" };
 
 /**
- * Escape hatch: `parse` receives the payload untouched and owns its failure behaviour. Use it only where a
- * malformed body must not throw, such as a split result after the write already happened (ADR-0003).
+ * Escape hatch: `parse` receives the payload untouched and owns its failure behaviour. Use it only for answers
+ * the caller does not use as the record of the write, where the method's documentation sends the caller to a
+ * read for the outcome, such as a split result (`parseSplitResult`, then the order stream; ADR-0003).
  */
 export const raw = <Out>(parse: (payload: unknown) => Out): ResponseMode<Out> => ({
   mode: "raw",
@@ -78,7 +82,10 @@ interface EndpointBase<P extends string, Out> {
 }
 
 export interface EndpointSpec<P extends string, Out> extends EndpointBase<P, Out> {
-  /** Decides `outcomeUnknown` and nothing else today (retry stays 429-only for both kinds, ADR-0002). */
+  /**
+   * Decides `outcomeUnknown` and `writeAccepted` and nothing else today (retry stays 429-only for both kinds,
+   * ADR-0002).
+   */
   kind: EndpointKind;
   /**
    * The paging rules of a paged read; only a `read` may have them, since walking the pages of a write would
@@ -174,9 +181,9 @@ export type PagedInput<P extends string> = ParamsInput<P> & {
 
 /**
  * Calls a declared endpoint through the executor in the client's context (ADR-0010, ADR-0012). The client owns
- * everything behind it: path building, pacing (keyed by the template), the `kind` policy for `outcomeUnknown`,
- * retry on 429, error mapping and response parsing. Throws `TrendyolConfigError` for a client this copy of the
- * package did not create.
+ * everything behind it: path building, pacing (keyed by the template), the `kind` policy for `outcomeUnknown` and
+ * `writeAccepted`, retry on 429, error mapping and response parsing. Throws `TrendyolConfigError` for a client
+ * this copy of the package did not create.
  */
 export function callEndpoint<P extends string, Out>(
   client: TrendyolClient,

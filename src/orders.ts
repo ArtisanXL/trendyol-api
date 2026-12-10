@@ -119,7 +119,8 @@ export const ORDER_ENDPOINTS = {
     numeric: ["cargoTrackingNumber"],
     response: json(TrendyolCommonLabelResponse),
   }),
-  // A malformed split body must not throw: the write already happened, so `parseSplitResult` never throws.
+  // A split answer is not the caller's record of the write: the split methods send the caller to the order
+  // stream for the outcome, so `parseSplitResult` reads what it can and never throws (ADR-0003, #101).
   splitShipmentPackage: defineEndpoint({
     method: "POST",
     path: "order/sellers/{sellerId}/shipment-packages/{packageId}/split",

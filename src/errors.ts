@@ -150,22 +150,55 @@ export class TrendyolRedirectError extends TrendyolError {
 export class TrendyolResponseTooLargeError extends TrendyolError {
   override name = "TrendyolResponseTooLargeError";
   /**
-   * True for a write: the 2xx says the server may already have applied it. Reconcile by reading back.
-   * Always false for reads.
+   * True for a write (for the raw `client.get/post/...`, any verb but `GET`): the 2xx says the server may
+   * already have applied it. Always false for reads. Set together with `writeAccepted` until #109, and
+   * `writeAccepted` takes precedence: do not send the write again.
    */
   readonly outcomeUnknown: boolean;
+  /**
+   * True for a write (for the raw `client.get/post/...`, any verb but `GET`): Trendyol answered 2xx, so the
+   * write took effect (ADR-0002). Do not send it again; read it back to find it, allowing for lag. Always false
+   * for reads.
+   */
+  readonly writeAccepted: boolean;
 
-  constructor(maxBytes: number, options: { outcomeUnknown?: boolean } = {}) {
-    super("response_too_large", `Trendyol API response exceeded the ${maxBytes} byte limit`);
+  constructor(
+    maxBytes: number,
+    options: { outcomeUnknown?: boolean; writeAccepted?: boolean } = {},
+  ) {
+    const writeAccepted = options.writeAccepted ?? false;
+    super(
+      "response_too_large",
+      writeAccepted
+        ? `Trendyol accepted the write (2xx) but its answer exceeded the ${maxBytes} byte limit; do not send it again, read it back to find it.`
+        : `Trendyol API response exceeded the ${maxBytes} byte limit`,
+    );
     this.outcomeUnknown = options.outcomeUnknown ?? false;
+    this.writeAccepted = writeAccepted;
   }
 }
 
-/** A 2xx response whose body did not match the expected shape. */
+/**
+ * A 2xx response whose body did not match the expected shape. The message never names the operation, the status
+ * or the body (ADR-0005).
+ */
 export class TrendyolMalformedResponseError extends TrendyolError {
   override name = "TrendyolMalformedResponseError";
+  /**
+   * True when the answer belongs to a `write`-kind endpoint: Trendyol answered 2xx, so the write took effect
+   * even though its answer could not be read (an accepted write, ADR-0002). Do not send it again; read it back
+   * to find it, allowing for lag. Always false for reads, a POST that only reads included.
+   */
+  readonly writeAccepted: boolean;
 
-  constructor(message = "Trendyol API response did not match the expected shape") {
-    super("malformed_response", message);
+  constructor(options: { writeAccepted?: boolean } = {}) {
+    const writeAccepted = options.writeAccepted ?? false;
+    super(
+      "malformed_response",
+      writeAccepted
+        ? "Trendyol accepted the write (2xx) but its answer did not match the expected shape; do not send it again, read it back to find it."
+        : "Trendyol API response did not match the expected shape",
+    );
+    this.writeAccepted = writeAccepted;
   }
 }
