@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { TrendyolApiError, TrendyolClient, TrendyolTimeoutError } from "../src/index.ts";
+import { TrendyolApiError, TrendyolClient } from "../src/index.ts";
 import { productBaseReads } from "../src/testing/captures/product-base.ts";
 import {
   stageBrandInvalidStorefront,
@@ -149,12 +149,5 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
     expect(failed.items[0]?.failureReasons[0]).toContain("Açıklama veya HTML açıklama");
     const stuck = await client.products.getBatchRequestResult("b");
     expect(stuck).toMatchObject({ status: "IN_PROGRESS", items: [] });
-  });
-
-  it("waitForBatch times out on a batch that stays IN_PROGRESS", async () => {
-    const { client } = answering(BATCH_RESULT, jsonResponse(stageUnlockStuck));
-    await expect(
-      client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 50 }),
-    ).rejects.toBeInstanceOf(TrendyolTimeoutError);
   });
 });

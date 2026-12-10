@@ -1,3 +1,4 @@
+import { pollBatch } from "./batch-completion.ts";
 import { pollDurationRule, TrendyolBatchAccepted, TrendyolBatchResult } from "./batch-schemas.ts";
 import type { CallOptions } from "./call-options.ts";
 import {
@@ -10,7 +11,6 @@ import {
 import type { TrendyolClient } from "./client.ts";
 import { contextOf } from "./client-context.ts";
 import { callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
-import { TrendyolTimeoutError } from "./errors.ts";
 import { parseInput, positiveId, storefrontHeaders } from "./input.ts";
 import {
   type IterateOptions,
@@ -53,8 +53,6 @@ import { ENDPOINT_PACING } from "./rate-limit.ts";
 
 const DEFAULT_WAIT_INTERVAL_MS = 2000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
-/** Unchanged polls of a COMPLETED batch with missing items after which `waitForBatch` stops waiting. */
-const COMPLETED_STALE_POLLS = 5;
 
 export interface UpdateAuditsOptions {
   page?: number;
@@ -79,25 +77,6 @@ export interface WaitForBatchOptions {
   /** Gives up with `TrendyolTimeoutError` after this long. Default 120000. */
   timeoutMs?: number;
   signal?: AbortSignal;
-}
-
-/**
- * `COMPLETED` is the documented signal, but stage can answer it while `items` is still empty, so a COMPLETED
- * batch that announces `itemCount` items is only done once they are all listed (`waitForBatch` gives up on
- * that after a few unchanged polls). Stage can also answer without any top-level `status`: such a batch counts
- * as done once it lists `itemCount` items and none of them is still `IN_PROGRESS`.
- */
-function isBatchDone(result: TrendyolBatchResult): boolean {
-  const { itemCount, items } = result;
-  if (result.status !== undefined) {
-    return result.status === "COMPLETED" && (itemCount === undefined || items.length >= itemCount);
-  }
-  return (
-    itemCount !== undefined &&
-    itemCount > 0 &&
-    items.length >= itemCount &&
-    items.every((item) => item.status !== undefined && item.status !== "IN_PROGRESS")
-  );
 }
 
 // --- endpoint declarations ---------------------------------------------------
@@ -508,24 +487,11 @@ export class ProductsApi {
     const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
     parseInput(pollDurationRule, intervalMs, "intervalMs");
     parseInput(pollDurationRule, timeoutMs, "timeoutMs");
-    const { clock } = contextOf(this.#client);
-    const deadline = clock.now() + timeoutMs;
-    let stalePolls = 0;
-    let listed = -1;
-    for (;;) {
-      const result = await this.getBatchRequestResult(
-        batchRequestId,
-        options.signal ? { signal: options.signal } : {},
-      );
-      if (isBatchDone(result)) return result;
-      if (result.status === "COMPLETED") {
-        stalePolls = result.items.length === listed ? stalePolls + 1 : 0;
-        listed = result.items.length;
-        if (stalePolls >= COMPLETED_STALE_POLLS) return result;
-      }
-      if (clock.now() + intervalMs > deadline) throw new TrendyolTimeoutError(timeoutMs);
-      await clock.sleep(intervalMs, options.signal);
-    }
+    return pollBatch(
+      contextOf(this.#client).clock,
+      (signal) => this.getBatchRequestResult(batchRequestId, signal ? { signal } : {}),
+      { intervalMs, timeoutMs, signal: options.signal },
+    );
   }
 
   /**
