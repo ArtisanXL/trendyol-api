@@ -11,7 +11,13 @@ export const DEFAULT_RATE_LIMIT: RateLimit = { limit: 50, windowMs: 10_000 };
 
 class Window {
   readonly #stamps: number[] = [];
-  #last: number | undefined;
+  #last = Number.NEGATIVE_INFINITY;
+  /** The instant from which the window holds no stamp and its minimum interval has passed. */
+  #expiresAt = Number.NEGATIVE_INFINITY;
+
+  get expiresAt(): number {
+    return this.#expiresAt;
+  }
 
   waitMs(now: number, { limit, windowMs }: RateLimit, minIntervalMs: number): number {
     while (this.#stamps.length > 0 && (this.#stamps[0] as number) <= now - windowMs) {
@@ -19,13 +25,13 @@ class Window {
     }
     const windowWait =
       this.#stamps.length < limit ? 0 : (this.#stamps[0] as number) + windowMs - now;
-    const intervalWait = this.#last === undefined ? 0 : this.#last + minIntervalMs - now;
-    return Math.max(windowWait, intervalWait);
+    return Math.max(windowWait, this.#last + minIntervalMs - now);
   }
 
-  record(now: number): void {
+  record(now: number, { windowMs }: RateLimit, minIntervalMs: number): void {
     this.#stamps.push(now);
     this.#last = now;
+    this.#expiresAt = Math.max(this.#expiresAt, now + Math.max(windowMs, minIntervalMs));
   }
 }
 
@@ -36,40 +42,65 @@ export interface PacingWindow {
   minIntervalMs: number | undefined;
 }
 
-/** Sliding-window pacing, tracked separately for every key. */
+/**
+ * Sliding-window pacing, tracked separately for every key. A key's window is dropped once it has fully
+ * expired, so memory is bounded by the keys used within one window, not by every key ever paced.
+ */
 export class Pacer {
   readonly #windows = new Map<string, Window>();
   readonly #now: () => number;
   readonly #sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** No window can expire before this instant, so `#sweep` skips the scan until then. */
+  #sweepAt = Number.POSITIVE_INFINITY;
 
   constructor(now: () => number, sleep: (ms: number, signal?: AbortSignal) => Promise<void>) {
     this.#now = now;
     this.#sleep = sleep;
   }
 
+  /** How many keys hold a window. For tests. */
+  get size(): number {
+    return this.#windows.size;
+  }
+
   /**
-   * Waits until the key's sliding window has room and `minIntervalMs` has passed since its last call.
-   * Rejects with `signal.reason` as soon as `signal` aborts, mid-wait included, without taking a slot.
+   * Waits until every window has room and its `minIntervalMs` has passed, then stamps them all at the same
+   * instant. All or nothing: no window is stamped while another is still full. Rejects with `signal.reason`
+   * as soon as `signal` aborts, mid-wait included, without taking a slot in any window.
    */
-  async acquire(
-    key: string,
-    rateLimit: RateLimit,
-    minIntervalMs = 0,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    let window = this.#windows.get(key);
-    if (!window) {
-      window = new Window();
-      this.#windows.set(key, window);
-    }
+  async acquire(windows: readonly PacingWindow[], signal?: AbortSignal): Promise<void> {
     for (;;) {
+      signal?.throwIfAborted();
       const now = this.#now();
-      const wait = window.waitMs(now, rateLimit, minIntervalMs);
+      this.#sweep(now);
+      let wait = 0;
+      for (const { key, rateLimit, minIntervalMs } of windows) {
+        const window = this.#windows.get(key);
+        if (window) wait = Math.max(wait, window.waitMs(now, rateLimit, minIntervalMs ?? 0));
+      }
       if (wait <= 0) {
-        window.record(now);
+        for (const { key, rateLimit, minIntervalMs } of windows) {
+          let window = this.#windows.get(key);
+          if (!window) {
+            window = new Window();
+            this.#windows.set(key, window);
+          }
+          window.record(now, rateLimit, minIntervalMs ?? 0);
+          this.#sweepAt = Math.min(this.#sweepAt, window.expiresAt);
+        }
         return;
       }
+      // Another call may take a slot meanwhile, so every window is checked again after the sleep.
       await this.#sleep(wait, signal);
+    }
+  }
+
+  #sweep(now: number): void {
+    if (now < this.#sweepAt) return;
+    this.#sweepAt = Number.POSITIVE_INFINITY;
+    for (const [key, window] of this.#windows) {
+      if (window.expiresAt <= now) this.#windows.delete(key);
+      else this.#sweepAt = Math.min(this.#sweepAt, window.expiresAt);
     }
   }
 }
@@ -124,9 +155,22 @@ export const GROUP_WINDOW_MS: Readonly<Partial<Record<PacingGroup, number>>> = {
 /** Marker for `RequestOptions.pacing`: no service group, the per-endpoint default window applies. */
 export const ENDPOINT_PACING = "per-endpoint" as const;
 export type EndpointPacing = typeof ENDPOINT_PACING;
+/** How one call is paced: by one group, by several, or by the per-endpoint default window. */
+export type PacingChoice = PacingGroup | readonly PacingGroup[] | EndpointPacing;
 
 export function isPacingGroup(value: unknown): value is PacingGroup {
   return typeof value === "string" && Object.hasOwn(PACING_GROUPS, value);
+}
+
+/**
+ * Throws `TrendyolConfigError` on a group missing from `PACING_GROUPS`. The only unknown-group check;
+ * `option` names the option that held the group, when there is one.
+ */
+export function assertPacingGroup(value: unknown, option?: string): asserts value is PacingGroup {
+  if (!isPacingGroup(value)) {
+    const where = option === undefined ? "" : ` in \`${option}\``;
+    throw new TrendyolConfigError(`Unknown pacing group \`${String(value)}\`${where}`);
+  }
 }
 
 /** Client option: the listing tier and per-group overrides (`false` turns one group's pacing off). */
@@ -156,13 +200,52 @@ export function resolvePacingLimit(
   options: PacingOptions | undefined,
 ): RateLimit | undefined {
   const group: unknown = spec.group;
-  if (!isPacingGroup(group)) {
-    throw new TrendyolConfigError(`Unknown pacing group \`${String(group)}\``);
-  }
+  assertPacingGroup(group);
   const windowMs = GROUP_WINDOW_MS[group] ?? PACING_WINDOW_MS;
   const override = options?.groups?.[group];
   if (override === false) return undefined;
   if (override) return { limit: override.limit, windowMs: override.windowMs ?? windowMs };
   const limit = PACING_GROUPS[group][options?.tier ?? DEFAULT_PACING_TIER];
   return limit === null ? undefined : { limit, windowMs };
+}
+
+/** The client's pacing settings that window assembly depends on. */
+export interface PacingConfig {
+  /** The default per-endpoint window, or `false` when pacing is off. */
+  rateLimit: RateLimit | false;
+  pacing?: PacingOptions | undefined;
+}
+
+/**
+ * The windows one call must pass through. No group (or `ENDPOINT_PACING`) means the default per-endpoint
+ * window under `key`; otherwise one window per group that is not switched off, keyed by the group name.
+ * `minIntervalMs` applies to the first window only. Unknown groups throw, even when pacing is off.
+ */
+export function pacingWindows(
+  key: string,
+  pacing: PacingChoice | undefined,
+  minIntervalMs: number | undefined,
+  config: PacingConfig,
+): PacingWindow[] {
+  const groups =
+    pacing === undefined || pacing === ENDPOINT_PACING
+      ? undefined
+      : Array.isArray(pacing)
+        ? (pacing as readonly unknown[])
+        : [pacing];
+  for (const group of groups ?? []) assertPacingGroup(group);
+  if (!config.rateLimit) return [];
+  if (!groups) return [{ key, rateLimit: config.rateLimit, minIntervalMs }];
+  const windows: PacingWindow[] = [];
+  for (const group of groups as readonly PacingGroup[]) {
+    const rateLimit = resolvePacingLimit({ group }, config.pacing);
+    if (rateLimit) {
+      windows.push({
+        key: group,
+        rateLimit,
+        minIntervalMs: windows.length === 0 ? minIntervalMs : undefined,
+      });
+    }
+  }
+  return windows;
 }

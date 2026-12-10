@@ -84,9 +84,9 @@ and in a call's `pacing` at request time, even with `rateLimit: false`. The grou
 Behaviour change (#46): a `webhooks` override without `windowMs` now uses 10 seconds, where it used to fall
 back to one minute. Pass `windowMs: 60_000` to keep the old window.
 
-Retries. A `429` is retried up to `maxRetries` times, waiting for `Retry-After` when present and using
-exponential backoff with jitter otherwise (capped at 30 seconds). When retries run out,
-`TrendyolRateLimitError` is thrown. Nothing else is retried.
+Retries. A `429` is retried up to `maxRetries` times, waiting `Retry-After` seconds when it is a whole
+number and using exponential backoff with jitter otherwise. Either wait is capped at 30 seconds. When
+retries run out, `TrendyolRateLimitError` is thrown. Nothing else is retried.
 
 Writes (anything but `GET`, the buybox `POST` included) follow ADR-0002: `{ retry: false }` on a call turns
 off even the `429` retry. A timeout or network failure on a write sets `outcomeUnknown: true` on the error,
