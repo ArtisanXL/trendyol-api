@@ -39,6 +39,8 @@ All request input is checked by one module, `src/input.ts` (ADR-0003): combinato
 | `getSettlements`, `getOtherFinancials`   | 15 days    | yes                                 |
 | `getCompensationTickets`, `getQuestions` | none       | none                                |
 
+**Page tokens.** Only the reads that use page tokens (`getApproved`, `getUnapproved`, `getApprovedInventoryAndPrice`) accept a `nextPageToken`, our own rule: every other paged read (claims, compensation tickets, finance, brands, attribute values, questions) refuses one with `TrendyolRequestError`, also as the `nextPageToken` of an iteration's `start` cursor. It used to be dropped silently.
+
 **Storefront and language headers.** One rule checks `storefrontCode` and `acceptLanguage`: a non-blank value of plain characters (letters, digits, space and `,;=.*_-`), sent as `storefrontcode` and `Accept-Language` (`getAddresses` and `createBrand` used to spell the first `storeFrontCode`; header names are case-insensitive). Endpoint limits on top: `getAddresses` takes two uppercase letters, `createBrand` 2 to 8 ASCII letters (default `TR`). The catalog reads and `getUpdateAudits` take any plain value; Trendyol answers 400 for a storefront it does not serve.
 
 ## Rate-limit groups

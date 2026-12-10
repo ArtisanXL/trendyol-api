@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { TrendyolMalformedResponseError, TrendyolRequestError } from "../src/index.ts";
+import {
+  TrendyolConfigError,
+  TrendyolMalformedResponseError,
+  TrendyolRequestError,
+} from "../src/index.ts";
 import {
   iterateStream,
   type PagedContent,
   type PageRequest,
   pagedListing,
+  resolvePagingRules,
 } from "../src/pagination.ts";
 
 type Envelope = { totalPages?: number; size?: number; nextPageToken?: string };
@@ -179,6 +184,145 @@ describe("pagedListing paging rules", () => {
       { page: 0, size: 500 },
       { page: 1, size: 500 },
     ]);
+  });
+});
+
+describe("call options across pages", () => {
+  it("passes signal and retry to every page load, but not size, maxPages or start", async () => {
+    const seen: unknown[] = [];
+    const listing = pagedListing(async (_request, options) => {
+      seen.push(options);
+      return { content: items(1), totalPages: 2 };
+    });
+    const signal = new AbortController().signal;
+
+    await collect(
+      listing.iterate({ size: 1, maxPages: 5, start: { page: 0 }, signal, retry: false }),
+    );
+    await listing.get({ page: 0, size: 1 }, { retry: false });
+
+    expect(seen).toEqual([{ signal, retry: false }, { signal, retry: false }, { retry: false }]);
+  });
+
+  it("passes no options when none are given", async () => {
+    const seen: unknown[] = [];
+    const listing = pagedListing(async (_request, options) => {
+      seen.push(options);
+      return { content: [] };
+    });
+
+    await collect(listing.iterate());
+
+    expect(seen).toEqual([{}]);
+  });
+
+  it("stops a paged iteration between pages once the signal aborts", async () => {
+    let loads = 0;
+    const listing = pagedListing(async () => {
+      loads++;
+      return { content: items(1), totalPages: 5 };
+    });
+    const controller = new AbortController();
+    const reason = new Error("caller gave up");
+    const iterator = listing.iterate({ size: 1, signal: controller.signal });
+
+    const first = await iterator.next();
+    controller.abort(reason);
+
+    expect(first.value?.nextCursor).toEqual({ page: 1 });
+    await expect(iterator.next()).rejects.toBe(reason);
+    expect(loads).toBe(1);
+  });
+
+  it("reports an input error before an aborted signal", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("caller gave up"));
+    const listing = pagedListing(async () => ({ content: [] }));
+
+    await expect(
+      collect(listing.iterate({ size: 101, signal: controller.signal })),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+  });
+
+  it("stops a stream between pages once the signal aborts", async () => {
+    const cursors: (string | undefined)[] = [];
+    const seen: unknown[] = [];
+    const fetchPage = async (cursor: string | undefined, options: unknown) => {
+      cursors.push(cursor);
+      seen.push(options);
+      return { content: [1], hasMore: true, nextCursor: `c${cursors.length}` };
+    };
+    const controller = new AbortController();
+    const reason = new Error("caller gave up");
+    const iterator = iterateStream(fetchPage, {
+      signal: controller.signal,
+      retry: false,
+      maxPages: 9,
+    });
+
+    await iterator.next();
+    controller.abort(reason);
+
+    await expect(iterator.next()).rejects.toBe(reason);
+    expect(cursors).toEqual([undefined]);
+    expect(seen).toEqual([{ signal: controller.signal, retry: false }]);
+  });
+});
+
+describe("page tokens on an endpoint without them", () => {
+  const rules = { maxSize: 100, pageTokens: false };
+
+  it("refuses a page token in a request or a start cursor", async () => {
+    let loads = 0;
+    const listing = pagedListing(async () => {
+      loads++;
+      return { content: [] };
+    }, rules);
+
+    await expect(listing.get({ page: 0, size: 10, nextPageToken: "t" })).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    await expect(
+      collect(listing.iterate({ start: { page: 1, nextPageToken: "t" } })),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+    expect(loads).toBe(0);
+  });
+});
+
+describe("resolvePagingRules", () => {
+  it("fills the defaults and freezes a copy", () => {
+    const allowedSizes = [500, 1000];
+    const rules = resolvePagingRules({ maxSize: 1000, allowedSizes, defaultSize: 500 });
+
+    allowedSizes.push(2000);
+
+    expect(rules).toEqual({
+      maxSize: 1000,
+      allowedSizes: [500, 1000],
+      defaultSize: 500,
+      pageTokens: true,
+      echoesSize: true,
+    });
+    expect(Object.isFrozen(rules)).toBe(true);
+    expect(Object.isFrozen(rules.allowedSizes)).toBe(true);
+    expect(resolvePagingRules()).toEqual({
+      maxSize: 100,
+      defaultSize: 100,
+      pageTokens: true,
+      echoesSize: true,
+    });
+  });
+
+  it.each([
+    ["maxSize below 1", { maxSize: 0 }],
+    ["a fractional maxSize", { maxSize: 1.5 }],
+    ["defaultSize above maxSize", { maxSize: 10, defaultSize: 11 }],
+    ["defaultSize below 1", { defaultSize: 0 }],
+    ["an allowed size above maxSize", { maxSize: 10, allowedSizes: [5, 20], defaultSize: 5 }],
+    ["an allowed size below 1", { allowedSizes: [0, 100] }],
+    ["defaultSize outside allowedSizes", { maxSize: 100, allowedSizes: [50], defaultSize: 100 }],
+  ])("refuses %s", (_name, rules) => {
+    expect(() => resolvePagingRules(rules)).toThrow(TrendyolConfigError);
   });
 });
 

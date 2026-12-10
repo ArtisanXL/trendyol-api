@@ -6,7 +6,15 @@ import {
 } from "./claim-extras-schemas.ts";
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
+import {
+  type CallOptions,
+  callEndpoint,
+  defineEndpoint,
+  json,
+  noBody,
+  pagedReads,
+  type WriteOptions,
+} from "./endpoint.ts";
 import {
   blob,
   boolean,
@@ -27,32 +35,13 @@ import {
   trimmedId,
 } from "./input.ts";
 import { TrendyolClaimPage } from "./order-schemas.ts";
-import {
-  type IterateOptions,
-  type PagedPages,
-  type PageRequest,
-  type PageResult,
-  type PagingRules,
-  pagedListing,
-} from "./pagination.ts";
+import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 
 export const CLAIMS_MAX_SIZE = 200;
 
-const CLAIMS_PAGING: PagingRules = {
-  maxSize: CLAIMS_MAX_SIZE,
-  pageTokens: false,
-  echoesSize: false, // the response `size` is the item count of the page
-};
-
 /** The documentation says 200 in one place and 100 in another; an empty account accepted both and more. */
 export const COMPENSATION_TICKETS_MAX_SIZE = 200;
-
-const COMPENSATION_TICKETS_PAGING: PagingRules = {
-  maxSize: COMPENSATION_TICKETS_MAX_SIZE,
-  pageTokens: false,
-  echoesSize: false, // the response carries no page size
-};
 
 /** Documented limit of a claim issue description. */
 export const CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH = 500;
@@ -98,6 +87,11 @@ const GET_CLAIMS = defineEndpoint({
   // Trendyol documents no service group for the claims listing: the per-endpoint window is intentional.
   pacing: ENDPOINT_PACING,
   response: json(TrendyolClaimPage),
+  paging: {
+    maxSize: CLAIMS_MAX_SIZE,
+    pageTokens: false,
+    echoesSize: false, // the response `size` is the item count of the page
+  },
 });
 const GET_CLAIM_ITEM_AUDITS = defineEndpoint({
   method: "GET",
@@ -120,6 +114,11 @@ const GET_COMPENSATION_TICKETS = defineEndpoint({
   kind: "read",
   pacing: ENDPOINT_PACING,
   response: json(TrendyolCompensationTicketPage),
+  paging: {
+    maxSize: COMPENSATION_TICKETS_MAX_SIZE,
+    pageTokens: false,
+    echoesSize: false, // the response carries no page size
+  },
 });
 const CREATE_CLAIM = defineEndpoint({
   method: "POST",
@@ -218,8 +217,12 @@ export class ClaimsApi {
     this.#client = client;
   }
 
-  async getClaims(query: ClaimsQuery, request: PageRequest): Promise<TrendyolClaimPage> {
-    return this.#listing(query).get(request);
+  async getClaims(
+    query: ClaimsQuery,
+    request: PageRequest,
+    options?: CallOptions,
+  ): Promise<TrendyolClaimPage> {
+    return this.#listing(query).get(request, options);
   }
 
   async *iterateClaims(
@@ -244,8 +247,9 @@ export class ClaimsApi {
   async getCompensationTickets(
     query: CompensationTicketsQuery,
     request: PageRequest,
+    options?: CallOptions,
   ): Promise<TrendyolCompensationTicketPage> {
-    return this.#compensationListing(query).get(request);
+    return this.#compensationListing(query).get(request, options);
   }
 
   async *iterateCompensationTickets(
@@ -360,13 +364,7 @@ export class ClaimsApi {
     query: CompensationTicketsQuery,
   ): PagedPages<TrendyolCompensationTicketPage> {
     const { startDate, endDate } = parseInput(compensationWindow, query, "query");
-    return pagedListing(
-      ({ page, size }) =>
-        callEndpoint(this.#client, GET_COMPENSATION_TICKETS, {
-          query: { startDate, endDate, page, size },
-        }),
-      COMPENSATION_TICKETS_PAGING,
-    );
+    return pagedReads(this.#client, GET_COMPENSATION_TICKETS, { query: { startDate, endDate } });
   }
 
   #listing(query: ClaimsQuery): PagedPages<TrendyolClaimPage> {
@@ -376,12 +374,8 @@ export class ClaimsApi {
       "query",
     );
     const { claimItemStatus } = parseInput(claimsQueryRule, query, "query");
-    return pagedListing(
-      ({ page, size }) =>
-        callEndpoint(this.#client, GET_CLAIMS, {
-          query: { startDate, endDate, claimItemStatus, page, size },
-        }),
-      CLAIMS_PAGING,
-    );
+    return pagedReads(this.#client, GET_CLAIMS, {
+      query: { startDate, endDate, claimItemStatus },
+    });
   }
 }

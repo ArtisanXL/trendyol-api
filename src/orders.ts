@@ -1,5 +1,13 @@
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, raw, type WriteOptions } from "./endpoint.ts";
+import {
+  type CallOptions,
+  callEndpoint,
+  defineEndpoint,
+  json,
+  noBody,
+  raw,
+  type WriteOptions,
+} from "./endpoint.ts";
 import {
   boolean,
   dateWindow,
@@ -342,7 +350,48 @@ export class OrdersApi {
 
   async getPackagesStream(
     query: OrderStreamQuery & { nextCursor?: string },
+    options?: CallOptions,
   ): Promise<TrendyolOrderStreamPage> {
+    const { lastModifiedStartDate, lastModifiedEndDate, size, nextCursor, packageItemStatuses } =
+      this.#streamQuery(query);
+    return callEndpoint(
+      this.#client,
+      GET_PACKAGES_STREAM,
+      {
+        query: {
+          lastModifiedStartDate,
+          lastModifiedEndDate,
+          size,
+          nextCursor,
+          packageItemStatuses: packageItemStatuses?.length
+            ? packageItemStatuses.join(",")
+            : undefined,
+        },
+      },
+      options,
+    );
+  }
+
+  /**
+   * Walks the stream. A stored `nextCursor` only resumes with the same query. `signal` and `retry` reach every
+   * page; an aborted signal rejects with its reason before the next page.
+   */
+  async *iteratePackagesStream(
+    query: OrderStreamQuery,
+    options: StreamIterateOptions = {},
+  ): AsyncGenerator<StreamResult<TrendyolOrderStreamPage>> {
+    const size = query.size ?? ORDER_STREAM_MAX_SIZE;
+    // Checked once before any page, so an input error wins over an aborted signal (each page checks again).
+    this.#streamQuery({ ...query, size });
+    yield* iterateStream(
+      (nextCursor, callOptions) =>
+        this.getPackagesStream({ ...query, size, ...(nextCursor && { nextCursor }) }, callOptions),
+      options,
+    );
+  }
+
+  /** Checks a stream query (window, size, cursor, statuses) before any request. */
+  #streamQuery(query: OrderStreamQuery & { nextCursor?: string }) {
     const { packageItemStatuses, size, nextCursor } = query;
     const { lastModifiedStartDate, lastModifiedEndDate } = parseInput(
       dateWindow({
@@ -363,30 +412,7 @@ export class OrdersApi {
       { size, nextCursor, packageItemStatuses },
       "query",
     );
-
-    return callEndpoint(this.#client, GET_PACKAGES_STREAM, {
-      query: {
-        lastModifiedStartDate,
-        lastModifiedEndDate,
-        size,
-        nextCursor,
-        packageItemStatuses: packageItemStatuses?.length
-          ? packageItemStatuses.join(",")
-          : undefined,
-      },
-    });
-  }
-
-  /** Walks the stream. A stored `nextCursor` only resumes with the same query. */
-  iteratePackagesStream(
-    query: OrderStreamQuery,
-    options: StreamIterateOptions = {},
-  ): AsyncGenerator<StreamResult<TrendyolOrderStreamPage>> {
-    const size = query.size ?? ORDER_STREAM_MAX_SIZE;
-    return iterateStream(
-      (nextCursor) => this.getPackagesStream({ ...query, size, ...(nextCursor && { nextCursor }) }),
-      options,
-    );
+    return { lastModifiedStartDate, lastModifiedEndDate, size, nextCursor, packageItemStatuses };
   }
 
   /**
