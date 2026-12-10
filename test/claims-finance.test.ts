@@ -50,6 +50,37 @@ describe("claims", () => {
     });
   });
 
+  it("keeps the cargo tracking link and sender number, and drops what the docs do not list", async () => {
+    const { client } = setup([
+      json({
+        content: [
+          {
+            claimId: "c1",
+            cargoTrackingNumber: 7260,
+            cargoTrackingLink: "https://tracking.example/?id=1",
+            cargoSenderNumber: "8106459254413",
+            deci: 3,
+          },
+          { claimId: "c2" },
+        ],
+      }),
+    ]);
+
+    const page = await client.claims.getClaims(
+      { claimItemStatus: "Created" },
+      { page: 0, size: 50 },
+    );
+
+    expect(page.content[0]).toMatchObject({
+      cargoTrackingNumber: "7260",
+      cargoTrackingLink: "https://tracking.example/?id=1",
+      cargoSenderNumber: "8106459254413",
+    });
+    expect(page.content[0]).not.toHaveProperty("deci");
+    expect(page.content[1]?.cargoTrackingLink).toBeUndefined();
+    expect(page.content[1]?.cargoSenderNumber).toBeUndefined();
+  });
+
   it("allows a status scan without dates", async () => {
     const { client, urls } = setup([json({ content: [] })]);
 
