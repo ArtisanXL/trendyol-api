@@ -223,6 +223,21 @@ describe("architecture", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("keeps the fake Trendyol's route table independent of the endpoint declarations", () => {
+    // ADR-0011: a route table derived from the declarations would agree with them by construction. The fake
+    // may reach neither `endpoint.ts` nor any module that declares an endpoint (which includes `client.ts`).
+    const reached = [...reachableFrom(srcPath("testing/fake-trendyol.ts"), readAbsolute)];
+    expect(reached).toContain(srcPath("testing/fake-routes.ts"));
+    const declaring = reached
+      .filter(
+        (file) =>
+          file === srcPath("endpoint.ts") ||
+          /\bdefineEndpoint\(/.test(stripNonCode(readAbsolute(file))),
+      )
+      .map((file) => relative(ROOT, file));
+    expect(declaring).toEqual([]);
+  });
+
   it.each(["index.ts", "stage.ts"])(
     "keeps the captures and the testing entry out of everything %s reaches",
     (entry) => {
