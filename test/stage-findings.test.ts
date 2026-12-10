@@ -34,7 +34,7 @@ import {
   stageError,
   status,
 } from "../src/testing.ts";
-import { PNG_BYTES } from "./fixtures/order-writes.ts";
+import { PNG_BYTES } from "./fixtures/orders.writes.ts";
 
 // Stage answers of 2026-12-07 (issues #37, #38, #39), replayed through the real methods. The library does
 // not enforce any of these server rules (ADR-0003): the calls in the table and the createClaim loop reach the

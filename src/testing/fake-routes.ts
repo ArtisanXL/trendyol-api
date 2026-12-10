@@ -1,6 +1,6 @@
 // The fake Trendyol's own route table, written by hand from Trendyol's API documentation (ADR-0011). It must
 // never import or derive from the endpoint declarations: a table generated from them would agree with them by
-// construction and could never catch a wrong method or path. `test/fake-trendyol-coverage.test.ts` checks that
+// construction and could never catch a wrong method or path. `test/fake-routes.test.ts` checks that
 // every declaration has a route here, and `test/architecture.test.ts` that nothing here reaches an endpoint
 // module.
 

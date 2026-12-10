@@ -19,7 +19,7 @@ import {
   orderError,
   PDF_BYTES,
   PNG_BYTES,
-} from "./fixtures/order-writes.ts";
+} from "./fixtures/orders.writes.ts";
 
 const BASE = "https://apigw.trendyol.com/integration";
 const PKG = `${BASE}/order/sellers/12345/shipment-packages/777`;

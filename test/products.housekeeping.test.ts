@@ -31,7 +31,7 @@ import {
   stageError,
   status,
 } from "../src/testing.ts";
-import { batchAccepted } from "./fixtures/product-writes.ts";
+import { batchAccepted } from "./fixtures/products.writes.ts";
 
 const DELETE = "DELETE /product/sellers/{sellerId}/products";
 const ARCHIVE = "PUT /product/sellers/{sellerId}/products/archive-state";

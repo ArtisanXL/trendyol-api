@@ -141,7 +141,7 @@ const readAbsolute = (file: string) => readFileSync(file, "utf8");
  */
 const FAKE_OWN_TESTS = new Set([
   "fake-trendyol.test.ts",
-  "fake-trendyol-coverage.test.ts",
+  "fake-routes.test.ts",
   "virtual-clock.test.ts",
 ]);
 const HYGIENE_ALLOWED = new Map<string, string>();
