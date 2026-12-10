@@ -37,13 +37,14 @@ The changelog and version numbers are generated from commit messages, so this pr
 
 | Type                                       | Effect on the release        | Changelog section                  |
 | ------------------------------------------ | ---------------------------- | ---------------------------------- |
-| `feat`                                     | minor bump (while below 1.0) | Features                           |
+| `feat`                                     | patch bump (while below 1.0) | Features                           |
 | `fix`                                      | patch bump                   | Bug Fixes                          |
 | `perf`, `revert`, `deps`                   | patch bump                   | Performance, Reverts, Dependencies |
 | `docs`                                     | no bump                      | Documentation                      |
 | `refactor`, `test`, `build`, `ci`, `chore` | no bump                      | hidden                             |
 
-Mark breaking changes with `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer.
+Mark breaking changes with `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer. While below 1.0, a breaking
+change is a minor bump and nothing else is, so a `^0.x.0` range picks up every non-breaking release.
 
 Before opening a PR, run `pnpm verify` and add or update tests for changed behaviour.
 
