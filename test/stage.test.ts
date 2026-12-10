@@ -214,7 +214,7 @@ describe("createTestOrder", () => {
   });
 
   it("surfaces a 401 from a missing sellerID as TrendyolUnauthorizedError", async () => {
-    const { stage } = answering(CREATE_TEST_ORDER, status(401, missingSellerError));
+    const { stage } = answering(CREATE_TEST_ORDER, stageError(missingSellerError, { status: 401 }));
     await expect(stage.createTestOrder(createTestOrderInput() as never)).rejects.toThrow(
       TrendyolUnauthorizedError,
     );
