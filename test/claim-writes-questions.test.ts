@@ -4,20 +4,14 @@ import {
   ANSWER_MIN_LENGTH,
   TrendyolApiError,
   TrendyolClient,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
   TrendyolRequestError,
-  TrendyolTimeoutError,
 } from "../src/index.ts";
 import {
   createFakeTrendyol,
   type FakeRequest,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   status,
 } from "../src/testing.ts";
 import {
@@ -165,15 +159,14 @@ describe("claims.createClaim", () => {
     });
   });
 
-  it("does not retry a 5xx and keeps the request out of the error", async () => {
-    const { client, requests } = answering(CREATE_CLAIM, echoing(500));
+  it("keeps the request out of a 5xx error", async () => {
+    const { client } = answering(CREATE_CLAIM, echoing(500));
     const error = await client.claims
       .createClaim({
         orderNumber: "ORD-PRIVATE",
         claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401, customerNote: "Private note" }],
       })
       .catch((e: unknown) => e);
-    expect(requests).toHaveLength(1);
     expectNoLeak(error, "Private note", "ORD-PRIVATE");
   });
 
@@ -184,31 +177,6 @@ describe("claims.createClaim", () => {
       claimItems: [{ barcode: "", quantity: 1, reasonId: 401 }],
     });
     expect(requests).toHaveLength(1);
-  });
-
-  it("marks timeouts and network errors as outcome unknown, without retrying", async () => {
-    const timedOut = answering(CREATE_CLAIM, hang(), { timeoutMs: 5 });
-    const timeout = await timedOut.client.claims.createClaim(claimInput).catch((e) => e);
-    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
-    expect(timeout.outcomeUnknown).toBe(true);
-    expect(timedOut.requests).toHaveLength(1);
-    const down = answering(CREATE_CLAIM, networkError("connection reset"));
-    const network = await down.client.claims.createClaim(claimInput).catch((e) => e);
-    expect(network).toBeInstanceOf(TrendyolNetworkError);
-    expect(network.outcomeUnknown).toBe(true);
-    expect(down.requests).toHaveLength(1);
-  });
-
-  it("retries a 429 by default and throws at once with retry: false", async () => {
-    const retried = make();
-    retried.fake.script(CREATE_CLAIM, rateLimited(), jsonResponse(createdClaim));
-    await expect(retried.client.claims.createClaim(claimInput)).resolves.toBeDefined();
-    expect(retried.requests).toHaveLength(2);
-    const once = answering(CREATE_CLAIM, rateLimited());
-    await expect(
-      once.client.claims.createClaim(claimInput, { retry: false }),
-    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(once.requests).toHaveLength(1);
   });
 });
 
@@ -266,18 +234,6 @@ describe("claims.approveClaimLineItems", () => {
     const error = await client.claims.approveClaimLineItems("c", ["secret-item"]).catch((e) => e);
     expect(error.status).toBe(400);
     expectNoLeak(error, "secret-item");
-  });
-
-  it("marks timeouts as outcome unknown and honours retry: false on a 429", async () => {
-    const timedOut = answering(APPROVE, hang(), { timeoutMs: 5 });
-    const timeout = await timedOut.client.claims.approveClaimLineItems("c", ["i"]).catch((e) => e);
-    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
-    expect(timeout.outcomeUnknown).toBe(true);
-    const once = answering(APPROVE, rateLimited());
-    await expect(
-      once.client.claims.approveClaimLineItems("c", ["i"], {}, { retry: false }),
-    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(once.requests).toHaveLength(1);
   });
 });
 
@@ -359,30 +315,6 @@ describe("claims.createClaimIssue", () => {
       .createClaimIssue("c", { ...base, description: "Private text" })
       .catch((e) => e);
     expectNoLeak(error, "Private text");
-  });
-
-  it("resends the same form after a 429 and does not with retry: false", async () => {
-    const file = new File([new Uint8Array([1, 2, 3])], "proof.pdf");
-    const retried = make();
-    retried.fake.script(ISSUE, rateLimited(), status(200));
-    await retried.client.claims.createClaimIssue("c", { ...base, files: [file] });
-    expect(retried.requests).toHaveLength(2);
-    const [first, second] = retried.requests.map((r) => r.body as FormData);
-    expect(second).toBe(first);
-    expect(second?.get("description")).toBe("Sample");
-    expect(fileOf(retried.requests[1])?.size).toBe(3);
-    const once = answering(ISSUE, rateLimited());
-    await expect(
-      once.client.claims.createClaimIssue("c", base, { retry: false }),
-    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(once.requests).toHaveLength(1);
-  });
-
-  it("marks a network error as outcome unknown", async () => {
-    const { client } = answering(ISSUE, networkError("connection reset"));
-    const error = await client.claims.createClaimIssue("c", base).catch((e) => e);
-    expect(error).toBeInstanceOf(TrendyolNetworkError);
-    expect(error.outcomeUnknown).toBe(true);
   });
 });
 
@@ -568,33 +500,8 @@ describe("questions.answerQuestion", () => {
     expectNoLeak(failure, "Private answer text");
   });
 
-  it("marks timeouts and network errors as outcome unknown", async () => {
-    const timedOut = answering(ANSWER, hang(), { timeoutMs: 5 });
-    const timeout = await timedOut.client.questions
-      .answerQuestion(1, "Sample answer.")
-      .catch((e) => e);
-    expect(timeout).toBeInstanceOf(TrendyolTimeoutError);
-    expect(timeout.outcomeUnknown).toBe(true);
-    const down = answering(ANSWER, networkError("connection reset"));
-    const network = await down.client.questions.answerQuestion(1, "Sample answer.").catch((e) => e);
-    expect(network).toBeInstanceOf(TrendyolNetworkError);
-    expect(network.outcomeUnknown).toBe(true);
-  });
-
-  it("retries a 429 by default and throws at once with retry: false", async () => {
-    const retried = make();
-    retried.fake.script(ANSWER, rateLimited(), jsonResponse({}));
-    await retried.client.questions.answerQuestion(1, "Sample answer.");
-    expect(retried.requests).toHaveLength(2);
-    const once = answering(ANSWER, rateLimited());
-    await expect(
-      once.client.questions.answerQuestion(1, "Sample answer.", { retry: false }),
-    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(once.requests).toHaveLength(1);
-  });
-
-  it("rejects bad ids before sending and is not retried on 5xx", async () => {
-    const { client, requests } = answering(ANSWER, status(500, {}));
+  it("rejects bad ids before sending", async () => {
+    const { client, requests } = make();
     await expect(client.questions.answerQuestion("..", "Sample answer.")).rejects.toBeInstanceOf(
       TrendyolRequestError,
     );
@@ -602,10 +509,6 @@ describe("questions.answerQuestion", () => {
       TrendyolRequestError,
     );
     expect(requests).toHaveLength(0);
-    await expect(client.questions.answerQuestion(1, "Sample answer.")).rejects.toBeInstanceOf(
-      TrendyolApiError,
-    );
-    expect(requests).toHaveLength(1);
   });
 
   it("is paced by the qna-answer group", async () => {

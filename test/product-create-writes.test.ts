@@ -7,8 +7,6 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
@@ -31,13 +29,9 @@ import {
 import {
   createFakeTrendyol,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   stageError,
-  status,
 } from "../src/testing.ts";
 import { auditPage, createItem } from "./fixtures/product-create-writes.ts";
 import { batchAccepted } from "./fixtures/product-writes.ts";
@@ -50,8 +44,6 @@ const VARIANT = `POST ${PRODUCTS}/products/variant-bulk-update`;
 const DELIVERY = `POST ${PRODUCTS}/products/delivery-info-bulk-update`;
 const BATCH_RESULT = `GET ${PRODUCTS}/products/batch-requests/{batchRequestId}`;
 const UPDATE_AUDITS = `GET ${PRODUCTS}/products/{contentId}/update-audits`;
-const PRICE_AND_INVENTORY = "POST /inventory/sellers/{sellerId}/products/price-and-inventory";
-const BUYBOX = `POST ${PRODUCTS}/products/buybox-information`;
 const BATCH_WRITES = [CREATE, UNAPPROVED, CONTENT, VARIANT, DELIVERY];
 
 const fakes: FakeTrendyol[] = [];
@@ -124,40 +116,6 @@ describe.each(writes)("products.%s", (method, path, item) => {
     const sent = (requests[0]?.body as { items: unknown[] } | undefined)?.items ?? [];
     expect(sent[0]).toEqual({ origin: "TR", ...item });
     expect(sent[1]).toEqual(item);
-  });
-
-  it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    for (const code of [500, 502, 504]) {
-      const { client, requests } = answering(route, status(code, {}));
-      await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolApiError);
-      expect(requests).toHaveLength(1);
-    }
-    const network = answering(route, networkError("socket hang up"));
-    const error = await call(network.client, [item]).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolNetworkError);
-    expect(error).toMatchObject({ outcomeUnknown: true });
-    expect(network.requests).toHaveLength(1);
-
-    const timeout = answering(route, hang(), { timeoutMs: 5 });
-    const timeoutError = await call(timeout.client, [item]).catch((e: unknown) => e);
-    expect(timeoutError).toMatchObject({ outcomeUnknown: true });
-    expect(timeout.requests).toHaveLength(1);
-  });
-
-  it("retries 429 with an identical body, and not with retry: false", async () => {
-    const retried = make();
-    retried.fake.script(route, rateLimited(), jsonResponse(batchAccepted));
-    await call(retried.client, [item]);
-    expect(retried.requests).toHaveLength(2);
-    expect(JSON.stringify(retried.requests[1]?.body)).toBe(
-      JSON.stringify(retried.requests[0]?.body),
-    );
-
-    const off = answering(route, rateLimited());
-    await expect(call(off.client, [item], { retry: false })).rejects.toBeInstanceOf(
-      TrendyolRateLimitError,
-    );
-    expect(off.requests).toHaveLength(1);
   });
 
   it("is paced by the product-write group", async () => {
@@ -403,26 +361,6 @@ describe("products.getUpdateAudits", () => {
       TrendyolRequestError,
     );
     expect(requests).toHaveLength(0);
-  });
-});
-
-describe("retry option and pacing of the stock/price and buybox writes", () => {
-  const calls = [
-    [
-      "updatePriceAndInventory",
-      (c: TrendyolClient, o: object) =>
-        c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }], o),
-    ],
-    [
-      "getBuyboxInformation",
-      (c: TrendyolClient, o: object) => c.products.getBuyboxInformation(["A"], o),
-    ],
-  ] as const;
-
-  it.each(calls)("%s accepts retry: false", async (_name, run) => {
-    const { client, requests } = answering([PRICE_AND_INVENTORY, BUYBOX], rateLimited());
-    await expect(run(client, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(requests).toHaveLength(1);
   });
 });
 

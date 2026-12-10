@@ -47,8 +47,3 @@ export const buyboxResponse = {
     { barcode: "B", buyboxOrder: null, buyboxPrice: null },
   ],
 };
-
-/** The 400 body Trendyol sends for a request over a hard limit (shape from the product endpoints' 400). */
-export const limitError = {
-  errors: [{ key: "some.limit.error", message: "Limit exceeded", errorCode: "" }],
-};
