@@ -3,8 +3,8 @@ import type { CallOptions } from "./call-options.ts";
 import {
   BRAND_STOREFRONT,
   brandForm,
-  brandInput,
   type CreateBrandInput,
+  parseBrandInput,
   TrendyolCreatedBrand,
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
@@ -362,7 +362,7 @@ export class ProductsApi {
     input: CreateBrandInput,
     options: CreateBrandOptions = {},
   ): Promise<TrendyolCreatedBrand> {
-    const brand = brandInput(input);
+    const brand = parseBrandInput(input);
     const headers = storefrontHeaders(
       { storefrontCode: options.storefrontCode ?? "TR" },
       BRAND_STOREFRONT,

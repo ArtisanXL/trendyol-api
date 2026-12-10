@@ -170,7 +170,7 @@ const statusRule = object({
   params: optional(stringMap),
 });
 
-export function statusBody(input: UpdateTestOrderStatusInput) {
+export function testOrderStatusBody(input: UpdateTestOrderStatusInput) {
   const { lines, status, params } = parseInput(statusRule, input, "input");
   return { lines, status, params };
 }

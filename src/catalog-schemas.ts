@@ -110,7 +110,7 @@ const brandRule = object({
   ),
 });
 
-export function brandInput(input: CreateBrandInput) {
+export function parseBrandInput(input: CreateBrandInput) {
   return parseInput(brandRule, input, "input");
 }
 
@@ -130,11 +130,14 @@ function imageKindOf(head: Uint8Array): { type: string; ext: string } | undefine
   return isWebp ? { type: "image/webp", ext: "webp" } : undefined;
 }
 
-/** The multipart body of `createBrand`, from an input `brandInput` already checked. */
+/**
+ * The multipart body of `createBrand`, from an input `parseBrandInput` already checked. Kept apart from the
+ * check so the storefront header is checked between the two, as before: input first, then header, then image types.
+ */
 export async function brandForm({
   name,
   images,
-}: ReturnType<typeof brandInput>): Promise<FormData> {
+}: ReturnType<typeof parseBrandInput>): Promise<FormData> {
   const form = new FormData();
   form.append("name", name);
   for (const [index, file] of images.entries()) {

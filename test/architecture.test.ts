@@ -18,7 +18,8 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
  * - `client.ts`: the executor. Exactly one `safeParse` (the `json` mode) and one `response.parse(` (the `raw`
  *   escape hatch hands the payload to the declaration's function).
  * - `order-schemas.ts`: `parseSplitResult` never throws because the split write already happened; it is
- *   wired in as `raw(parseSplitResult)`.
+ *   wired in as `raw(parseSplitResult)`. Only its two `safeParse` calls (the body and each id) are allowed,
+ *   and both sit inside the split-result block, so the rest of the module stays covered.
  */
 const ALLOWED_CALLERS = new Set(["client.ts", "order-schemas.ts"]);
 
@@ -316,6 +317,16 @@ describe("architecture", () => {
       (name) => !ALLOWED_CALLERS.has(name) && schemaCalls(read(name)).length > 0,
     );
     expect(offenders).toEqual([]);
+  });
+
+  it("calls schema parse methods in order-schemas.ts only to read a split result", () => {
+    const code = stripNonCode(read("order-schemas.ts"));
+    const start = code.indexOf("function idOf(");
+    const end = code.indexOf("\n}\n", code.indexOf("export function parseSplitResult("));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(schemaCalls(code.slice(start, end))).toEqual(["safeParse", "safeParse"]);
+    expect(schemaCalls(code.slice(0, start) + code.slice(end))).toEqual([]);
   });
 
   it("has exactly one safeParse and one raw parse hook in client.ts", () => {

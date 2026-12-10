@@ -113,7 +113,8 @@ const CompensationItem = z.object({
 
 /**
  * Trendyol sends statuses its documentation does not list, so `currentState` is a plain string. The
- * documentation types `totalItemsAmount` as a string; a numeric string becomes a number.
+ * documentation types `totalItemsAmount` as a string; a numeric string becomes a number, anything else
+ * (including a blank string) becomes undefined.
  */
 export const TrendyolCompensationTicket = z.object({
   orderNumber: lenient(id),
@@ -123,7 +124,11 @@ export const TrendyolCompensationTicket = z.object({
   createDate: lenient(z.number()),
   currentState: lenient(z.string()),
   stateMessage: lenient(z.string()),
-  totalItemsAmount: forgivingNumeric,
+  // The pipe keeps the key required in the output type (`number | undefined`), as it was before.
+  totalItemsAmount: z.pipe(
+    forgivingNumeric,
+    z.transform((value) => value),
+  ),
   itemDetails: listOf(CompensationItem),
 });
 export type TrendyolCompensationTicket = z.infer<typeof TrendyolCompensationTicket>;

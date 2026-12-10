@@ -204,6 +204,7 @@ describe("compensation tickets", () => {
           { orderNumber: "2", totalItemsAmount: 7 },
           { orderNumber: "3", totalItemsAmount: true },
           { orderNumber: "4", totalItemsAmount: { value: 1 } },
+          { orderNumber: "5", totalItemsAmount: " " },
         ],
       }),
     );
@@ -213,6 +214,7 @@ describe("compensation tickets", () => {
     expect(page.content.map((ticket) => ticket.totalItemsAmount)).toEqual([
       12.5,
       7,
+      undefined,
       undefined,
       undefined,
     ]);

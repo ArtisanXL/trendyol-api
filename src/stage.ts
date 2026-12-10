@@ -13,8 +13,8 @@ import { STAGE_ENDPOINTS } from "./stage-endpoints.ts";
 import {
   type CreateTestOrderInput,
   createTestOrderBody,
-  statusBody,
   type TrendyolTestOrderCreated,
+  testOrderStatusBody,
   type UpdateTestOrderStatusInput,
 } from "./stage-schemas.ts";
 
@@ -86,7 +86,7 @@ export class StageApi {
     options: CallOptions = {},
   ): Promise<void> {
     const packageIdNumber = parseInput(looseId, packageId, "packageId");
-    const body = statusBody(input);
+    const body = testOrderStatusBody(input);
     await callEndpoint(
       this.#client,
       STAGE_ENDPOINTS.updateTestOrderStatus,
