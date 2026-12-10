@@ -76,6 +76,7 @@ export {
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
+  writeOutcome,
 } from "./errors.ts";
 export type { FinanceApi } from "./finance.ts";
 export type {

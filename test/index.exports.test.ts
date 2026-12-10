@@ -70,6 +70,7 @@ const SURFACE: Record<Subpath, { values: readonly string[]; types: readonly stri
       "UNSUPPLIED_REASON_IDS",
       "WEBHOOK_AUTHENTICATION_TYPES",
       "orderDateToUtc",
+      "writeOutcome",
     ],
     types: [
       "AlternativeDeliveryInput",
@@ -367,6 +368,7 @@ describe("a consumer of the built package", () => {
       "",
       'export const reasons: Equal<ForgivenField["reason"], "wrong-type" | "dropped-object" | "dropped-entry"> = true;',
       'export const forgivenKeys: Equal<keyof ForgivenField, "operation" | "path" | "reason" | "count"> = true;',
+      'export const outcomes: Equal<ReturnType<typeof writeOutcome>, "accepted" | "unknown" | "rejected"> = true;',
       'export const onForgivenField: TrendyolClientOptions["onForgivenField"] = (field: ForgivenField): void => {',
       "  field.count satisfies number;",
       "};",
