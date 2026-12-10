@@ -22,13 +22,13 @@ import { paymentOrderPages } from "./testing/captures/payment-orders.ts";
 import { stageTestOrderCaptures as stageTestOrders } from "./testing/captures/stage-test-orders.ts";
 import type { CapturedPages, Wire } from "./testing/captures/types.ts";
 
+export type { StageTestOrderCaptures } from "./testing/captures/stage-test-orders.ts";
+export type { CapturedPages, CapturedPagesFor, StageCapture } from "./testing/captures/types.ts";
 export {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,
 } from "./virtual-clock.ts";
-export type { StageTestOrderCaptures } from "./testing/captures/stage-test-orders.ts";
-export type { CapturedPages, CapturedPagesFor, StageCapture } from "./testing/captures/types.ts";
 
 /** `settlements` (Sale, Return) and `otherfinancials` (Stoppage, DeductionInvoices, ...) windows, keyed by transaction type. */
 export const financeCaptures = financeWindows;
