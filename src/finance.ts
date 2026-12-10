@@ -2,28 +2,18 @@ import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
 import { contextOf } from "./client-context.ts";
 import { defineEndpoint, json, pagedReads } from "./endpoint.ts";
-import { TrendyolRequestError } from "./errors.ts";
 import {
+  type FinancialQuery,
+  financialQuery,
+  type OtherFinancialQuery,
+  type SettlementTransactionType,
   TrendyolCargoInvoicePage,
   TrendyolFinancialPage,
   TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
-import {
-  dateWindow,
-  lookbackOf,
-  nonEmptyString,
-  optional,
-  parseInput,
-  pattern,
-  pipe,
-  refine,
-  string,
-  trimmedId,
-} from "./input.ts";
+import { lookbackOf, parseInput, trimmedId } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-
-export const FINANCE_MAX_WINDOW_DAYS = 15;
 
 /**
  * Trendyol documents no service group for the finance reads: the per-endpoint window is intentional.
@@ -71,67 +61,6 @@ export const FINANCE_ENDPOINTS = {
     },
   }),
 } as const;
-
-export type SettlementTransactionType =
-  | "Sale"
-  | "Return"
-  | "Discount"
-  | "DiscountCancel"
-  | "Coupon"
-  | "CouponCancel"
-  | "ProvisionPositive"
-  | "ProvisionNegative"
-  | "ManualRefund"
-  | "ManualRefundCancel"
-  | "TyDiscount"
-  | "TyDiscountCancel"
-  | "TyCoupon"
-  | "TyCouponCancel"
-  | "SellerRevenuePositive"
-  | "SellerRevenueNegative"
-  | "CommissionPositive"
-  | "CommissionNegative"
-  | "SellerRevenuePositiveCancel"
-  | "SellerRevenueNegativeCancel"
-  | "CommissionPositiveCancel"
-  | "CommissionNegativeCancel"
-  | "DeliveryFee"
-  | "DeliveryFeeCancel"
-  | "PayByLink";
-
-export type OtherFinancialTransactionType =
-  | "Stoppage"
-  | "CashAdvance"
-  | "WireTransfer"
-  | "IncomingTransfer"
-  | "ReturnInvoice"
-  | "CommissionAgreementInvoice"
-  | "PaymentOrder"
-  | "DeductionInvoices"
-  | "FinancialItem";
-
-/** Only valid together with `transactionType: "DeductionInvoices"`. */
-export type OtherFinancialTransactionSubType = "PlatformServiceFee";
-
-/**
- * One of `startDate` + `endDate` (epoch milliseconds by transaction date, at most 15 days apart),
- * `paymentDate` or `paymentOrderId` is required. `paymentDate` and `paymentOrderId` need no date window;
- * when a window is given as well it must obey the same limits. The filters combine as AND.
- */
-export interface FinancialQuery<T extends string> {
-  transactionType: T;
-  startDate?: number;
-  endDate?: number;
-  /** `yyyy-MM-dd` (Europe/Istanbul): filters by payout/due date instead of transaction date. */
-  paymentDate?: string;
-  /** The `id` of a payment order from `getPaymentOrders`. */
-  paymentOrderId?: string | number;
-}
-
-export interface OtherFinancialQuery extends FinancialQuery<OtherFinancialTransactionType> {
-  /** Narrows platform fees. Live, Trendyol accepted it but did not narrow the rows. */
-  transactionSubType?: OtherFinancialTransactionSubType;
-}
 
 /** Accounting reads (`finance/che`). */
 export class FinanceApi {
@@ -214,46 +143,8 @@ export class FinanceApi {
     endpoint: "getSettlements" | "getOtherFinancials",
     query: FinancialQuery<string> & { transactionSubType?: string },
   ): PagedPages<TrendyolFinancialPage> {
-    const { transactionType, paymentDate, transactionSubType } = query;
-    parseInput(nonEmptyString(), transactionType, "transactionType");
-    const paymentOrderId = parseInput(
-      optional(paymentOrderIdRule),
-      query.paymentOrderId,
-      "paymentOrderId",
-    );
-    parseInput(optional(isoDate), paymentDate, "paymentDate");
-    const { startDate, endDate } = parseInput(
-      dateWindow({
-        maxDays: FINANCE_MAX_WINDOW_DAYS,
-        lookback: lookbackOf(contextOf(this.#client)),
-      }),
-      query,
-      "query",
-    );
-    if (startDate === undefined && paymentDate === undefined && paymentOrderId === undefined) {
-      throw new TrendyolRequestError(
-        "give `startDate` and `endDate`, or `paymentDate`, or `paymentOrderId`",
-      );
-    }
-    if (transactionSubType !== undefined) {
-      if (endpoint !== "getOtherFinancials" || transactionType !== "DeductionInvoices") {
-        throw new TrendyolRequestError(
-          '`transactionSubType` is only valid with `transactionType: "DeductionInvoices"` on other financials',
-        );
-      }
-      if (transactionSubType !== "PlatformServiceFee") {
-        throw new TrendyolRequestError('`transactionSubType` must be "PlatformServiceFee"');
-      }
-    }
     return pagedReads(this.#client, FINANCE_ENDPOINTS[endpoint], {
-      query: {
-        transactionType,
-        transactionSubType,
-        startDate,
-        endDate,
-        paymentDate,
-        paymentOrderId,
-      },
+      query: financialQuery(endpoint, query, lookbackOf(contextOf(this.#client))),
     });
   }
 
@@ -264,14 +155,3 @@ export class FinanceApi {
     });
   }
 }
-
-const paymentOrderIdRule = pipe(trimmedId, pattern(/^[1-9]\d*$/, "a positive integer id"));
-
-const isoDate = refine(string(), (value) => {
-  const date = new Date(`${value}T00:00:00Z`);
-  const valid =
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(date.getTime()) &&
-    date.toISOString().startsWith(value);
-  return valid ? undefined : "must be a real date as yyyy-MM-dd";
-});

@@ -3,7 +3,7 @@
 // the empty write bodies, the error `key`s and messages, the `null`s. Changed: webhook ids are pseudonymized,
 // callback URLs and usernames are placeholders, all timestamps, error `timestamp` values (microseconds) included, are shifted back by exactly 104 weeks.
 
-import type { TrendyolWebhook } from "../../seller-schemas.ts";
+import type { TrendyolWebhook } from "../../webhook-schemas.ts";
 import type { Wire } from "./types.ts";
 
 const webhookListCaptureRaw = [

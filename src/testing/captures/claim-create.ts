@@ -1,7 +1,7 @@
 // Sanitized capture of the Trendyol stage answer to createClaim (2026-12-03, through a stage forwarder; the
 // forwarder host is not recorded). The three ids are pseudonymized.
 
-import type { TrendyolCreatedClaim } from "../../claim-write-schemas.ts";
+import type { TrendyolCreatedClaim } from "../../claim-schemas.ts";
 import type { Wire } from "./types.ts";
 
 const createClaimCaptureRaw = {

@@ -1,5 +1,10 @@
+// Product: the read shapes (approved and unapproved content, inventory, product base, buybox, update audits)
+// and the input rules and body builders of every product write.
 import * as z from "zod/mini";
 import {
+  boolean,
+  finite,
+  integer,
   list,
   nullish,
   object,
@@ -7,11 +12,134 @@ import {
   parseInput,
   positiveId,
   type Rule,
+  refine,
   string,
   text,
   unknown,
 } from "./input.ts";
-import { anyId, lenient, listOf } from "./schemas.ts";
+import { anyId, lenient, listOf, pagedOf } from "./schemas.ts";
+
+// --- reads -------------------------------------------------------------------
+
+const Attribute = z.object({
+  attributeId: z.optional(z.int()),
+  attributeName: z.optional(z.string()),
+  attributeValueId: lenient(z.int()),
+  attributeValue: z.optional(z.string()),
+});
+
+export const TrendyolVariant = z.object({
+  variantId: z.optional(z.int()),
+  barcode: z.string().check(z.minLength(1)),
+  stockCode: lenient(z.string()),
+  vatRate: z.number(),
+  onSale: z.boolean(),
+  archived: z.boolean(),
+  locked: z.boolean(),
+  blacklisted: z.boolean(),
+  price: z.object({ salePrice: z.number(), listPrice: z.number() }),
+  stock: z.object({ quantity: z.int() }),
+  attributes: z.optional(z.array(Attribute)),
+});
+export type TrendyolVariant = z.infer<typeof TrendyolVariant>;
+
+export const TrendyolContent = z.object({
+  contentId: z.int(),
+  productMainId: z.string().check(z.minLength(1)),
+  title: z.string(),
+  description: lenient(z.string()),
+  brand: z.object({ id: z.optional(z.int()), name: z.string() }),
+  category: z.object({ id: z.optional(z.int()), name: z.string() }),
+  images: z.array(z.object({ url: z.string() })),
+  attributes: z.optional(z.array(Attribute)),
+  creationDate: z.optional(z.number()),
+  lastModifiedDate: z.optional(z.number()),
+  variants: z.array(TrendyolVariant),
+});
+export type TrendyolContent = z.infer<typeof TrendyolContent>;
+
+// Unapproved contents are still in review, so anything but the variant barcode may be absent or null.
+export const TrendyolUnapprovedVariant = z.object({
+  barcode: z.string().check(z.minLength(1)),
+  stockCode: lenient(z.string()),
+  vatRate: lenient(z.number()),
+  onSale: lenient(z.boolean()),
+  archived: lenient(z.boolean()),
+  locked: lenient(z.boolean()),
+  blacklisted: lenient(z.boolean()),
+  price: lenient(z.object({ salePrice: lenient(z.number()), listPrice: lenient(z.number()) })),
+  stock: lenient(z.object({ quantity: lenient(z.int()) })),
+});
+export type TrendyolUnapprovedVariant = z.infer<typeof TrendyolUnapprovedVariant>;
+
+export const TrendyolUnapprovedContent = z.object({
+  contentId: lenient(z.int()),
+  productMainId: lenient(z.string()),
+  title: lenient(z.string()),
+  description: lenient(z.string()),
+  brand: lenient(z.object({ id: lenient(z.int()), name: lenient(z.string()) })),
+  category: lenient(z.object({ id: lenient(z.int()), name: lenient(z.string()) })),
+  images: lenient(z.array(z.object({ url: lenient(z.string()) }))),
+  creationDate: lenient(z.number()),
+  lastModifiedDate: lenient(z.number()),
+  variants: listOf(TrendyolUnapprovedVariant),
+});
+export type TrendyolUnapprovedContent = z.infer<typeof TrendyolUnapprovedContent>;
+
+export const TrendyolInventoryVariant = z.object({
+  variantId: z.optional(z.int()),
+  barcode: z.string().check(z.minLength(1)),
+  stockCode: lenient(z.string()),
+  quantity: z.int(),
+  salePrice: z.number(),
+  listPrice: z.number(),
+});
+export type TrendyolInventoryVariant = z.infer<typeof TrendyolInventoryVariant>;
+
+// One malformed variant must not fail the whole page: it is dropped and counted in `skippedVariants`.
+export const TrendyolInventoryItem = z.pipe(
+  z.object({
+    contentId: z.int(),
+    productMainId: z.string().check(z.minLength(1)),
+    variants: z.array(z.catch(z.nullable(TrendyolInventoryVariant), null)),
+  }),
+  z.transform(({ variants, ...item }) => {
+    const valid = variants.filter((v): v is TrendyolInventoryVariant => v !== null);
+    return { ...item, variants: valid, skippedVariants: variants.length - valid.length };
+  }),
+);
+export type TrendyolInventoryItem = z.infer<typeof TrendyolInventoryItem>;
+
+export const TrendyolContentPage = pagedOf(TrendyolContent);
+export type TrendyolContentPage = z.infer<typeof TrendyolContentPage>;
+
+export const TrendyolUnapprovedContentPage = pagedOf(TrendyolUnapprovedContent);
+export type TrendyolUnapprovedContentPage = z.infer<typeof TrendyolUnapprovedContentPage>;
+
+export const TrendyolInventoryPage = pagedOf(TrendyolInventoryItem);
+export type TrendyolInventoryPage = z.infer<typeof TrendyolInventoryPage>;
+
+export const TrendyolProductBase = z.object({
+  barcode: z.string().check(z.minLength(1)),
+  approved: lenient(z.boolean()),
+  approvedDate: lenient(z.number()),
+  archived: lenient(z.boolean()),
+  listingId: lenient(z.string()),
+  contentId: lenient(z.int()),
+});
+export type TrendyolProductBase = z.infer<typeof TrendyolProductBase>;
+
+export const TrendyolBuyboxInfo = z.object({
+  barcode: z.string().check(z.minLength(1)),
+  buyboxOrder: lenient(z.number()),
+  buyboxPrice: lenient(z.number()),
+  hasMultipleSeller: lenient(z.boolean()),
+});
+export type TrendyolBuyboxInfo = z.infer<typeof TrendyolBuyboxInfo>;
+
+export const TrendyolBuyboxResponse = z.object({ buyboxInfo: listOf(TrendyolBuyboxInfo) });
+
+// --- writes ------------------------------------------------------------------
 
 /** Documented cap on `items[]` of every product write body. */
 export const PRODUCT_WRITE_MAX_ITEMS = 1000;
@@ -300,3 +428,84 @@ export const TrendyolUpdateAuditPage = z.object({
   content: listOf(TrendyolUpdateAudit),
 });
 export type TrendyolUpdateAuditPage = z.infer<typeof TrendyolUpdateAuditPage>;
+
+/** Our own conservative cap: the docs state none, and the old regime allowed 100 deletions per request. */
+export const DELETE_PRODUCTS_MAX_ITEMS = 100;
+/** Our own cap: the docs state none for unlock; it mirrors the other product writes. */
+export const UNLOCK_PRODUCTS_MAX_ITEMS = PRODUCT_WRITE_MAX_ITEMS;
+/** Documented cap of `archiveProducts`. */
+export const ARCHIVE_PRODUCTS_MAX_ITEMS = PRODUCT_WRITE_MAX_ITEMS;
+
+export interface BarcodeItem {
+  barcode: string;
+}
+
+export interface ArchiveItem {
+  barcode: string;
+  archived: boolean;
+}
+
+const barcodeItem = object({ barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }) });
+const archiveItem = object({
+  barcode: text({ max: PRODUCT_BARCODE_MAX_LENGTH }),
+  archived: boolean,
+});
+
+export function barcodeItemsBody(items: unknown, max: number) {
+  return { items: parseInput(list(barcodeItem, { min: 1, max }), items, "items") };
+}
+
+export function archiveBody(items: unknown) {
+  return {
+    items: parseInput(
+      list(archiveItem, { min: 1, max: ARCHIVE_PRODUCTS_MAX_ITEMS }),
+      items,
+      "items",
+    ),
+  };
+}
+
+/** Documented stock cap of one product (see `docs/endpoints.md`). */
+export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
+
+/** One stock/price change. Send only the fields you want to change. */
+export interface PriceAndInventoryItem {
+  barcode: string;
+  /** Whole units, at most 20,000. */
+  quantity?: number;
+  salePrice?: number;
+  listPrice?: number;
+}
+
+const barcodeRule = text();
+
+/** A barcode used as a path segment: not `.` or `..`. */
+export const plainBarcode = refine(barcodeRule, (value) =>
+  value === "." || value === ".." ? "must be a plain barcode" : undefined,
+);
+
+const priceAndInventoryRule = list(
+  object({
+    barcode: barcodeRule,
+    quantity: optional(integer({ max: PRICE_INVENTORY_MAX_QUANTITY })),
+    salePrice: optional(finite()),
+    listPrice: optional(finite()),
+  }),
+  { max: PRODUCT_WRITE_MAX_ITEMS },
+);
+
+/** At most 1000 items (the endpoint page states it); an empty list is accepted, as no minimum is documented. */
+export function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
+  return { items: parseInput(priceAndInventoryRule, items, "items") };
+}
+
+/** Documented cap of `getBuyboxInformation` (Trendyol answers 400 beyond it). */
+export const BUYBOX_MAX_BARCODES = 10;
+
+export const buyboxBarcodesRule = list(barcodeRule, { max: BUYBOX_MAX_BARCODES });
+
+/** The paging options of `getUpdateAudits`. */
+export const updateAuditsPagingRule = object({
+  page: optional(integer({ min: 0 })),
+  size: optional(integer({ min: 0 })),
+});

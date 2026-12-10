@@ -1,34 +1,29 @@
 import type { CallOptions } from "./call-options.ts";
-import type { TrendyolClaimIssueReason, TrendyolClaimItemAudit } from "./claim-extras-schemas.ts";
 import {
+  approveClaimLineItemsBody,
+  type ClaimsQuery,
+  type CompensationTicketsQuery,
+  type CreateClaimInput,
+  type CreateClaimIssueInput,
+  claimIdRule,
+  claimIssueForm,
+  claimsQueryRule,
+  claimsWindow,
+  compensationWindow,
+  createClaimBody,
+  plainIdRule,
+  type TrendyolClaimIssueReason,
   TrendyolClaimIssueReasons,
+  type TrendyolClaimItemAudit,
   TrendyolClaimItemAudits,
+  TrendyolClaimPage,
   TrendyolCompensationTicketPage,
-} from "./claim-extras-schemas.ts";
-import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
+  TrendyolCreatedClaim,
+} from "./claim-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { contextOf } from "./client-context.ts";
 import { callEndpoint, defineEndpoint, json, noBody, pagedReads } from "./endpoint.ts";
-import {
-  blob,
-  boolean,
-  dateWindow,
-  integer,
-  list,
-  lookbackOf,
-  nonEmptyString,
-  nullish,
-  object,
-  optional,
-  parseInput,
-  positiveId,
-  refine,
-  string,
-  stringMap,
-  text,
-  trimmedId,
-} from "./input.ts";
-import { TrendyolClaimPage } from "./order-schemas.ts";
+import { lookbackOf, parseInput } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 
@@ -36,40 +31,6 @@ export const CLAIMS_MAX_SIZE = 200;
 
 /** The documentation says 200 in one place and 100 in another; an empty account accepted both and more. */
 export const COMPENSATION_TICKETS_MAX_SIZE = 200;
-
-/** Documented limit of a claim issue description. */
-export const CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH = 500;
-/** Documented size limit of one claim issue attachment. */
-export const CLAIM_ISSUE_FILE_MAX_BYTES = 5 * 1024 * 1024;
-
-export interface CreateClaimItem {
-  barcode: string;
-  /** Positive whole number of units to return. */
-  quantity: number;
-  /** Trendyol's return reason id. The docs suggest 401 ("Vazgectim"); the full list is undocumented. */
-  reasonId: number;
-  customerNote?: string;
-}
-
-export interface CreateClaimInput {
-  orderNumber: string;
-  claimItems: readonly CreateClaimItem[];
-  customerId?: number;
-  excludeListing?: boolean;
-  forcePackageCreation?: boolean;
-  shipmentCompanyId?: number;
-}
-
-export interface CreateClaimIssueInput {
-  /** An id from {@link ClaimsApi.getClaimIssueReasons}. */
-  claimIssueReasonId: number;
-  /** The `id`s of the claim items to dispute. */
-  claimItemIds: readonly (string | number)[];
-  /** At most 500 characters, counted in UTF-16 units. */
-  description: string;
-  /** Attachments, each at most 5 MB. A `File` keeps its name; a plain `Blob` is sent as "file". */
-  files?: readonly Blob[];
-}
 
 /** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const CLAIM_ENDPOINTS = {
@@ -135,73 +96,6 @@ export const CLAIM_ENDPOINTS = {
     response: noBody,
   }),
 } as const;
-
-const claimIdRule = text();
-
-/** A claim item id used as a path segment: not `.` or `..`. */
-const plainIdRule = refine(trimmedId, (value) =>
-  value === "." || value === ".." ? "must be a plain id" : undefined,
-);
-
-/** Compensation tickets document no span or look-back limit. */
-const compensationWindow = dateWindow();
-const claimsQueryRule = object({ claimItemStatus: nullish(nonEmptyString()) });
-
-const claimBodyRule = object({
-  orderNumber: string(),
-  claimItems: list(
-    object({
-      barcode: string(),
-      quantity: positiveId,
-      reasonId: integer(),
-      customerNote: optional(string()),
-    }),
-    { min: 1 },
-  ),
-  customerId: optional(integer()),
-  excludeListing: optional(boolean),
-  forcePackageCreation: optional(boolean),
-  shipmentCompanyId: optional(integer()),
-});
-
-const claimIssueRule = object({
-  claimIssueReasonId: integer(),
-  claimItemIds: list(
-    refine(trimmedId, (value) => (value.includes(",") ? "must not contain a comma" : undefined)),
-    { min: 1 },
-  ),
-  description: refine(string(), (value) =>
-    value.length > CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH
-      ? `must be at most ${CLAIM_ISSUE_DESCRIPTION_MAX_LENGTH} characters (UTF-16 units)`
-      : undefined,
-  ),
-  files: optional(
-    list(
-      refine(blob, (file) =>
-        file.size > CLAIM_ISSUE_FILE_MAX_BYTES
-          ? `must be at most ${CLAIM_ISSUE_FILE_MAX_BYTES / (1024 * 1024)} MB`
-          : undefined,
-      ),
-    ),
-  ),
-});
-
-export interface CompensationTicketsQuery {
-  /** Epoch milliseconds; give both or neither. No span or look-back limit is documented, so none is checked. */
-  startDate?: number;
-  endDate?: number;
-}
-
-export interface ClaimsQuery {
-  /**
-   * Epoch milliseconds; give both or neither. Trendyol's documentation contradicts itself on whether
-   * the dates mean creation or modification, so also scan by `claimItemStatus` to catch every claim.
-   */
-  startDate?: number;
-  endDate?: number;
-  /** A claim item status such as "WaitingInAction". Trendyol may send statuses it does not document. */
-  claimItemStatus?: string;
-}
 
 /** Return claims. Delivered packages that were returned stay `Delivered` in orders; only claims show it. */
 export class ClaimsApi {
@@ -276,7 +170,7 @@ export class ClaimsApi {
     input: CreateClaimInput,
     options: CallOptions = {},
   ): Promise<TrendyolCreatedClaim> {
-    const body = parseInput(claimBodyRule, input, "input");
+    const body = createClaimBody(input);
     return callEndpoint(this.#client, CLAIM_ENDPOINTS.createClaim, { body }, options);
   }
 
@@ -299,16 +193,11 @@ export class ClaimsApi {
     options: CallOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
-    const claimLineItemIdList = parseInput(
-      list(trimmedId, { min: 1 }),
-      claimLineItemIds,
-      "claimLineItemIds",
-    );
-    parseInput(stringMap, params, "params");
+    const body = approveClaimLineItemsBody(claimLineItemIds, params);
     await callEndpoint(
       this.#client,
       CLAIM_ENDPOINTS.approveClaimLineItems,
-      { params: { claimId: segment }, body: { claimLineItemIdList, params } },
+      { params: { claimId: segment }, body },
       options,
     );
   }
@@ -335,20 +224,7 @@ export class ClaimsApi {
     options: CallOptions = {},
   ): Promise<void> {
     const segment = parseInput(claimIdRule, claimId, "claimId");
-    const {
-      claimIssueReasonId,
-      claimItemIds: ids,
-      description,
-      files = [],
-    } = parseInput(claimIssueRule, input, "input");
-    const form = new FormData();
-    form.append("claimIssueReasonId", String(claimIssueReasonId));
-    form.append("claimItemIdList", ids.join(","));
-    form.append("description", description);
-    for (const file of files) {
-      // Stage accepts the part named `files` and answers 400 for `files[]` (docs/endpoints.md, Claims).
-      form.append("files", file, file instanceof File ? file.name : "file");
-    }
+    const form = claimIssueForm(input);
     await callEndpoint(
       this.#client,
       CLAIM_ENDPOINTS.createClaimIssue,
@@ -368,7 +244,7 @@ export class ClaimsApi {
 
   #listing(query: ClaimsQuery): PagedPages<TrendyolClaimPage> {
     const { startDate, endDate } = parseInput(
-      dateWindow({ lookback: lookbackOf(contextOf(this.#client)) }),
+      claimsWindow(lookbackOf(contextOf(this.#client))),
       query,
       "query",
     );

@@ -1,8 +1,9 @@
 import type * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
-import { parseInput, pattern, positiveId } from "./input.ts";
+import { parseInput, positiveId } from "./input.ts";
 import {
+  countryCodeRule,
   type TrendyolCountry,
   TrendyolCountryList,
   type TrendyolLocalizedLocation,
@@ -13,8 +14,6 @@ import {
   TrendyolNeighborhoodList,
 } from "./location-schemas.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-
-const COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/;
 
 const read = <const P extends string, Out>(path: P, schema: z.ZodMiniType<Out>) =>
   defineEndpoint({
@@ -49,8 +48,6 @@ export const LOCATION_ENDPOINTS = {
     TrendyolLocationList,
   ),
 } as const;
-
-const countryCodeRule = pattern(COUNTRY_CODE_PATTERN, "two uppercase letters, like AE");
 
 /** Address reference data (countries, cities, districts, neighborhoods). Public data, no seller specifics. */
 export class LocationApi {

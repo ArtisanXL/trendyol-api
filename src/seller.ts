@@ -1,14 +1,13 @@
-import * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
-import { type HeaderLimit, storefrontHeaders } from "./input.ts";
+import { storefrontHeaders } from "./input.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { TrendyolSellerAddresses, type TrendyolWebhook } from "./seller-schemas.ts";
-
-const ADDRESSES_STOREFRONT: HeaderLimit = {
-  pattern: /^[A-Z]{2}$/,
-  expectation: "two uppercase letters, like TR",
-};
+import {
+  ADDRESSES_STOREFRONT,
+  type TrendyolSellerAddresses,
+  TrendyolSellerAddressesBody,
+} from "./seller-schemas.ts";
+import type { TrendyolWebhook } from "./webhook-schemas.ts";
 
 /** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const SELLER_ENDPOINTS = {
@@ -19,12 +18,7 @@ export const SELLER_ENDPOINTS = {
     // Trendyol documents no service group for this read: the per-endpoint window is intentional.
     pacing: ENDPOINT_PACING,
     // An empty or `null` body (no addresses) reads as an empty result, not as a malformed response.
-    response: json(
-      z.pipe(
-        z.transform((payload) => payload ?? undefined),
-        z.prefault(TrendyolSellerAddresses, {}),
-      ),
-    ),
+    response: json(TrendyolSellerAddressesBody),
   }),
 } as const;
 

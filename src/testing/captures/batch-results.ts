@@ -6,7 +6,8 @@
 // failure text. Changed: batch ids and barcodes are pseudonymized, the supplier id is 1111, and every
 // timestamp is shifted back by exactly 104 weeks.
 
-import type { TrendyolBatchResult, TrendyolBuyboxResponse } from "../../product-write-schemas.ts";
+import type { TrendyolBatchResult } from "../../batch-schemas.ts";
+import type { TrendyolBuyboxResponse } from "../../product-schemas.ts";
 import type { CapturedPagesFor, Wire } from "./types.ts";
 
 const batchResultCapturesRaw = [

@@ -8,23 +8,28 @@ import type { TrendyolClient } from "./client.ts";
 import { tryContextOf } from "./client-context.ts";
 import { callEndpoint } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
-import {
-  boolean,
-  finite,
-  list,
-  looseId,
-  object,
-  oneOf,
-  optional,
-  parseInput,
-  positiveId,
-  stringMap,
-  text,
-} from "./input.ts";
+import { looseId, parseInput } from "./input.ts";
 import { STAGE_ENDPOINTS } from "./stage-endpoints.ts";
-import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+import {
+  type CreateTestOrderInput,
+  createTestOrderBody,
+  type TrendyolTestOrderCreated,
+  testOrderStatusBody,
+  type UpdateTestOrderStatusInput,
+} from "./stage-schemas.ts";
 
-export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+export type {
+  CreateTestOrderInput,
+  TestOrderCustomer,
+  TestOrderInvoiceAddress,
+  TestOrderLine,
+  TestOrderMicroRegion,
+  TestOrderShippingAddress,
+  TestOrderStatus,
+  TrendyolTestOrderCreated,
+  UpdateTestOrderStatusInput,
+} from "./stage-schemas.ts";
+export { TEST_ORDER_STATUSES } from "./stage-schemas.ts";
 
 /**
  * Refuses `trendyol.com` and every host under it except the stage host. Trailing dots are removed first, so
@@ -35,155 +40,6 @@ function isRefusedHost(baseUrl: string): boolean {
   let host = new URL(baseUrl).hostname.toLowerCase();
   while (host.endsWith(".")) host = host.slice(0, -1);
   return host !== STAGE_HOST && (host === "trendyol.com" || host.endsWith(".trendyol.com"));
-}
-
-/** Statuses `updateTestOrderStatus` documents. Trendyol documents forward-only moves; stage also accepted others. */
-export const TEST_ORDER_STATUSES = [
-  "Shipped",
-  "AtCollectionPoint",
-  "Delivered",
-  "UnDelivered",
-  "Returned",
-] as const;
-export type TestOrderStatus = (typeof TEST_ORDER_STATUSES)[number];
-
-export type TestOrderMicroRegion = "AZ" | "GULF";
-
-export interface TestOrderCustomer {
-  customerFirstName: string;
-  customerLastName: string;
-}
-
-export interface TestOrderInvoiceAddress {
-  addressText: string;
-  city: string;
-  district: string;
-  invoiceFirstName: string;
-  invoiceLastName: string;
-  phone: string;
-  email: string;
-  /** With `commercial: true` the next three are required. */
-  company?: string;
-  invoiceTaxNumber?: string;
-  invoiceTaxOffice?: string;
-}
-
-export interface TestOrderShippingAddress {
-  addressText: string;
-  city: string;
-  district: string;
-  phone: string;
-  shippingFirstName: string;
-  shippingLastName: string;
-  email: string;
-}
-
-export interface TestOrderLine {
-  barcode: string;
-  /** Whole units, at least 1. */
-  quantity: number;
-  /** Percentage in [0, 100]. */
-  discountPercentage?: number;
-}
-
-export interface CreateTestOrderInput {
-  customer: TestOrderCustomer;
-  invoiceAddress: TestOrderInvoiceAddress;
-  shippingAddress: TestOrderShippingAddress;
-  lines: readonly TestOrderLine[];
-  /** Default false. */
-  commercial?: boolean;
-  microRegion?: TestOrderMicroRegion;
-}
-
-export interface UpdateTestOrderStatusInput {
-  status: TestOrderStatus;
-  lines: readonly { lineId: string | number; quantity: number }[];
-  /** Free-form string map the endpoint accepts. */
-  params?: Readonly<Record<string, string>>;
-}
-
-const addressFields = (keys: readonly string[]) =>
-  Object.fromEntries(keys.map((key) => [key, text()]));
-
-const customerRule = object({
-  customerFirstName: text(),
-  customerLastName: text(),
-});
-const invoiceAddressRule = object(
-  addressFields([
-    "addressText",
-    "city",
-    "district",
-    "invoiceFirstName",
-    "invoiceLastName",
-    "phone",
-    "email",
-  ]),
-);
-const commercialInvoiceRule = object(
-  addressFields(["company", "invoiceTaxNumber", "invoiceTaxOffice"]),
-);
-const shippingAddressRule = object(
-  addressFields([
-    "addressText",
-    "city",
-    "district",
-    "phone",
-    "shippingFirstName",
-    "shippingLastName",
-    "email",
-  ]),
-);
-const testOrderRule = object({
-  commercial: optional(boolean),
-  microRegion: optional(oneOf(["AZ", "GULF"])),
-  customer: customerRule,
-  invoiceAddress: invoiceAddressRule,
-  shippingAddress: shippingAddressRule,
-  lines: list(
-    object({
-      barcode: text(),
-      quantity: positiveId,
-      discountPercentage: optional(finite({ min: 0, max: 100 })),
-    }),
-    { min: 1 },
-  ),
-});
-
-function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
-  const root = parseInput(testOrderRule, input, "input");
-  const invoiceAddress: Record<string, string> = root.invoiceAddress;
-  if (root.commercial === true) {
-    Object.assign(
-      invoiceAddress,
-      parseInput(
-        commercialInvoiceRule,
-        (input as { invoiceAddress: unknown }).invoiceAddress,
-        "input.invoiceAddress",
-      ),
-    );
-  }
-  return {
-    customer: root.customer,
-    invoiceAddress,
-    shippingAddress: root.shippingAddress,
-    lines: root.lines,
-    seller: { sellerId: parseInput(looseId, sellerId, "sellerId") },
-    commercial: root.commercial,
-    microRegion: root.microRegion,
-  };
-}
-
-const statusRule = object({
-  status: oneOf(TEST_ORDER_STATUSES),
-  lines: list(object({ lineId: looseId, quantity: positiveId }), { min: 1 }),
-  params: optional(stringMap),
-});
-
-function statusBody(input: UpdateTestOrderStatusInput) {
-  const { lines, status, params } = parseInput(statusRule, input, "input");
-  return { lines, status, params };
 }
 
 /**
@@ -230,7 +86,7 @@ export class StageApi {
     options: CallOptions = {},
   ): Promise<void> {
     const packageIdNumber = parseInput(looseId, packageId, "packageId");
-    const body = statusBody(input);
+    const body = testOrderStatusBody(input);
     await callEndpoint(
       this.#client,
       STAGE_ENDPOINTS.updateTestOrderStatus,

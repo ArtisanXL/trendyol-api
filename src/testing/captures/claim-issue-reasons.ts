@@ -5,7 +5,7 @@
 // supplier id is 1111; personal and store fields are "X"/0; links are redacted; all timestamps are shifted back
 // by exactly 104 weeks. Category names and amounts are real; no customer or store is identifiable.
 
-import type { TrendyolClaimIssueReasons } from "../../claim-extras-schemas.ts";
+import type { TrendyolClaimIssueReasons } from "../../claim-schemas.ts";
 import type { CapturedPages, Wire } from "./types.ts";
 
 const claimIssueReasonCapturesRaw = [

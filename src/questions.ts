@@ -1,28 +1,18 @@
 import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json, noBody, pagedReads } from "./endpoint.ts";
-import { dateWindow, object, optional, parseInput, string, text as textRule } from "./input.ts";
+import { parseInput } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
-import { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
+import {
+  answerRule,
+  type QuestionsQuery,
+  questionsQueryRule,
+  questionsWindow,
+  TrendyolQuestion,
+  TrendyolQuestionPage,
+} from "./question-schemas.ts";
 
 export const QUESTIONS_MAX_SIZE = 200;
-/** Documented bounds of an answer, in characters. */
-export const ANSWER_MIN_LENGTH = 10;
-export const ANSWER_MAX_LENGTH = 2000;
-
-export interface QuestionsQuery {
-  /** Only questions about this product. */
-  barcode?: string;
-  /** Epoch milliseconds; give both or neither (see {@link QuestionsApi.getQuestions}). */
-  startDate?: number;
-  endDate?: number;
-  /** `WAITING_FOR_ANSWER`, `ANSWERED`, `REJECTED` or `REPORTED` per the docs; other values are passed on. */
-  status?: string;
-  /** `CreatedDate` (default) or `LastModifiedDate`. */
-  orderByField?: string;
-  /** `DESC` (default) or `ASC`. */
-  orderByDirection?: string;
-}
 
 /** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const QUESTION_ENDPOINTS = {
@@ -55,15 +45,6 @@ export const QUESTION_ENDPOINTS = {
     response: noBody,
   }),
 } as const;
-
-const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
-const questionsWindow = dateWindow();
-const questionsQueryRule = object({
-  barcode: optional(textRule()),
-  status: optional(textRule()),
-  orderByField: optional(textRule()),
-  orderByDirection: optional(textRule()),
-});
 
 /** Customer questions. Question and answer text is personal content and never appears in errors. */
 export class QuestionsApi {
