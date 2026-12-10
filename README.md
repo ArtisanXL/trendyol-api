@@ -359,7 +359,7 @@ Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
 Write methods carry `@experimental` until a success path was seen on stage (ADR-0008). Each was written from Trendyol's docs
 and run against stage on 2026-12-03 and 2026-12-07 (`docs/endpoints.md`); the tag is gone where stage showed a success.
 Some methods keep it (for example `unlockProducts`, `updateContentBulk`, `getUpdateAudits`, `updateLaborCosts`,
-`processAlternativeDelivery`, `createClaimIssue`, webhooks and the stage test-order helpers); ADR-0008 lists them and
+`processAlternativeDelivery`, `createClaimIssue`, and `webhooks.delete`, `activate` and `deactivate`); ADR-0008 lists them and
 why (#37 products, #38 orders, #39 claims). Input is validated before anything is sent, errors name the field or index and never
 a value, and every write takes `{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and
 retries".
@@ -624,10 +624,11 @@ answers 400 afterwards); the answer is reviewed before it is published.
 | `questions.getQuestionById`                   | `GET qna/.../questions/{id}`                   | none      | 1000 / min |
 | `questions.answerQuestion`                    | `POST qna/.../questions/{id}/answers`          | none      | 500 / min  |
 
-### Webhooks (`@experimental`)
+### Webhooks
 
-`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
-against stage on 2026-12-03 but stay `@experimental` (ADR-0008). The URL must be `https`: a syntactic
+`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. All six ran against
+stage on 2026-12-03. `list`, `create` and `update` are verified: their effects were seen. `delete`, `activate`
+and `deactivate` stay `@experimental`: stage answered 200, but their effect was never observed (ADR-0008). The URL must be `https`: a syntactic
 convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
 and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
 the client never puts them in its own error messages, and `list()` drops the callback URL and every
@@ -672,7 +673,7 @@ write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A
 a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
 `seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
 
-## Stage test orders (`/stage`, `@experimental`)
+## Stage test orders (`/stage`)
 
 `@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
 are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
@@ -706,7 +707,8 @@ await stage.moveTestClaimToWaitingInAction(claim.orderShipmentPackageId);
 ```
 
 Checked against stage on 2026-12-03: all three calls work with the `sellerID` header (the status and
-waiting-in-action calls need it too). The claim a `Returned` status opens is accepted by stage within
+waiting-in-action calls need it too), and test orders made this way were the fixtures of every later probe,
+so none of the three is `@experimental` (ADR-0008). The claim a `Returned` status opens is accepted by stage within
 seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` package instead.
 
 `createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
