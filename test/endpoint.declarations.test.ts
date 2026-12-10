@@ -75,8 +75,8 @@ const CALLS: readonly (readonly [string, Call])[] = [
     "updatePriceAndInventory",
     (c, _s, o) => c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }], o),
   ],
-  ["getBatchRequestResult", (c) => c.products.getBatchRequestResult("b")],
-  ["getUpdateAudits", (c) => c.products.getUpdateAudits(5001)],
+  ["getBatchRequestResult", (c, _s, o) => c.products.getBatchRequestResult("b", o)],
+  ["getUpdateAudits", (c, _s, o) => c.products.getUpdateAudits(5001, o)],
   [
     "updatePackageStatus",
     (c, _s, o) => c.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }, o),
@@ -170,7 +170,7 @@ const CALLS: readonly (readonly [string, Call])[] = [
     (c, _s, o) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF }, o),
   ],
   ["getQuestionFilter", (c, _s, o) => c.questions.getQuestions({}, { page: 0, size: 10 }, o)],
-  ["getQuestion", (c) => c.questions.getQuestionById(1002)],
+  ["getQuestion", (c, _s, o) => c.questions.getQuestionById(1002, o)],
   ["answerQuestion", (c, _s, o) => c.questions.answerQuestion(1, "x".repeat(10), o)],
   ["getWebhooks", (c, _s, o) => c.webhooks.list(o)],
   ["createWebhook", (c, _s, o) => c.webhooks.create(WEBHOOK, o)],
@@ -189,7 +189,7 @@ const CALLS: readonly (readonly [string, Call])[] = [
     "deactivateWebhook",
     (c, _s, o) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111", o),
   ],
-  ["getProductBase", (c) => c.products.getBase("B-1")],
+  ["getProductBase", (c, _s, o) => c.products.getBase("B-1", o)],
   ["filterApprovedProducts", (c, _s, o) => c.products.getApproved({ page: 0, size: 10 }, o)],
   ["filterUnapprovedProducts", (c, _s, o) => c.products.getUnapproved({ page: 0, size: 10 }, o)],
   [
@@ -197,14 +197,14 @@ const CALLS: readonly (readonly [string, Call])[] = [
     (c, _s, o) => c.products.getApprovedInventoryAndPrice({ page: 0, size: 10 }, o),
   ],
   ["getBrands", (c, _s, o) => c.catalog.getBrands({ page: 0, size: 10 }, o)],
-  ["getBrandsByName", (c) => c.catalog.getBrandsByName("Nike")],
-  ["getCategoryTree", (c) => c.catalog.getCategoryTree()],
-  ["getCategoryAttributes", (c) => c.catalog.getCategoryAttributes(411)],
+  ["getBrandsByName", (c, _s, o) => c.catalog.getBrandsByName("Nike", o)],
+  ["getCategoryTree", (c, _s, o) => c.catalog.getCategoryTree(o)],
+  ["getCategoryAttributes", (c, _s, o) => c.catalog.getCategoryAttributes(411, o)],
   [
     "getCategoryAttributeValues",
     (c, _s, o) => c.catalog.getCategoryAttributeValues(411, 47, { page: 0, size: 10 }, o),
   ],
-  ["getCargoProviders", (c) => c.catalog.getCargoProviders()],
+  ["getCargoProviders", (c, _s, o) => c.catalog.getCargoProviders(o)],
   [
     "getSettlements",
     (c, _s, o) =>
@@ -241,17 +241,17 @@ const CALLS: readonly (readonly [string, Call])[] = [
         o,
       ),
   ],
-  ["getClaimItemAudits", (c) => c.claims.getClaimItemAudits("i-1")],
-  ["getClaimIssueReasons", (c) => c.claims.getClaimIssueReasons()],
-  ["getSuppliersAddresses", (c) => c.seller.getAddresses()],
-  ["getCountries", (c) => c.location.getCountries()],
-  ["getTurkeyCities", (c) => c.location.getTurkeyCities()],
-  ["getTurkeyDistricts", (c) => c.location.getTurkeyDistricts(34)],
-  ["getTurkeyNeighborhoods", (c) => c.location.getTurkeyNeighborhoods(34, 1)],
-  ["getCitiesByCountry", (c) => c.location.getCitiesByCountry("AE")],
-  ["getDistrictsByCity", (c) => c.location.getDistrictsByCity("AE", 1)],
-  ["getAzerbaijanCities", (c) => c.location.getAzerbaijanCities()],
-  ["getAzerbaijanDistricts", (c) => c.location.getAzerbaijanDistricts(1)],
+  ["getClaimItemAudits", (c, _s, o) => c.claims.getClaimItemAudits("i-1", o)],
+  ["getClaimIssueReasons", (c, _s, o) => c.claims.getClaimIssueReasons(o)],
+  ["getSuppliersAddresses", (c, _s, o) => c.seller.getAddresses(o)],
+  ["getCountries", (c, _s, o) => c.location.getCountries(o)],
+  ["getTurkeyCities", (c, _s, o) => c.location.getTurkeyCities(o)],
+  ["getTurkeyDistricts", (c, _s, o) => c.location.getTurkeyDistricts(34, o)],
+  ["getTurkeyNeighborhoods", (c, _s, o) => c.location.getTurkeyNeighborhoods(34, 1, o)],
+  ["getCitiesByCountry", (c, _s, o) => c.location.getCitiesByCountry("AE", o)],
+  ["getDistrictsByCity", (c, _s, o) => c.location.getDistrictsByCity("AE", 1, o)],
+  ["getAzerbaijanCities", (c, _s, o) => c.location.getAzerbaijanCities(o)],
+  ["getAzerbaijanDistricts", (c, _s, o) => c.location.getAzerbaijanDistricts(1, o)],
   ["createTestOrder", (_c, s, o) => s.createTestOrder(createTestOrderInput() as never, o)],
   ["updateTestOrderStatus", (_c, s, o) => s.updateTestOrderStatus(1, statusInput, o)],
   ["updateTestClaimToWaitingInAction", (_c, s, o) => s.moveTestClaimToWaitingInAction(1, o)],
@@ -391,58 +391,24 @@ describe("method, path template and kind on the wire", () => {
 });
 
 /**
- * Calls whose method takes no options, written out on purpose: a call missing from this list lands in the
- * options table below, so a new call fails there until it forwards its options or is listed here. Every
- * other call passes its options to the request, and the executor owns what they do (ADR-0010), so one table
- * pins the forwarding instead of a retry test per method.
+ * Every call passes its options to the request, and the executor owns what they do (ADR-0010), so one table
+ * pins the forwarding instead of a retry test per method. A new call lands here too, and fails until it
+ * forwards its options.
  */
-const NO_OPTIONS = new Set([
-  "getBatchRequestResult",
-  "getUpdateAudits",
-  "getQuestion",
-  "getProductBase",
-  "getBrandsByName",
-  "getCategoryTree",
-  "getCategoryAttributes",
-  "getCargoProviders",
-  "getClaimItemAudits",
-  "getClaimIssueReasons",
-  "getSuppliersAddresses",
-  "getCountries",
-  "getTurkeyCities",
-  "getTurkeyDistricts",
-  "getTurkeyNeighborhoods",
-  "getCitiesByCountry",
-  "getDistrictsByCity",
-  "getAzerbaijanCities",
-  "getAzerbaijanDistricts",
-]);
-/** `webhooks.list` takes only a `signal`. */
-const SIGNAL_ONLY = new Set(["getWebhooks"]);
-const WITH_OPTIONS = CALLS.filter(([op]) => !NO_OPTIONS.has(op));
-
 describe("options reach the request", () => {
-  it("names only known calls as taking no options", () => {
-    const names = new Set(CALLS.map(([name]) => name));
-    for (const op of [...NO_OPTIONS, ...SIGNAL_ONLY]) expect(names, op).toContain(op);
+  it.each(CALLS)("%s: retry: false stops at the first 429", async (_op, call) => {
+    const fake = probeFake();
+    const connection = connect(fake, { rateLimit: false });
+    const [route, ...more] = await routesOf(call, connection, fake);
+    expect(more, "one request per call").toEqual([]);
+    fake.script(String(route), rateLimited());
+    const error = await settle(call, connection, { retry: false });
+    expect(error).toBeInstanceOf(TrendyolRateLimitError);
+    expect(fake.requests.slice(1), "requests after the plain run").toHaveLength(1);
+    fake.assertDone();
   });
 
-  it.each(WITH_OPTIONS.filter(([op]) => !SIGNAL_ONLY.has(op)))(
-    "%s: retry: false stops at the first 429",
-    async (_op, call) => {
-      const fake = probeFake();
-      const connection = connect(fake, { rateLimit: false });
-      const [route, ...more] = await routesOf(call, connection, fake);
-      expect(more, "one request per call").toEqual([]);
-      fake.script(String(route), rateLimited());
-      const error = await settle(call, connection, { retry: false });
-      expect(error).toBeInstanceOf(TrendyolRateLimitError);
-      expect(fake.requests.slice(1), "requests after the plain run").toHaveLength(1);
-      fake.assertDone();
-    },
-  );
-
-  it.each(WITH_OPTIONS)("%s: an aborted signal sends nothing", async (_op, call) => {
+  it.each(CALLS)("%s: an aborted signal sends nothing", async (_op, call) => {
     const fake = probeFake();
     const controller = new AbortController();
     const reason = new Error("caller gave up");

@@ -1,4 +1,5 @@
 import type * as z from "zod/mini";
+import type { CallOptions } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
 import { parseInput, positiveId } from "./input.ts";
@@ -58,61 +59,87 @@ export class LocationApi {
     this.#client = client;
   }
 
-  async getCountries(): Promise<TrendyolCountry[]> {
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getCountries, {});
+  async getCountries(options: CallOptions = {}): Promise<TrendyolCountry[]> {
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getCountries, {}, options);
   }
 
-  async getTurkeyCities(): Promise<TrendyolLocation[]> {
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyCities, {});
+  async getTurkeyCities(options: CallOptions = {}): Promise<TrendyolLocation[]> {
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyCities, {}, options);
   }
 
   /** `cityCode` is the `id` of an entry from `getTurkeyCities`. */
-  async getTurkeyDistricts(cityCode: number): Promise<TrendyolLocation[]> {
+  async getTurkeyDistricts(
+    cityCode: number,
+    options: CallOptions = {},
+  ): Promise<TrendyolLocation[]> {
     parseInput(positiveId, cityCode, "cityCode");
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyDistricts, {
-      params: { cityCode },
-    });
+    return callEndpoint(
+      this.#client,
+      LOCATION_ENDPOINTS.getTurkeyDistricts,
+      { params: { cityCode } },
+      options,
+    );
   }
 
   /** `cityCode` and `districtCode` are the `id`s of entries from the city and district reads. */
   async getTurkeyNeighborhoods(
     cityCode: number,
     districtCode: number,
+    options: CallOptions = {},
   ): Promise<TrendyolNeighborhood[]> {
     parseInput(positiveId, cityCode, "cityCode");
     parseInput(positiveId, districtCode, "districtCode");
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyNeighborhoods, {
-      params: { cityCode, districtCode },
-    });
+    return callEndpoint(
+      this.#client,
+      LOCATION_ENDPOINTS.getTurkeyNeighborhoods,
+      { params: { cityCode, districtCode } },
+      options,
+    );
   }
 
   /** Cities of a GULF or CEE country; `countryCode` is the `code` of an entry from `getCountries`. */
-  async getCitiesByCountry(countryCode: string): Promise<TrendyolLocalizedLocation[]> {
+  async getCitiesByCountry(
+    countryCode: string,
+    options: CallOptions = {},
+  ): Promise<TrendyolLocalizedLocation[]> {
     parseInput(countryCodeRule, countryCode, "countryCode");
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getCitiesByCountry, {
-      params: { countryCode },
-    });
+    return callEndpoint(
+      this.#client,
+      LOCATION_ENDPOINTS.getCitiesByCountry,
+      { params: { countryCode } },
+      options,
+    );
   }
 
   async getDistrictsByCity(
     countryCode: string,
     cityId: number,
+    options: CallOptions = {},
   ): Promise<TrendyolLocalizedLocation[]> {
     parseInput(countryCodeRule, countryCode, "countryCode");
     parseInput(positiveId, cityId, "cityId");
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getDistrictsByCity, {
-      params: { countryCode, cityId },
-    });
+    return callEndpoint(
+      this.#client,
+      LOCATION_ENDPOINTS.getDistrictsByCity,
+      { params: { countryCode, cityId } },
+      options,
+    );
   }
 
-  async getAzerbaijanCities(): Promise<TrendyolLocation[]> {
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getAzerbaijanCities, {});
+  async getAzerbaijanCities(options: CallOptions = {}): Promise<TrendyolLocation[]> {
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getAzerbaijanCities, {}, options);
   }
 
-  async getAzerbaijanDistricts(cityCode: number): Promise<TrendyolLocation[]> {
+  async getAzerbaijanDistricts(
+    cityCode: number,
+    options: CallOptions = {},
+  ): Promise<TrendyolLocation[]> {
     parseInput(positiveId, cityCode, "cityCode");
-    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getAzerbaijanDistricts, {
-      params: { cityCode },
-    });
+    return callEndpoint(
+      this.#client,
+      LOCATION_ENDPOINTS.getAzerbaijanDistricts,
+      { params: { cityCode } },
+      options,
+    );
   }
 }

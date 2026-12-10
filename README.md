@@ -199,6 +199,11 @@ signal rejects with its reason before the next page (and cancels a fetch, pacing
 flight), and `retry: false` throws `TrendyolRateLimitError` on the first 429 of any page. Pages already
 yielded stay valid, so resume from the last `nextCursor`.
 
+Every other read takes `{ signal, retry }` too: as an optional last argument (`getBase(barcode, { signal })`),
+or inside the options object it already has (`getCategoryTree({ name, storefrontCode, retry: false })`,
+`seller.getAddresses`, `getUpdateAudits`). Only `signal` and `retry` reach the request; storefront and paging
+fields keep their meaning.
+
 ```ts
 const controller = new AbortController();
 for await (const { page, nextCursor } of client.products.iterateApproved({

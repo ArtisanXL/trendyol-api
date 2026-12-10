@@ -1,3 +1,4 @@
+import { type CallOptions, callOptionsOf } from "./call-options.ts";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
 import { storefrontHeaders } from "./input.ts";
@@ -22,7 +23,7 @@ export const SELLER_ENDPOINTS = {
   }),
 } as const;
 
-export interface SellerAddressesOptions {
+export interface SellerAddressesOptions extends CallOptions {
   /** Two-letter country code of the storefront, for example `TR` (the default) or `AZ`. */
   storefrontCode?: string;
 }
@@ -42,7 +43,12 @@ export class SellerApi {
       { storefrontCode: options.storefrontCode },
       ADDRESSES_STOREFRONT,
     );
-    return callEndpoint(this.#client, SELLER_ENDPOINTS.getSuppliersAddresses, { headers });
+    return callEndpoint(
+      this.#client,
+      SELLER_ENDPOINTS.getSuppliersAddresses,
+      { headers },
+      callOptionsOf(options),
+    );
   }
 
   /**

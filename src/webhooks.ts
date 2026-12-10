@@ -52,9 +52,8 @@ export class WebhooksApi {
    * The registered webhooks: id, dates, status, authentication type and subscribed statuses. The callback URL
    * and every credential are dropped. Stage-checked on 2026-12-03: created webhooks were listed back (ADR-0008).
    */
-  async list(options: Pick<CallOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
-    const { signal } = options;
-    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.getWebhooks, {}, signal ? { signal } : {});
+  async list(options: CallOptions = {}): Promise<TrendyolWebhook[]> {
+    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.getWebhooks, {}, options);
   }
 
   /**
