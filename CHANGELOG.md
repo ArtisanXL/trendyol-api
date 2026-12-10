@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.6.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* stop setting outcomeUnknown on an oversized 2xx write answer ([#109](https://github.com/ArtisanXL/trendyol-api/issues/109)) (#113)
+* add writeAccepted to report an unreadable 2xx write answer as an accepted write ([#111](https://github.com/ArtisanXL/trendyol-api/issues/111))
+* apply one leniency rule to every response schema ([#63](https://github.com/ArtisanXL/trendyol-api/issues/63)) (#103)
+* narrow the public surface and give sub-modules an internal client context ([#97](https://github.com/ArtisanXL/trendyol-api/issues/97))
+* an oversized non-2xx response now rejects with TrendyolApiError (or its 401, 403 or 429 subclass) and body undefined, instead of TrendyolResponseTooLargeError.
+
+### Features
+
+* accept call options (signal, retry) on every non-paged read ([#105](https://github.com/ArtisanXL/trendyol-api/issues/105)) ([12a45ac](https://github.com/ArtisanXL/trendyol-api/commit/12a45acb83f0d8bf1564aad0f942d6d5dc947e2a))
+* add a clock client option for time, sleeps and per-attempt timeouts ([1120ec1](https://github.com/ArtisanXL/trendyol-api/commit/1120ec11adaccb179e2c4caa3910e41c073dfebd))
+* add a fake Trendyol, reply helpers and a virtual clock to ./testing ([1120ec1](https://github.com/ArtisanXL/trendyol-api/commit/1120ec11adaccb179e2c4caa3910e41c073dfebd))
+* add writeAccepted to report an unreadable 2xx write answer as an accepted write ([#111](https://github.com/ArtisanXL/trendyol-api/issues/111)) ([e695765](https://github.com/ArtisanXL/trendyol-api/commit/e695765314d25a0fdf8d133d6b3540c9d1e35233))
+* add writeOutcome to classify an error thrown by a write ([#108](https://github.com/ArtisanXL/trendyol-api/issues/108)) ([#112](https://github.com/ArtisanXL/trendyol-api/issues/112)) ([956bc44](https://github.com/ArtisanXL/trendyol-api/commit/956bc44370d514df1ecbbec5738b5043df77c34f))
+* apply one leniency rule to every response schema ([#63](https://github.com/ArtisanXL/trendyol-api/issues/63)) ([#103](https://github.com/ArtisanXL/trendyol-api/issues/103)) ([23afc83](https://github.com/ArtisanXL/trendyol-api/commit/23afc83ba616af51eb7e2babc768e213c5979b68))
+* declare paging on endpoint declarations and pass signal through iterations ([#89](https://github.com/ArtisanXL/trendyol-api/issues/89)) ([d320782](https://github.com/ArtisanXL/trendyol-api/commit/d320782b0742881c89ad46f02fc8cccb4f036948))
+* keep whoPays, deci, fastDelivery and fastDeliveryType on order packages ([#56](https://github.com/ArtisanXL/trendyol-api/issues/56)) ([afcc00b](https://github.com/ArtisanXL/trendyol-api/commit/afcc00bd661630e53514475532ddf44af1c755ca))
+* make endpoint declarations the single source for docs, drift tests and verification state ([#95](https://github.com/ArtisanXL/trendyol-api/issues/95)) ([f7e519d](https://github.com/ArtisanXL/trendyol-api/commit/f7e519d41b9c4ac78af0e3a64840f2a5674fd937))
+* narrow the public surface and give sub-modules an internal client context ([#97](https://github.com/ArtisanXL/trendyol-api/issues/97)) ([9807a03](https://github.com/ArtisanXL/trendyol-api/commit/9807a033fe3e579ffa4953009df5e1c4afc021c7))
+* report forgiven response values through onForgivenField ([#107](https://github.com/ArtisanXL/trendyol-api/issues/107)) ([930e2e6](https://github.com/ArtisanXL/trendyol-api/commit/930e2e6377997b5f2950992685d1f1d9d3b4df11))
+* stop setting outcomeUnknown on an oversized 2xx write answer ([#109](https://github.com/ArtisanXL/trendyol-api/issues/109)) ([#113](https://github.com/ArtisanXL/trendyol-api/issues/113)) ([7dd4c05](https://github.com/ArtisanXL/trendyol-api/commit/7dd4c0501679f6cd2743f1eee3a66e434f7ddc94))
+
+
+### Bug Fixes
+
+* accept line ids as read and refuse unsafe integers in numeric path parameters ([#86](https://github.com/ArtisanXL/trendyol-api/issues/86)) ([0636c09](https://github.com/ArtisanXL/trendyol-api/commit/0636c091a51dcc8fc5038f6e16542c3753f8e9d7))
+* make the date window and storefront headers shared input rules ([#85](https://github.com/ArtisanXL/trendyol-api/issues/85)) ([1fe6388](https://github.com/ArtisanXL/trendyol-api/commit/1fe6388a75439103a59f2d8fdc4d013e63507f9a))
+* reject at once when the caller aborts during a retry backoff or pacing wait ([1120ec1](https://github.com/ArtisanXL/trendyol-api/commit/1120ec11adaccb179e2c4caa3910e41c073dfebd))
+* send raw calls through the executor and acquire pacing windows atomically ([#58](https://github.com/ArtisanXL/trendyol-api/issues/58)) ([#83](https://github.com/ArtisanXL/trendyol-api/issues/83)) ([3971b3d](https://github.com/ArtisanXL/trendyol-api/commit/3971b3d62c99d72613c33e7976e2b2d673ce806c))
+* surface the status error when a non-2xx body is over the size cap ([#82](https://github.com/ArtisanXL/trendyol-api/issues/82)) ([2882cc9](https://github.com/ArtisanXL/trendyol-api/commit/2882cc9a32145de77d7cb45e5d4676512a102957))
+
+
+### Documentation
+
+* add operation and experimental to the glossary ([#94](https://github.com/ArtisanXL/trendyol-api/issues/94)) ([ab0d077](https://github.com/ArtisanXL/trendyol-api/commit/ab0d0772bbb480bde3e74c3659ce751fda8c2ebe))
+* add paged read, page token and stream cursor to the glossary ([#88](https://github.com/ArtisanXL/trendyol-api/issues/88)) ([a7988e0](https://github.com/ArtisanXL/trendyol-api/commit/a7988e0525ff55c7330a659ac6c41ce998874858))
+* define accepted write in the glossary ([#101](https://github.com/ArtisanXL/trendyol-api/issues/101)) ([#110](https://github.com/ArtisanXL/trendyol-api/issues/110)) ([910da78](https://github.com/ArtisanXL/trendyol-api/commit/910da78318d0b5f2715caa7f6cdfd213880487aa))
+* define identity, structural and forgiving fields and amend ADR-0003 with one leniency rule ([#99](https://github.com/ArtisanXL/trendyol-api/issues/99)) ([92f103e](https://github.com/ArtisanXL/trendyol-api/commit/92f103ead6a922eb31d4b5dc371d1d354339792e))
+
 ## [0.5.0](https://github.com/ArtisanXL/trendyol-api/compare/v0.4.1...v0.5.0) (2026-12-07)
 
 
