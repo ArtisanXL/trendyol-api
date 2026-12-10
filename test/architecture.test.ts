@@ -132,18 +132,14 @@ const readAbsolute = (file: string) => readFileSync(file, "utf8");
 
 /**
  * The test hygiene rule (ADR-0011, #71): tests reach Trendyol only through the fake Trendyol and its virtual
- * clock. No `test/*.test.ts` file may call `setTimeout(` or `AbortSignal.timeout` (a wait on the wall clock),
+ * clock. No `.test.ts` file anywhere under `test/` may call `setTimeout(` or `AbortSignal.timeout` (a wait on the wall clock),
  * script a hand-written queue fake (`queue.shift`) or pass an inline `fetch: async` fake. Comments and string
  * contents are ignored.
  *
- * Exempt: the fake's own tests, which exercise the fake and its clock from the outside. Any other exemption
+ * Exempt: the fake's own tests (`FAKE_OWN_TESTS`, the tests of a module in `src/testing/*.ts`), which exercise
+ * the fake and its clock from the outside. Any other exemption
  * goes on `HYGIENE_ALLOWED` as `file -> reason`; the goal is an empty list.
  */
-const FAKE_OWN_TESTS = new Set([
-  "fake-trendyol.test.ts",
-  "fake-routes.test.ts",
-  "virtual-clock.test.ts",
-]);
 const HYGIENE_ALLOWED = new Map<string, string>();
 
 const HYGIENE_PATTERNS: readonly (readonly [string, RegExp])[] = [
@@ -159,7 +155,59 @@ function hygieneViolations(source: string): string[] {
   return HYGIENE_PATTERNS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name);
 }
 
-const testFiles = readdirSync(TEST).filter((name) => name.endsWith(".test.ts"));
+/** Every `.test.ts` under `test/`, nested ones included, as paths relative to `test/`. */
+const testFiles = (readdirSync(TEST, { recursive: true }) as string[])
+  .map((name) => name.replaceAll("\\", "/"))
+  .filter((name) => name.endsWith(".test.ts"));
+
+/**
+ * The test layout rule (#74): test files sit flat in `test/`, named `<module>.test.ts` or
+ * `<module>.<area>.test.ts`, so a module's tests are found by its name.
+ *
+ * - A module is the basename of a file in `src/*.ts` or `src/testing/*.ts`, `index` included. `*-schemas`
+ *   files are not modules: their tests go to the API module that uses the schema. Captures
+ *   (`src/testing/captures/*`) are not modules either.
+ * - An area is one of `TEST_AREAS`. A new area is a one-line, reviewable addition here.
+ * - The only other name is `architecture`, which tests the whole tree.
+ *
+ * The module set is read from the filesystem, so a new source file is a valid module at once.
+ */
+const TEST_AREAS = new Set([
+  "writes",
+  "captures",
+  "splits",
+  "create",
+  "housekeeping",
+  "transport",
+  "declarations",
+]);
+const WHOLE_TREE_TESTS = new Set(["architecture"]);
+
+/** Basenames of the `.ts` files directly in `dir` (relative to `src/`) that count as modules. */
+const modulesIn = (dir: string) =>
+  readdirSync(new URL(dir, SRC), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+    .map((entry) => entry.name.slice(0, -".ts".length))
+    .filter((name) => !name.endsWith("-schemas"));
+const FAKE_MODULES = new Set(modulesIn("testing/"));
+const TEST_MODULES = new Set([...modulesIn("./"), ...FAKE_MODULES]);
+
+/** The module a test file name starts with: `orders.writes.test.ts` -> `orders`. */
+const moduleOf = (name: string) => name.split(".")[0] as string;
+
+/** Test file names (relative to `test/`) that break the layout rule, in input order. */
+function layoutViolations(names: readonly string[], modules: ReadonlySet<string>): string[] {
+  return names.filter((name) => {
+    const match = /^([a-z0-9-]+)(?:\.([a-z0-9-]+))?\.test\.ts$/.exec(name);
+    if (!match) return true;
+    const [, module, area] = match as unknown as [string, string, string | undefined];
+    if (area !== undefined && !TEST_AREAS.has(area)) return true;
+    return !modules.has(module) && !WHOLE_TREE_TESTS.has(module);
+  });
+}
+
+/** The fake's own tests: those of a module in `src/testing/*.ts`. */
+const FAKE_OWN_TESTS = new Set(testFiles.filter((name) => FAKE_MODULES.has(moduleOf(name))));
 
 /** Test-only source: the `./testing` entry and the live captures it serves. Never shipped in the main or stage bundle. */
 const TESTING_ONLY = [srcPath("testing.ts"), srcPath("testing/")];
@@ -230,6 +278,46 @@ describe("test hygiene detector", () => {
   });
 });
 
+describe("test layout detector", () => {
+  const modules = new Set(["orders", "fake-routes", "index"]);
+
+  it("accepts a module name, an area suffix and the architecture test", () => {
+    expect(
+      layoutViolations(
+        [
+          "orders.test.ts",
+          "orders.writes.test.ts",
+          "fake-routes.test.ts",
+          "index.test.ts",
+          "architecture.test.ts",
+        ],
+        modules,
+      ),
+    ).toEqual([]);
+  });
+
+  it("flags unknown modules, unknown areas, extra segments and nested files", () => {
+    expect(
+      layoutViolations(
+        [
+          "orders.findings.test.ts",
+          "order-schemas.test.ts",
+          "sub/x.test.ts",
+          "orders.writes.extra.test.ts",
+          "not-a-module.test.ts",
+        ],
+        modules,
+      ),
+    ).toEqual([
+      "orders.findings.test.ts",
+      "order-schemas.test.ts",
+      "sub/x.test.ts",
+      "orders.writes.extra.test.ts",
+      "not-a-module.test.ts",
+    ]);
+  });
+});
+
 describe("architecture", () => {
   it("scans the source tree", () => {
     expect(sourceFiles).toContain("client.ts");
@@ -266,6 +354,11 @@ describe("architecture", () => {
 
   it("keeps wall-clock waits and hand-written fetch fakes out of the tests", () => {
     expect(testFiles).toContain("client.test.ts");
+    expect([...FAKE_OWN_TESTS].sort()).toEqual([
+      "fake-routes.test.ts",
+      "fake-trendyol.test.ts",
+      "virtual-clock.test.ts",
+    ]);
     const offenders = testFiles
       .filter((name) => !FAKE_OWN_TESTS.has(name) && !HYGIENE_ALLOWED.has(name))
       .flatMap((name) =>
@@ -274,6 +367,13 @@ describe("architecture", () => {
         ),
       );
     expect(offenders).toEqual([]);
+  });
+
+  it("names every test file after the src module it tests", () => {
+    expect(TEST_MODULES).toContain("orders");
+    expect(TEST_MODULES).toContain("fake-trendyol");
+    expect(TEST_MODULES).not.toContain("order-schemas");
+    expect(layoutViolations(testFiles, TEST_MODULES)).toEqual([]);
   });
 
   it("never imports the test tree from src", () => {
