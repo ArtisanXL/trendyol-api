@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { OPERATIONS } from "../src/endpoint-registry.ts";
 
 const SRC = new URL("../src/", import.meta.url);
 const TEST = new URL("./", import.meta.url);
@@ -209,6 +210,29 @@ function layoutViolations(names: readonly string[], modules: ReadonlySet<string>
 /** The fake's own tests: those of a module in `src/testing/*.ts`. */
 const FAKE_OWN_TESTS = new Set(testFiles.filter((name) => FAKE_MODULES.has(moduleOf(name))));
 
+/**
+ * The source file of every entry point in package.json `exports`: `./dist/<name>.js` is built from
+ * `src/<name>.ts` (tsdown.config.ts).
+ */
+const PUBLISHED_ENTRIES: readonly string[] = Object.values(
+  JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).exports as Record<
+    string,
+    string | { default?: string }
+  >,
+)
+  .map((target) => (typeof target === "string" ? target : target.default))
+  .flatMap((target) => /^\.\/dist\/([\w-]+)\.js$/.exec(target ?? "")?.[1] ?? [])
+  .map((name) => `${name}.ts`);
+
+/** Every distinct reason string in the endpoint registry. */
+const REASONS = [
+  ...new Set(
+    Object.values(OPERATIONS).flatMap((entry) =>
+      entry.experimental ? [entry.experimental.reason] : [],
+    ),
+  ),
+];
+
 /** Test-only source: the `./testing` entry and the live captures it serves. Never shipped in the main or stage bundle. */
 const TESTING_ONLY = [srcPath("testing.ts"), srcPath("testing/")];
 const isTestingOnly = (file: string) =>
@@ -382,12 +406,32 @@ describe("architecture", () => {
     expect(importers).toEqual([]);
   });
 
-  it.each(["index.ts", "stage.ts", "testing.ts"])(
+  it("lists every package entry point among the published entries", () => {
+    expect([...PUBLISHED_ENTRIES].sort()).toEqual(["index.ts", "stage.ts", "testing.ts"]);
+  });
+
+  it.each(PUBLISHED_ENTRIES)(
     "keeps the endpoint registry out of everything %s reaches",
     (entry) => {
       const reached = reachableFrom(srcPath(entry), readAbsolute);
       expect(reached.size).toBeGreaterThan(1);
       expect(reached.has(srcPath("endpoint-registry.ts"))).toBe(false);
+    },
+  );
+
+  it.each(PUBLISHED_ENTRIES)(
+    "keeps the experimental reason strings out of every source %s reaches",
+    (entry) => {
+      // #93: the reasons live in the test-only registry, so they cannot reach the bundle. A reason copied
+      // into shipped source would; this checks the bundle's inputs for every reason, verbatim.
+      expect(REASONS.length).toBeGreaterThan(0);
+      const leaks = [...reachableFrom(srcPath(entry), readAbsolute)].flatMap((file) => {
+        const source = readAbsolute(file);
+        return REASONS.filter((reason) => source.includes(reason)).map(
+          (reason) => `${relative(ROOT, file)}: ${reason}`,
+        );
+      });
+      expect(leaks).toEqual([]);
     },
   );
 
