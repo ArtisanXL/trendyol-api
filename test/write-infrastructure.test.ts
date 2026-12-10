@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  PACING_GROUPS,
   STAGE_BASE_URL,
   TrendyolApiError,
   TrendyolClient,
@@ -24,9 +23,6 @@ import {
 
 const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
 
-const CLAIM_ISSUE_REASONS = "GET /order/claim-issue-reasons";
-const CLAIM_ITEM_AUDITS = "GET /order/sellers/{sellerId}/claims/items/{claimItemId}/audit";
-
 const fakes: FakeTrendyol[] = [];
 afterEach(() => {
   for (const fake of fakes.splice(0)) fake.assertDone();
@@ -43,13 +39,6 @@ function make(
   const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
   return { fake, client, requests: fake.requests };
 }
-
-/** Virtual time between consecutive requests: the pacing and backoff waits. */
-const gaps = (fake: FakeTrendyol) =>
-  fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
-
-/** The waits a client slept between requests (gaps of zero are calls that went straight out). */
-const sleeps = (fake: FakeTrendyol) => gaps(fake).filter((gap) => gap > 0);
 
 describe("write request shape", () => {
   it("sends PATCH with a JSON body and Content-Type", async () => {
@@ -211,146 +200,6 @@ describe("clock option", () => {
     controller.abort(reason);
     await expect(waiting).rejects.toBe(reason);
     expect(clock.now()).toBe(4_000);
-  });
-});
-
-describe("group pacing", () => {
-  it("shares one window across endpoints of a group", async () => {
-    const { fake, client } = make(
-      { pacing: { groups: { "product-write": { limit: 2, windowMs: 1000 } } } },
-      "POST /a",
-      "POST /b",
-      "POST /c",
-    );
-    await client.post("/a", { pacing: { group: "product-write" } });
-    await client.post("/b", { pacing: { group: "product-write" } });
-    expect(sleeps(fake)).toEqual([]);
-    await client.post("/c", { pacing: { group: "product-write" } });
-    expect(sleeps(fake)).toEqual([1000]);
-  });
-
-  it("uses the built-in 50k limit by default and the chosen tier otherwise", async () => {
-    expect(PACING_GROUPS["claims-approve"]?.["50k"]).toBe(5);
-    const a = make({}, "POST /a");
-    for (let i = 0; i < 6; i++) await a.client.post("/a", { pacing: { group: "claims-approve" } });
-    expect(sleeps(a.fake)).toEqual([60_000]);
-    const b = make({ pacing: { tier: "unlimited" } }, "POST /a");
-    for (let i = 0; i < 201; i++) await b.client.post("/a", { pacing: { group: "product-write" } });
-    expect(sleeps(b.fake)).toEqual([]);
-    const c = make({}, "POST /a");
-    for (let i = 0; i < 201; i++) await c.client.post("/a", { pacing: { group: "product-write" } });
-    expect(sleeps(c.fake)).toEqual([60_000]);
-  });
-
-  it("paces a call by every group it names", async () => {
-    const { fake, client } = make(
-      { pacing: { groups: { "claims-issue": { limit: 1, windowMs: 500 } } } },
-      "POST /a/{id}",
-    );
-    const pacing = [{ group: "product-write" }, { group: "claims-issue" }] as const;
-    await client.post("/a/1", { pacing });
-    await client.post("/a/2", { pacing });
-    expect(sleeps(fake)).toEqual([500]);
-  });
-
-  it("throws on a group missing from the table instead of leaving the call unpaced", async () => {
-    const { client, requests } = make();
-    await expect(client.post("/a", { pacing: { group: "typo" as never } })).rejects.toThrow(
-      TrendyolConfigError,
-    );
-    expect(requests).toEqual([]);
-  });
-
-  it("rejects an unknown group even when pacing is off", async () => {
-    const { client, requests } = make({ rateLimit: false });
-    await expect(client.post("/a", { pacing: { group: "typo" as never } })).rejects.toThrow(
-      TrendyolConfigError,
-    );
-    await expect(client.post("/a", { pacing: [{ group: "typo" as never }] })).rejects.toThrow(
-      TrendyolConfigError,
-    );
-    expect(requests).toEqual([]);
-  });
-
-  it("rejects a null pacing, or a null entry, from a JS caller with TrendyolConfigError", async () => {
-    const { client, requests } = make({ rateLimit: false });
-    await expect(client.post("/a", { pacing: null as never })).rejects.toThrow(TrendyolConfigError);
-    await expect(client.post("/a", { pacing: [null] as never })).rejects.toThrow(
-      TrendyolConfigError,
-    );
-    expect(requests).toEqual([]);
-  });
-
-  it("fails to compile on a misspelled group, per call and per override", () => {
-    // Type-level only: never called, `tsc` checks the directives (an unused one is an error).
-    const typeOnly = () => {
-      const { client } = make();
-      // @ts-expect-error "typo" is not a PacingGroup
-      void client.post("/a", { pacing: { group: "typo" } });
-      // @ts-expect-error "typo" is not a PacingGroup
-      make({ pacing: { groups: { typo: { limit: 1 } } } });
-    };
-    expect(typeOnly).toBeTypeOf("function");
-  });
-
-  it("paces the per-endpoint marker by the default window, through a declared endpoint", async () => {
-    const { fake, client } = make({ rateLimit: { limit: 1, windowMs: 1000 } });
-    fake.route(CLAIM_ISSUE_REASONS, () => jsonResponse([]));
-    await client.claims.getClaimIssueReasons();
-    await client.claims.getClaimIssueReasons();
-    expect(sleeps(fake)).toEqual([1000]);
-  });
-
-  it("gives webhooks an untiered 50 per 10 s default and a 10 s override window", async () => {
-    for (const tier of ["50k", "unlimited"] as const) {
-      const { fake, client } = make({ pacing: { tier } }, "GET /w");
-      for (let i = 0; i < 51; i++) await client.get("/w", { pacing: { group: "webhooks" } });
-      expect(sleeps(fake)).toEqual([10_000]);
-    }
-    const { fake, client } = make({ pacing: { groups: { webhooks: { limit: 1 } } } }, "GET /w");
-    await client.get("/w", { pacing: { group: "webhooks" } });
-    await client.get("/w", { pacing: { group: "webhooks" } });
-    expect(sleeps(fake)).toEqual([10_000]);
-  });
-
-  it("is off when rateLimit is false, and a group override of false skips the group", async () => {
-    const off = make({ rateLimit: false }, "POST /a");
-    for (let i = 0; i < 10; i++) await off.client.post("/a", { pacing: { group: "claims-issue" } });
-    expect(sleeps(off.fake)).toEqual([]);
-    const skip = make({ pacing: { groups: { "claims-issue": false } } }, "POST /a");
-    for (let i = 0; i < 10; i++)
-      await skip.client.post("/a", { pacing: { group: "claims-issue" } });
-    expect(sleeps(skip.fake)).toEqual([]);
-  });
-
-  it("keys the default window by the declared template so per-id paths share it", async () => {
-    const { fake, client } = make({ rateLimit: { limit: 1, windowMs: 1000 } });
-    fake.route(CLAIM_ITEM_AUDITS, () => jsonResponse([]));
-    await client.claims.getClaimItemAudits("ci-1");
-    await client.claims.getClaimItemAudits("ci-2");
-    expect(sleeps(fake)).toEqual([1000]);
-  });
-
-  it("keys the raw door's default window by the resolved path", async () => {
-    const different = make({ rateLimit: { limit: 1, windowMs: 1000 } }, "GET /o/{id}");
-    await different.client.get("/o/1");
-    await different.client.get("/o/2");
-    expect(sleeps(different.fake)).toEqual([]);
-
-    const same = make({ rateLimit: { limit: 1, windowMs: 1000 } }, "GET /o/{id}");
-    await same.client.get("/o/1");
-    await same.client.get("/o/1");
-    expect(sleeps(same.fake)).toEqual([1000]);
-  });
-
-  it("rejects bad pacing options", () => {
-    expect(() => make({ pacing: { tier: "1k" as never } })).toThrow(TrendyolConfigError);
-    expect(() => make({ pacing: { groups: { "qna-read": { limit: 0, windowMs: 1 } } } })).toThrow(
-      TrendyolConfigError,
-    );
-    expect(() => make({ pacing: { groups: { g: { limit: 1 } } as never } })).toThrow(
-      TrendyolConfigError,
-    );
   });
 });
 

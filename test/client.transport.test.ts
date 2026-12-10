@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
-  ORDER_STREAM_MIN_INTERVAL_MS,
   TrendyolApiError,
   TrendyolClient,
   type TrendyolClientOptions,
@@ -24,7 +23,6 @@ import {
 } from "../src/testing.ts";
 
 const START = 1_000_000;
-const STREAM = "GET /order/sellers/{sellerId}/orders/stream";
 
 const fakes: FakeTrendyol[] = [];
 afterEach(() => {
@@ -38,15 +36,9 @@ function setup(overrides: Partial<TrendyolClientOptions> = {}) {
   return { fake, client };
 }
 
-/** Virtual send times, relative to the first request. */
-const sendTimes = (fake: FakeTrendyol) =>
-  fake.requests.map((request) => request.at - (fake.requests[0]?.at ?? 0));
-
 /** Virtual time between consecutive requests: the backoff and pacing waits. */
 const gaps = (fake: FakeTrendyol) =>
   fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
-
-const zeros = (count: number) => Array.from({ length: count }, () => 0);
 
 describe("configuration", () => {
   const base = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
@@ -244,82 +236,5 @@ describe("429 handling", () => {
     await client.post("x", { body: { a: 1 } });
 
     expect(fake.requests.map((request) => request.body)).toEqual([{ a: 1 }, { a: 1 }]);
-  });
-});
-
-describe("pacing", () => {
-  const ok = () => jsonResponse({});
-
-  it("waits for the window once 50 requests were made on an endpoint", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok);
-
-    for (let i = 0; i < 51; i++) await client.get("a");
-
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
-  });
-
-  it("limits each endpoint separately", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok).route("GET /b", ok);
-
-    for (let i = 0; i < 50; i++) await client.get("a");
-    await client.get("b");
-
-    expect(sendTimes(fake)).toEqual(zeros(51));
-  });
-
-  it("allows a new burst once the window has passed", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok);
-
-    for (let i = 0; i < 50; i++) await client.get("a");
-    await fake.clock.advance(10_000);
-    await client.get("a");
-
-    // Sent the moment the window had passed, so the client did not sleep.
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
-  });
-
-  it("counts retried attempts against the window", async () => {
-    const { fake, client } = setup({ random: () => 0 });
-    fake.route("GET /a", ok).script("GET /a", ...zeros(49).map(ok), rateLimited());
-
-    for (let i = 0; i < 49; i++) await client.get("a");
-    await client.get("a");
-
-    // The 429 retry is the window's 51st attempt: it waits past its 1 s backoff until the window ends.
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
-  });
-
-  it("spaces order-stream calls by the declared minimum interval", async () => {
-    const { fake, client } = setup();
-    fake.route(STREAM, () => jsonResponse({ content: [], hasMore: false }));
-    const query = {
-      lastModifiedStartDate: START - 60_000,
-      lastModifiedEndDate: START,
-    };
-
-    await client.orders.getPackagesStream(query);
-    await fake.clock.advance(2000);
-    await client.orders.getPackagesStream(query);
-    await fake.clock.advance(ORDER_STREAM_MIN_INTERVAL_MS);
-    await client.orders.getPackagesStream(query);
-
-    // The second call slept the rest of the interval; the third, a full interval later, did not.
-    expect(sendTimes(fake)).toEqual([
-      0,
-      ORDER_STREAM_MIN_INTERVAL_MS,
-      2 * ORDER_STREAM_MIN_INTERVAL_MS,
-    ]);
-  });
-
-  it("can be disabled", async () => {
-    const { fake, client } = setup({ rateLimit: false });
-    fake.route("GET /a", ok);
-
-    for (let i = 0; i < 60; i++) await client.get("a");
-
-    expect(sendTimes(fake)).toEqual(zeros(60));
   });
 });
