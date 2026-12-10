@@ -138,6 +138,20 @@ _Avoid_: Dispute, objection
 A seller-registered URL to which Trendyol pushes event notifications, active or inactive.
 _Avoid_: Callback, subscription
 
+### Responses
+
+**Identity field**:
+A record's own key in a Trendyol answer: the value a seller passes back to address that record again, such as a package id or a barcode. A key that points at another record is not an identity field.
+_Avoid_: Key field, required field
+
+**Structural field**:
+A field of a paged read's envelope that decides whether and how to fetch the next page, such as the page content, the page count or a page token.
+_Avoid_: Envelope field, paging field
+
+**Forgiving field**:
+Any field of a Trendyol answer that is neither an identity field nor a structural field; a value of the wrong type in it reads as absent instead of making the answer unusable.
+_Avoid_: Lenient field, optional field
+
 ### Testing
 
 **Fake Trendyol**:
