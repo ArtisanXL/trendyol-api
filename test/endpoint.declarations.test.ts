@@ -928,6 +928,22 @@ describe("an abort in the middle of an iteration", () => {
   );
 });
 
+describe("an input error before an aborted signal", () => {
+  it("iteratePackagesStream reports a bad query, not the abort", async () => {
+    const { fake, client } = pagedFake("GET /order/sellers/{sellerId}/orders/stream", {});
+    const controller = new AbortController();
+    controller.abort(new Error("caller gave up"));
+
+    const iteration = client.orders.iteratePackagesStream(
+      { lastModifiedStartDate: client.now(), lastModifiedEndDate: client.now() - DAY_MS },
+      { signal: controller.signal },
+    );
+
+    await expect(iteration.next()).rejects.toBeInstanceOf(TrendyolRequestError);
+    expect(fake.requests).toHaveLength(0);
+  });
+});
+
 async function collect<T>(generator: AsyncGenerator<T>): Promise<T[]> {
   const results: T[] = [];
   for await (const result of generator) results.push(result);

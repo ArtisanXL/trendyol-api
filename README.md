@@ -167,8 +167,8 @@ for await (const { page, nextCursor } of client.products.iterateApproved({
 }
 ```
 
-A `nextPageToken` is only accepted by the reads that use page tokens (the product listings); any other paged
-read refuses one with `TrendyolRequestError`.
+A `nextPageToken` is only accepted by the reads that use page tokens (`getApproved`, `getUnapproved` and
+`getApprovedInventoryAndPrice`); any other paged read refuses one with `TrendyolRequestError`.
 
 ### Orders, claims and finance
 

@@ -16,7 +16,10 @@ export const DEFAULT_MAX_PAGES = 5_000;
 
 export interface PageCursor {
   page: number;
-  /** Required by Trendyol once `(page + 1) * size` passes `PAGE_TOKEN_THRESHOLD`. */
+  /**
+   * Required by Trendyol once `(page + 1) * size` passes `PAGE_TOKEN_THRESHOLD`. Only the three product reads use
+   * page tokens; every other paged read refuses one with `TrendyolRequestError` (our own rule, ADR-0003).
+   */
   nextPageToken?: string;
 }
 

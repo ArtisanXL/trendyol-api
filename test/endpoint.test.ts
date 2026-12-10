@@ -21,6 +21,7 @@ import {
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
+import type { PagingRules, ResolvedPagingRules } from "../src/pagination.ts";
 import {
   createFakeTrendyol,
   type FakeHandler,
@@ -678,6 +679,21 @@ describe("paged declarations", () => {
     expect(() => defineEndpoint(pagingSpec({ allowedSizes: [5], defaultSize: 10 }))).toThrow(
       TrendyolConfigError,
     );
+  });
+
+  it("types a declaration as paged only when its paging is surely there", () => {
+    const maybe = undefined as PagingRules | undefined;
+    const endpoint = defineEndpoint({
+      method: "GET",
+      path: "maybe",
+      kind: "read",
+      pacing: ENDPOINT_PACING,
+      response: json(Page),
+      paging: maybe,
+    });
+    expectTypeOf(endpoint.paging).toEqualTypeOf<PagingRules | undefined>();
+    expectTypeOf(PAGED.paging).toEqualTypeOf<ResolvedPagingRules>();
+    expect(endpoint).not.toHaveProperty("paging");
   });
 
   it("stores the rules resolved, frozen and copied", () => {

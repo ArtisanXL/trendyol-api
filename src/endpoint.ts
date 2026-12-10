@@ -93,7 +93,8 @@ export interface EndpointSpec<P extends string, Out> extends EndpointBase<P, Out
 
 /**
  * What {@link defineEndpoint} accepts: a spec whose `paging`, when present, forces `kind: "read"`. `G` is
- * inferred from `paging` alone, so a declaration without it stays a plain endpoint.
+ * inferred from `paging` alone, so a declaration without it stays a plain endpoint. Paging that may be present
+ * already forces `kind: "read"`; only paging that is surely present makes a {@link PagedEndpoint}.
  */
 type DefineSpec<P extends string, Out, G extends PagingRules | undefined> = EndpointBase<P, Out> & {
   kind: [G] extends [undefined] ? EndpointKind : "read";
@@ -121,7 +122,9 @@ export function defineEndpoint<
   const P extends string,
   Out,
   G extends PagingRules | undefined = undefined,
->(spec: DefineSpec<P, Out, G>): [G] extends [undefined] ? Endpoint<P, Out> : PagedEndpoint<P, Out> {
+>(
+  spec: DefineSpec<P, Out, G>,
+): [G] extends [PagingRules] ? PagedEndpoint<P, Out> : Endpoint<P, Out> {
   let pacing = spec.pacing;
   if (pacing !== ENDPOINT_PACING) {
     const groups: readonly unknown[] = Array.isArray(pacing) ? pacing : [pacing];
