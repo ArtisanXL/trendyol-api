@@ -3,11 +3,11 @@ import { callEndpoint, defineEndpoint, json, noBody, raw, type WriteOptions } fr
 import {
   boolean,
   dateWindow,
-  fail,
   finite,
   integer,
   list,
   lookbackOf,
+  looseId,
   nonEmptyString,
   nullish,
   object,
@@ -65,9 +65,16 @@ export type CargoProviderCode = (typeof CARGO_PROVIDER_CODES)[number];
 type OpenCargoProvider = CargoProviderCode | (string & {});
 const CARGO_PROVIDER_PATTERN = /^[A-Z0-9]{2,32}$/;
 
-/** A package line with the quantity that the call applies to. */
+/**
+ * A Trendyol line id as given to a write: a number, or the string the client returns when reading
+ * (`TrendyolOrderLine.lineId`). A string must be digits only and within the safe integer range. The id is
+ * always sent as a JSON number.
+ */
+export type LineId = number | string;
+
+/** A package line with the quantity that the call applies to. `lineId` may be passed as read. */
 export interface PackageLineQuantity {
-  lineId: number;
+  lineId: LineId;
   quantity: number;
 }
 
@@ -92,7 +99,8 @@ export interface BoxInfoInput {
 }
 
 export interface LaborCost {
-  orderLineId: number;
+  /** The line id, as read (string) or as a number. */
+  orderLineId: LineId;
   /** Cost of one single item. */
   laborCostPerItem: number;
 }
@@ -117,7 +125,7 @@ export interface SplitByQuantityPackages {
 
 export interface SplitByQuantityLines {
   /** Per line, one quantity per package to cut off it (each at least 1). */
-  lineQuantities: readonly { lineId: number; quantities: readonly number[] }[];
+  lineQuantities: readonly { lineId: LineId; quantities: readonly number[] }[];
   packages?: never;
 }
 
@@ -140,7 +148,7 @@ const nonNegative = finite({ min: 0 });
 const commaFreeText = refine(nonEmptyString(), (value) =>
   value.includes(",") ? "must not contain a comma" : undefined,
 );
-const packageLines = list(object({ lineId: positiveId, quantity: positiveId }), { min: 1 });
+const packageLines = list(object({ lineId: looseId, quantity: positiveId }), { min: 1 });
 
 // One declaration per endpoint: method, path template, kind, pacing and response live here, once.
 const PACKAGE = "order/sellers/{sellerId}/shipment-packages/{packageId}";
@@ -321,15 +329,6 @@ const MANUAL_RETURN_BY_TRACKING = defineEndpoint({
   response: noBody,
 });
 
-function assertTrackingNumber(cargoTrackingNumber: number | string): void {
-  if (typeof cargoTrackingNumber === "number" && !Number.isSafeInteger(cargoTrackingNumber)) {
-    fail(
-      "cargoTrackingNumber",
-      "must be a whole number within the safe range; pass larger values as a string",
-    );
-  }
-}
-
 /**
  * Order packages through the cursor-based stream endpoint. The paged v2 endpoint stops at 10,000
  * records and is deliberately not offered.
@@ -394,6 +393,7 @@ export class OrdersApi {
    * Moves a package to `Picking` or `Invoiced`; the new status shows in the order stream a moment later.
    * Resolves when Trendyol answers 200 (no body). Never retried after a 5xx or network error
    * (`outcomeUnknown`): read the package back before sending again. `invoiceNumber` is any non-empty string.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async updatePackageStatus(
@@ -430,6 +430,7 @@ export class OrdersApi {
   /**
    * Reports lines the seller cannot supply ("unable to supply"). The package is cancelled and Trendyol
    * creates a new one under the same order number, with a new package id. Irreversible.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async cancelOrderPackageItem(
@@ -532,6 +533,7 @@ export class OrdersApi {
    * for labor cost"), whatever the package status (Created, Picking, Invoiced, Shipped), the number of
    * lines or the cost. Every stage test-order line comes back in category 626, so no eligible package could
    * be made and the success path is unverified. An unknown line is a 404 (2026-12-03).
+   * `orderLineId` may be given as read, as a string or a number ({@link LineId}).
    * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #38).
    */
   async updateLaborCosts(
@@ -540,7 +542,7 @@ export class OrdersApi {
     options: WriteOptions = {},
   ): Promise<void> {
     const body = parseInput(
-      list(object({ orderLineId: positiveId, laborCostPerItem: nonNegative }), { min: 1 }),
+      list(object({ orderLineId: looseId, laborCostPerItem: nonNegative }), { min: 1 }),
       costs,
       "costs",
     );
@@ -555,7 +557,8 @@ export class OrdersApi {
    * in Created and Invoiced; the condition is not identified. PTT packages always answered 400
    * `PACKAGE_STATUS_NOT_VALID` (error body `{ error: { status, errors: [{ code, type, title }] } }`),
    * and so does a Shipped Aras package. TEX is not reachable on stage (`changeCargoProvider` to `TEXMP`
-   * answers 409 `CPE007`).
+   * answers 409 `CPE007`). Pass a tracking number above 2^53 as a string: such a number has lost digits and
+   * is refused.
    */
   async createCommonLabel(
     cargoTrackingNumber: number | string,
@@ -592,6 +595,7 @@ export class OrdersApi {
    * 2026-12-03 stage seemed to send a PDF link; that was not reproduced. Stage answers 200 for any numeric
    * tracking number, also one that belongs to no package, always with one canned label, so it never showed
    * an empty or "not ready" answer; a non-numeric number is a 500. Stage-checked on 2026-12-07 (ADR-0008).
+   * Pass a tracking number above 2^53 as a string: such a number has lost digits and is refused.
    */
   async getCommonLabel(
     cargoTrackingNumber: number | string,
@@ -610,6 +614,7 @@ export class OrdersApi {
    * Splits lines off a package. One group sends `/split`, several groups send `/multi-split` (one new
    * package per group); both leave the original `UnPacked`, and lines left out of every group move
    * together into a package of their own. Only Created, Picking and Invoiced packages can be split.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    *
    * Every call creates new packages, so it is NOT safe to repeat: it is retried only after a 429 (pass
    * `retry: false` to turn that off). After ANY 5xx (502 and 504 included; stage even answered 500 to
@@ -627,14 +632,10 @@ export class OrdersApi {
    */
   async splitPackageByLines(
     packageId: number | string,
-    groups: readonly (readonly number[])[],
+    groups: readonly (readonly LineId[])[],
     options: WriteOptions = {},
   ): Promise<TrendyolSplitResult> {
-    const lineIdGroups = parseInput(
-      list(list(positiveId, { min: 1 }), { min: 1 }),
-      groups,
-      "groups",
-    );
+    const lineIdGroups = parseInput(list(list(looseId, { min: 1 }), { min: 1 }), groups, "groups");
     const [only, ...rest] = lineIdGroups;
     if (rest.length === 0) {
       return callEndpoint(
@@ -661,6 +662,7 @@ export class OrdersApi {
    * (`/quantity-split`). Same safety rules as {@link splitPackageByLines}: not safe to repeat, only a 429
    * is retried, and after ANY 5xx or `outcomeUnknown` read the order stream (`originPackageIds`) before
    * resending. Stage returns no new package ids.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    *
    * Server rules seen on stage on 2026-12-07 (not enforced here): a quantity above the line quantity
    * is a 400 `fulfillment.api.split.is.not.valid.request.generated.the.same.package` (2026-12-03: 500, not
@@ -680,7 +682,7 @@ export class OrdersApi {
         object({
           packages: optional(list(object({ lines: packageLines }), { min: 1 })),
           lineQuantities: optional(
-            list(object({ lineId: positiveId, quantities: list(positiveId, { min: 1 }) }), {
+            list(object({ lineId: looseId, quantities: list(positiveId, { min: 1 }) }), {
               min: 1,
             }),
           ),
@@ -810,7 +812,6 @@ export class OrdersApi {
     cargoTrackingNumber: number | string,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertTrackingNumber(cargoTrackingNumber);
     await callEndpoint(
       this.#client,
       MANUAL_DELIVER_BY_TRACKING,
@@ -840,7 +841,6 @@ export class OrdersApi {
     cargoTrackingNumber: number | string,
     options: WriteOptions = {},
   ): Promise<void> {
-    assertTrackingNumber(cargoTrackingNumber);
     await callEndpoint(
       this.#client,
       MANUAL_RETURN_BY_TRACKING,

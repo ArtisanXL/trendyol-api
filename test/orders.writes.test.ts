@@ -258,6 +258,143 @@ describe("orders.updateLaborCosts", () => {
   });
 });
 
+describe("line ids as read", () => {
+  const STREAM = "GET /order/sellers/{sellerId}/orders/stream";
+  const SPLIT = `POST ${PACKAGE}/split`;
+  const MULTI_SPLIT = `POST ${PACKAGE}/multi-split`;
+  const SPLIT_PACKAGES = `POST ${PACKAGE}/split-packages`;
+  const QUANTITY_SPLIT = `POST ${PACKAGE}/quantity-split`;
+
+  it("passes the lines of a package read from the stream back to the order writes unchanged", async () => {
+    const { fake, client, requests } = make({ rateLimit: false });
+    fake.script(
+      STREAM,
+      jsonResponse({
+        content: [
+          {
+            shipmentPackageId: 777,
+            orderNumber: "10654411111",
+            lines: [
+              { lineId: 4765111111, quantity: 2 },
+              { lineId: 4765111112, quantity: 1 },
+            ],
+          },
+        ],
+        hasMore: false,
+      }),
+    );
+    for (const route of [PACKAGE_STATUS, SPLIT, MULTI_SPLIT, LABOR_COSTS]) {
+      fake.route(route, () => status(200));
+    }
+    const page = await client.orders.getPackagesStream({
+      lastModifiedStartDate: NOW - 1000,
+      lastModifiedEndDate: NOW,
+    });
+    const lines = page.content[0]?.lines ?? [];
+    expect(lines.map((line) => line.lineId)).toEqual(["4765111111", "4765111112"]);
+
+    await client.orders.updatePackageStatus(777, {
+      status: "Picking",
+      lines: lines.map(({ lineId, quantity }) => ({ lineId, quantity: quantity ?? 1 })),
+    });
+    await client.orders.splitPackageByLines(777, [[lines[0]?.lineId ?? ""]]);
+    await client.orders.splitPackageByLines(
+      777,
+      lines.map((line) => [line.lineId]),
+    );
+    await client.orders.updateLaborCosts(
+      777,
+      lines.map((line) => ({ orderLineId: line.lineId, laborCostPerItem: 1 })),
+    );
+
+    expect(requests.slice(1).map((r) => JSON.stringify(r.body))).toEqual([
+      '{"status":"Picking","lines":[{"lineId":4765111111,"quantity":2},{"lineId":4765111112,"quantity":1}],"params":{}}',
+      '{"orderLineIds":[4765111111]}',
+      '{"splitGroups":[{"orderLineIds":[4765111111]},{"orderLineIds":[4765111112]}]}',
+      '[{"orderLineId":4765111111,"laborCostPerItem":1},{"orderLineId":4765111112,"laborCostPerItem":1}]',
+    ]);
+  });
+
+  it("accepts string line ids in the cancel and quantity-split bodies and sends them as numbers", async () => {
+    const { client, requests } = answering(
+      [UNSUPPLIED, SPLIT_PACKAGES, QUANTITY_SPLIT],
+      status(200),
+      { rateLimit: false },
+    );
+    await client.orders.cancelOrderPackageItem(777, {
+      lines: [{ lineId: "11", quantity: 1 }],
+      reasonId: 500,
+    });
+    await client.orders.splitPackageByQuantity(777, {
+      packages: [{ lines: [{ lineId: "11", quantity: 1 }] }],
+    });
+    await client.orders.splitPackageByQuantity(777, {
+      lineQuantities: [{ lineId: "9007199254740991", quantities: [1] }],
+    });
+    expect(requests.map((r) => JSON.stringify(r.body))).toEqual([
+      '{"lines":[{"lineId":11,"quantity":1}],"reasonId":500}',
+      '{"splitPackages":[{"packageDetails":[{"orderLineId":11,"quantities":1}]}]}',
+      '{"quantitySplit":[{"orderLineId":9007199254740991,"quantities":[1]}]}',
+    ]);
+  });
+
+  it.each([
+    ["a non-numeric", "12a"],
+    ["an empty", ""],
+    ["a zero", "0"],
+    ["a negative", "-1"],
+    ["an above-the-safe-range", "9007199254740992"],
+  ])("refuses %s line id string with its field path", async (_case, lineId) => {
+    const { client, requests } = make();
+    const expected = (path: string) =>
+      `\`${path}\` must be a positive whole number or a digit string within the safe integer range`;
+    const messageFrom = (call: Promise<unknown>) =>
+      call.then(
+        () => "resolved",
+        (error: Error) => error.message,
+      );
+    expect(
+      await messageFrom(
+        client.orders.updatePackageStatus(777, {
+          status: "Picking",
+          lines: [{ lineId, quantity: 1 }],
+        }),
+      ),
+    ).toBe(expected("input.lines[0].lineId"));
+    expect(
+      await messageFrom(
+        client.orders.cancelOrderPackageItem(777, {
+          lines: [{ lineId, quantity: 1 }],
+          reasonId: 500,
+        }),
+      ),
+    ).toBe(expected("input.lines[0].lineId"));
+    expect(await messageFrom(client.orders.splitPackageByLines(777, [["1", lineId]]))).toBe(
+      expected("groups[0][1]"),
+    );
+    expect(
+      await messageFrom(
+        client.orders.splitPackageByQuantity(777, {
+          packages: [{ lines: [{ lineId, quantity: 1 }] }],
+        }),
+      ),
+    ).toBe(expected("input.packages[0].lines[0].lineId"));
+    expect(
+      await messageFrom(
+        client.orders.splitPackageByQuantity(777, {
+          lineQuantities: [{ lineId, quantities: [1] }],
+        }),
+      ),
+    ).toBe(expected("input.lineQuantities[0].lineId"));
+    expect(
+      await messageFrom(
+        client.orders.updateLaborCosts(777, [{ orderLineId: lineId, laborCostPerItem: 1 }]),
+      ),
+    ).toBe(expected("costs[0].orderLineId"));
+    expect(requests).toEqual([]);
+  });
+});
+
 describe("common label", () => {
   it("createCommonLabel posts ZPL by default, with optional fields", async () => {
     const { client, requests } = answering(CREATE_LABEL, status(200));
@@ -281,6 +418,13 @@ describe("common label", () => {
     await rejectsLocally((c) => c.orders.createCommonLabel(1, { boxQuantity: 0 }));
     await rejectsLocally((c) => c.orders.createCommonLabel(1, { volumetricHeight: -1 }));
     await rejectsLocally((c) => c.orders.getCommonLabel("1/2"));
+  });
+
+  it("refuses a tracking number given as an unsafe-integer number and sends nothing", async () => {
+    // 2^53 + 1 cannot be a number: it is already 2^53, a different tracking number.
+    const unsafe = Number("9007199254740993");
+    await rejectsLocally((c) => c.orders.createCommonLabel(unsafe));
+    await rejectsLocally((c) => c.orders.getCommonLabel(unsafe));
   });
 
   it("getCommonLabel returns every label", async () => {
