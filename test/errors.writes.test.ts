@@ -66,10 +66,10 @@ describe("writeOutcome", () => {
     ["a 504", apiError(504)],
     ["a 399", apiError(399)],
     ["a TrendyolRedirectError", new TrendyolRedirectError(302)],
-    ["a malformed read answer", new TrendyolMalformedResponseError()],
+    ["a malformed read answer", new TrendyolMalformedResponseError({ writeAccepted: false })],
     [
       "an oversized answer without writeAccepted",
-      new TrendyolResponseTooLargeError(1000, { outcomeUnknown: true }),
+      new TrendyolResponseTooLargeError(1000, { writeAccepted: false, outcomeUnknown: true }),
     ],
     ["an AbortError", new DOMException("aborted", "AbortError")],
     ["a plain Error", new Error("boom")],
