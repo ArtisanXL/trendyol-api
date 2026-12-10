@@ -161,11 +161,7 @@ const packageLines = list(object({ lineId: looseId, quantity: positiveId }), { m
 // One declaration per endpoint: method, path template, kind, pacing and response live here, once.
 const PACKAGE = "order/sellers/{sellerId}/shipment-packages/{packageId}";
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const ORDER_ENDPOINTS = {
   getShipmentPackagesStream: defineEndpoint({
     method: "GET",

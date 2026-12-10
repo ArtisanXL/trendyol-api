@@ -31,11 +31,7 @@ export interface QuestionsQuery {
   orderByDirection?: string;
 }
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const QUESTION_ENDPOINTS = {
   getQuestionFilter: defineEndpoint({
     method: "GET",

@@ -9,10 +9,8 @@ import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 const sellerIdHeader = ({ sellerId }: { sellerId: string }) => ({ sellerID: sellerId });
 
 /**
- * Every stage endpoint, keyed by operation name (docs/endpoints.md). Trendyol documents no service group for
- * them, so the per-endpoint window is intentional. Internal: read by `StageApi` and the endpoint registry, and
- * no entry point exports it.
- * @internal
+ * Trendyol documents no service group for the stage endpoints, so the per-endpoint window is intentional.
+ * @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts.
  */
 export const STAGE_ENDPOINTS = {
   createTestOrder: defineEndpoint({

@@ -80,11 +80,7 @@ export interface CreateClaimIssueInput {
 /** @deprecated Use {@link WriteOptions}; it already carries `signal` and `retry`. */
 export type WriteCallOptions = WriteOptions;
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const CLAIM_ENDPOINTS = {
   getClaims: defineEndpoint({
     method: "GET",

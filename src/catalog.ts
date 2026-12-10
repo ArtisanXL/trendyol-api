@@ -50,11 +50,7 @@ const read = <const P extends string, Out>(path: P, schema: Parameters<typeof js
     response: json(schema),
   });
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const CATALOG_ENDPOINTS = {
   getBrands: defineEndpoint({
     method: "GET",

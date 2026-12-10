@@ -59,10 +59,8 @@ const write = <const P extends string>(method: "PUT" | "DELETE", path: P) =>
   defineEndpoint({ method, path, kind: "write", pacing: "webhooks", response: noBody });
 
 /**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). All six share our own
- * `webhooks` pacing group, as Trendyol documents no limit for them. Internal: read by the endpoint registry,
- * and no entry point exports it.
- * @internal
+ * All six share our own `webhooks` pacing group, as Trendyol documents no limit for them.
+ * @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts.
  */
 export const WEBHOOK_ENDPOINTS = {
   getWebhooks: defineEndpoint({

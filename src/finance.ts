@@ -24,9 +24,8 @@ import { ENDPOINT_PACING } from "./rate-limit.ts";
 export const FINANCE_MAX_WINDOW_DAYS = 15;
 
 /**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: no entry point
- * exports it. Trendyol documents no service group for the finance reads: the per-endpoint window is intentional.
- * @internal
+ * Trendyol documents no service group for the finance reads: the per-endpoint window is intentional.
+ * @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts.
  */
 export const FINANCE_ENDPOINTS = {
   getSettlements: defineEndpoint({

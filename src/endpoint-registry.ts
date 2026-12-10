@@ -20,7 +20,13 @@ import { WEBHOOK_ENDPOINTS } from "./webhooks.ts";
  */
 export type AnyEndpoint = Omit<Endpoint<string, unknown>, "numeric">;
 
-/** Every module's keyed declarations. */
+/**
+ * Every module's keyed declarations. The convention for the `*_ENDPOINTS` objects, stated here once:
+ * each declaring module exports one, holding every endpoint it declares, keyed by operation name (the
+ * Operation cell of docs/endpoints.md). It is internal: only this registry and the `*Api` class that
+ * sends its endpoints read it, and no entry point exports it. Each carries `@internal`, so `stripInternal` keeps it out
+ * of the built `.d.ts`, and its JSDoc is a one-line pointer here plus any note of its own.
+ */
 export const MODULE_ENDPOINTS: Readonly<Record<string, Readonly<Record<string, AnyEndpoint>>>> =
   Object.freeze({
     catalog: CATALOG_ENDPOINTS,

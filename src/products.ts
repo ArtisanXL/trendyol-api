@@ -179,11 +179,7 @@ const listing = <const P extends string, Out>(path: P, schema: Parameters<typeof
     paging: { maxSize: MAX_PAGE_SIZE, pageTokens: true },
   });
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const PRODUCT_ENDPOINTS = {
   createProducts: batchWrite("POST", "product/sellers/{sellerId}/v2/products", "product-write"),
   updateUnapprovedProducts: batchWrite(

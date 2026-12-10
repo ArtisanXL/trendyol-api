@@ -90,11 +90,7 @@ const httpsLink = refine(string(), (value) => {
 });
 const INVALID_LINK = "must be an https:// URL without credentials";
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const INVOICE_ENDPOINTS = {
   // Trendyol documents no rate limit for the invoice endpoints: the per-endpoint window is intentional.
   sendInvoiceLink: defineEndpoint({

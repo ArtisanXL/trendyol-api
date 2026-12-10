@@ -10,11 +10,7 @@ const ADDRESSES_STOREFRONT: HeaderLimit = {
   expectation: "two uppercase letters, like TR",
 };
 
-/**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
- * @internal
- */
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
 export const SELLER_ENDPOINTS = {
   getSuppliersAddresses: defineEndpoint({
     method: "GET",
