@@ -18,7 +18,7 @@ import {
   batchResultPending,
   batchResultWithoutStatus,
   buyboxResponse,
-} from "./fixtures/product-writes.ts";
+} from "./fixtures/products.writes.ts";
 
 const PRICE_AND_INVENTORY = "POST /inventory/sellers/{sellerId}/products/price-and-inventory";
 const BATCH_RESULT = "GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}";

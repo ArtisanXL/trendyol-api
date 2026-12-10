@@ -12,7 +12,7 @@ import {
   splitMultiResponse,
   splitQuantityResponse,
   splitSingleResponse,
-} from "./fixtures/order-splits.ts";
+} from "./fixtures/orders.splits.ts";
 
 const PKG = "https://apigw.trendyol.com/integration/order/sellers/12345/shipment-packages/777";
 const SELLER = "https://apigw.trendyol.com/integration/order/sellers/12345";

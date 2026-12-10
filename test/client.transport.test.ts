@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
-  ORDER_STREAM_MIN_INTERVAL_MS,
+  STAGE_BASE_URL,
   TrendyolApiError,
   TrendyolClient,
   type TrendyolClientOptions,
@@ -10,6 +10,7 @@ import {
   TrendyolNetworkError,
   TrendyolRateLimitError,
   TrendyolRedirectError,
+  TrendyolRequestError,
   TrendyolResponseTooLargeError,
   TrendyolTimeoutError,
   TrendyolUnauthorizedError,
@@ -17,14 +18,15 @@ import {
 import {
   createFakeTrendyol,
   type FakeTrendyol,
+  hang,
   hangBody,
   jsonResponse,
+  networkError,
   rateLimited,
   status,
 } from "../src/testing.ts";
 
 const START = 1_000_000;
-const STREAM = "GET /order/sellers/{sellerId}/orders/stream";
 
 const fakes: FakeTrendyol[] = [];
 afterEach(() => {
@@ -38,15 +40,21 @@ function setup(overrides: Partial<TrendyolClientOptions> = {}) {
   return { fake, client };
 }
 
-/** Virtual send times, relative to the first request. */
-const sendTimes = (fake: FakeTrendyol) =>
-  fake.requests.map((request) => request.at - (fake.requests[0]?.at ?? 0));
+/** A client on a fresh fake whose `routes` answer 200 `{}`; the clock starts at 0. */
+function make(
+  options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {},
+  ...routes: string[]
+) {
+  const fake = createFakeTrendyol({ sellerId: 12345, clock: { start: 0 } });
+  fakes.push(fake);
+  for (const route of routes) fake.route(route, () => jsonResponse({}));
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, client, requests: fake.requests };
+}
 
 /** Virtual time between consecutive requests: the backoff and pacing waits. */
 const gaps = (fake: FakeTrendyol) =>
   fake.requests.slice(1).map((request, i) => request.at - (fake.requests[i]?.at ?? 0));
-
-const zeros = (count: number) => Array.from({ length: count }, () => 0);
 
 describe("configuration", () => {
   const base = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
@@ -247,79 +255,130 @@ describe("429 handling", () => {
   });
 });
 
-describe("pacing", () => {
-  const ok = () => jsonResponse({});
-
-  it("waits for the window once 50 requests were made on an endpoint", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok);
-
-    for (let i = 0; i < 51; i++) await client.get("a");
-
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
+describe("write request shape", () => {
+  it("sends PATCH with a JSON body and Content-Type", async () => {
+    const { client, requests } = make({}, "PATCH /x/y");
+    await client.patch("/x/y", { body: { a: 1 } });
+    expect(requests[0]).toMatchObject({ method: "PATCH", body: { a: 1 } });
+    expect(requests[0]?.url.href).toBe("https://apigw.trendyol.com/integration/x/y");
+    expect(requests[0]?.headers["content-type"]).toBe("application/json");
   });
 
-  it("limits each endpoint separately", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok).route("GET /b", ok);
-
-    for (let i = 0; i < 50; i++) await client.get("a");
-    await client.get("b");
-
-    expect(sendTimes(fake)).toEqual(zeros(51));
+  it("exposes the stage host constant only", () => {
+    expect(STAGE_BASE_URL).toBe("https://stageapigw.trendyol.com/integration");
   });
 
-  it("allows a new burst once the window has passed", async () => {
-    const { fake, client } = setup();
-    fake.route("GET /a", ok);
-
-    for (let i = 0; i < 50; i++) await client.get("a");
-    await fake.clock.advance(10_000);
-    await client.get("a");
-
-    // Sent the moment the window had passed, so the client did not sleep.
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
+  it("sends multipart as is and leaves Content-Type to fetch", async () => {
+    const { client, requests } = make({}, "POST /upload");
+    const form = new FormData();
+    form.set("file", new Blob(["hello"], { type: "text/plain" }), "a.txt");
+    await client.post("/upload", { form });
+    expect(requests[0]?.body).toBe(form);
+    expect(requests[0]?.headers["content-type"]).toBeUndefined();
   });
 
-  it("counts retried attempts against the window", async () => {
-    const { fake, client } = setup({ random: () => 0 });
-    fake.route("GET /a", ok).script("GET /a", ...zeros(49).map(ok), rateLimited());
+  it("refuses body and form together", async () => {
+    const { client, requests } = make();
+    await expect(client.post("/x", { body: {}, form: new FormData() })).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    expect(requests).toHaveLength(0);
+  });
+});
 
-    for (let i = 0; i < 49; i++) await client.get("a");
-    await client.get("a");
-
-    // The 429 retry is the window's 51st attempt: it waits past its 1 s backoff until the window ends.
-    expect(sendTimes(fake)).toEqual([...zeros(50), 10_000]);
+describe("default headers", () => {
+  it("applies client headers to every request and lets per-request headers win", async () => {
+    const { client, requests } = make(
+      { headers: { "X-Env": "a", "X-Other": "1" } },
+      "GET /a",
+      "GET /b",
+    );
+    await client.get("/a");
+    await client.get("/b", { headers: { "X-Env": "b" } });
+    expect(requests[0]?.headers["x-env"]).toBe("a");
+    expect(requests[1]?.headers["x-env"]).toBe("b");
+    expect(requests[1]?.headers["x-other"]).toBe("1");
   });
 
-  it("spaces order-stream calls by the declared minimum interval", async () => {
-    const { fake, client } = setup();
-    fake.route(STREAM, () => jsonResponse({ content: [], hasMore: false }));
-    const query = {
-      lastModifiedStartDate: START - 60_000,
-      lastModifiedEndDate: START,
-    };
+  it("rejects protected headers at construction and per request, in any case", async () => {
+    for (const name of ["Authorization", "user-agent", "CONTENT-TYPE"]) {
+      expect(() => make({ headers: { [name]: "x" } })).toThrow(TrendyolConfigError);
+      const { client, requests } = make();
+      await expect(client.get("/a", { headers: { [name]: "x" } })).rejects.toBeInstanceOf(
+        TrendyolRequestError,
+      );
+      expect(requests).toHaveLength(0);
+    }
+  });
+});
 
-    await client.orders.getPackagesStream(query);
-    await fake.clock.advance(2000);
-    await client.orders.getPackagesStream(query);
-    await fake.clock.advance(ORDER_STREAM_MIN_INTERVAL_MS);
-    await client.orders.getPackagesStream(query);
+describe("write retries", () => {
+  it("does not retry 5xx or other errors on writes", async () => {
+    for (const code of [400, 500, 502, 504]) {
+      const { fake, client, requests } = make();
+      fake.route("POST /x", [status(code, {})]);
+      await expect(client.post("/x", { body: {} })).rejects.toBeInstanceOf(TrendyolApiError);
+      expect(requests).toHaveLength(1);
+    }
+  });
 
-    // The second call slept the rest of the interval; the third, a full interval later, did not.
-    expect(sendTimes(fake)).toEqual([
-      0,
-      ORDER_STREAM_MIN_INTERVAL_MS,
-      2 * ORDER_STREAM_MIN_INTERVAL_MS,
+  it("retries 429 on writes and resends an identical body", async () => {
+    const { fake, client, requests } = make();
+    fake.route("POST /x", [rateLimited(), rateLimited(), jsonResponse({})]);
+    await client.post("/x", { body: { items: [1, 2] } });
+    expect(requests.map((r) => r.body)).toEqual([
+      { items: [1, 2] },
+      { items: [1, 2] },
+      { items: [1, 2] },
     ]);
   });
 
-  it("can be disabled", async () => {
-    const { fake, client } = setup({ rateLimit: false });
-    fake.route("GET /a", ok);
+  it("resends the same multipart form on a 429 retry", async () => {
+    const { fake, client, requests } = make();
+    fake.route("POST /x", [rateLimited(), jsonResponse({})]);
+    const form = new FormData();
+    form.set("n", "1");
+    await client.post("/x", { form });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.body).toBe(form);
+    expect(requests[1]?.body).toBe(form);
+  });
 
-    for (let i = 0; i < 60; i++) await client.get("a");
+  it("does not retry 429 with retry: false", async () => {
+    const { fake, client, requests } = make();
+    fake.route("POST /x", [rateLimited()]);
+    await expect(client.post("/x", { body: {}, retry: false })).rejects.toBeInstanceOf(
+      TrendyolRateLimitError,
+    );
+    expect(requests).toHaveLength(1);
+  });
 
-    expect(sendTimes(fake)).toEqual(zeros(60));
+  it("marks network failures and timeouts of writes as outcomeUnknown, reads not", async () => {
+    const write = make();
+    write.fake.route("POST /x", [networkError("socket hang up")]);
+    const writeError = await write.client.post("/x", { body: {} }).catch((e: unknown) => e);
+    expect(writeError).toBeInstanceOf(TrendyolNetworkError);
+    expect((writeError as TrendyolNetworkError).outcomeUnknown).toBe(true);
+
+    const read = make();
+    read.fake.route("GET /x", [networkError("socket hang up")]);
+    const readError = await read.client.get("/x").catch((e: unknown) => e);
+    expect((readError as TrendyolNetworkError).outcomeUnknown).toBe(false);
+  });
+
+  it("times out a request whose fetch never answers after timeoutMs of virtual time", async () => {
+    const { fake, client } = make({ timeoutMs: 30_000 });
+    fake.route("PUT /x", [hang()]).route("GET /x", [hang()]);
+
+    const start = fake.clock.now();
+    const writeError = await client.put("/x", { body: {} }).catch((e: unknown) => e);
+    expect(writeError).toBeInstanceOf(TrendyolTimeoutError);
+    expect((writeError as TrendyolTimeoutError).outcomeUnknown).toBe(true);
+    expect(fake.clock.now() - start).toBe(30_000);
+
+    const readError = await client.get("/x").catch((e: unknown) => e);
+    expect(readError).toBeInstanceOf(TrendyolTimeoutError);
+    expect((readError as TrendyolTimeoutError).outcomeUnknown).toBe(false);
+    expect(fake.clock.now() - start).toBe(60_000);
   });
 });

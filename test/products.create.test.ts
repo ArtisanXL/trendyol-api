@@ -33,8 +33,8 @@ import {
   type Reply,
   stageError,
 } from "../src/testing.ts";
-import { auditPage, createItem } from "./fixtures/product-create-writes.ts";
-import { batchAccepted } from "./fixtures/product-writes.ts";
+import { auditPage, createItem } from "./fixtures/products.create.ts";
+import { batchAccepted } from "./fixtures/products.writes.ts";
 
 const PRODUCTS = "/product/sellers/{sellerId}";
 const CREATE = `POST ${PRODUCTS}/v2/products`;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { INVOICE_FILE_MAX_BYTES, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import {
   orderWriteOutcomes,
   type WriteOutcome,
@@ -15,11 +15,9 @@ import {
 import {
   commonLabelError,
   commonLabelResponse,
-  JPEG_BYTES,
   orderError,
   PDF_BYTES,
-  PNG_BYTES,
-} from "./fixtures/order-writes.ts";
+} from "./fixtures/orders.writes.ts";
 
 const BASE = "https://apigw.trendyol.com/integration";
 const PKG = `${BASE}/order/sellers/12345/shipment-packages/777`;
@@ -326,161 +324,6 @@ describe("common label", () => {
   });
 });
 
-describe("invoices.sendInvoiceLink", () => {
-  it("posts the link and package id", async () => {
-    const { client, requests } = answering(INVOICE_LINK, status(201));
-    await expect(
-      client.invoices.sendInvoiceLink({
-        shipmentPackageId: 777,
-        invoiceLink: "https://example.com/inv/1.pdf",
-      }),
-    ).resolves.toBeUndefined();
-    expect(requests[0]?.method).toBe("POST");
-    expect(requests[0]?.url.href).toBe(`${BASE}/sellers/12345/seller-invoice-links`);
-    expect(requests[0]?.body).toEqual({
-      invoiceLink: "https://example.com/inv/1.pdf",
-      shipmentPackageId: 777,
-    });
-  });
-
-  it("sends invoiceNumber and invoiceDateTime when given", async () => {
-    const { client, requests } = answering(INVOICE_LINK, status(201));
-    await client.invoices.sendInvoiceLink({
-      shipmentPackageId: 777,
-      invoiceLink: "https://example.com/inv/1.pdf",
-      invoiceDateTime: NOW - 1000,
-      invoiceNumber: "ABC2026000000001",
-    });
-    expect(requests[0]?.body).toMatchObject({
-      invoiceDateTime: NOW - 1000,
-      invoiceNumber: "ABC2026000000001",
-    });
-  });
-
-  it("rejects non-https links, credentials, bad numbers and ids", async () => {
-    const ok = { shipmentPackageId: 777, invoiceLink: "https://example.com/a.pdf" };
-    const bad: unknown[] = [
-      { ...ok, invoiceLink: "http://example.com/a.pdf" },
-      { ...ok, invoiceLink: "ftp://example.com/a.pdf" },
-      { ...ok, invoiceLink: "javascript:alert(1)" },
-      { ...ok, invoiceLink: "file:///etc/passwd" },
-      { ...ok, invoiceLink: "/etc/passwd" },
-      { ...ok, invoiceLink: "https://user:pw@example.com/a.pdf" },
-      { ...ok, invoiceLink: " https://x/a" },
-      { ...ok, invoiceLink: "https://x/a b" },
-      { ...ok, invoiceLink: "HTTPS://EXAMPLE.com/\n" },
-      { ...ok, invoiceLink: "HTTPS://EXAMPLE.com/a" },
-      { ...ok, invoiceLink: "https://example.com/a\tb" },
-      { ...ok, invoiceLink: "https:example.com" },
-      { ...ok, invoiceLink: "https:///x" },
-      { ...ok, invoiceLink: "https:\\\\example.com" },
-      { ...ok, invoiceLink: "" },
-      { ...ok, shipmentPackageId: 0 },
-      { ...ok, shipmentPackageId: "777" },
-      { ...ok, invoiceNumber: "ABC20260000001" },
-      { ...ok, invoiceNumber: "ABC2019000000001" },
-      { ...ok, invoiceDateTime: 1.5 },
-      null,
-    ];
-    for (const input of bad) {
-      await rejectsLocally((c) => c.invoices.sendInvoiceLink(input as never));
-    }
-  });
-});
-
-describe("invoices.deleteInvoiceLink", () => {
-  it("posts serviceSourceId, channelId 1 and customerId", async () => {
-    const { client, requests } = answering(DELETE_INVOICE_LINK, status(202));
-    await client.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 99 });
-    expect(requests[0]?.method).toBe("POST");
-    expect(requests[0]?.url.href).toBe(`${BASE}/sellers/12345/seller-invoice-links/delete`);
-    expect(requests[0]?.body).toEqual({
-      serviceSourceId: 777,
-      channelId: 1,
-      customerId: 99,
-    });
-    await rejectsLocally((c) =>
-      c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 0 }),
-    );
-    await rejectsLocally((c) =>
-      c.invoices.deleteInvoiceLink({ shipmentPackageId: 0, customerId: 1 }),
-    );
-  });
-});
-
-describe("invoices.uploadInvoiceFile", () => {
-  const upload = (file: Blob | Uint8Array, extra: Record<string, unknown> = {}) => ({
-    shipmentPackageId: 777,
-    file,
-    ...extra,
-  });
-
-  it("sends multipart with the package id and a file named by its detected type", async () => {
-    const { client, requests } = answering(INVOICE_FILE, status(201));
-    await client.invoices.uploadInvoiceFile(upload(PDF_BYTES));
-    const request = requests[0];
-    expect(request?.method).toBe("POST");
-    expect(request?.url.href).toBe(`${BASE}/sellers/12345/seller-invoice-file`);
-    expect(request?.headers["content-type"]).toBeUndefined();
-    const form = request?.body as FormData;
-    expect(form).toBeInstanceOf(FormData);
-    expect(form.get("shipmentPackageId")).toBe("777");
-    const file = form.get("file") as File;
-    expect(file.name).toBe("invoice.pdf");
-    expect(file.type).toBe("application/pdf");
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(PDF_BYTES);
-  });
-
-  it("detects PNG and JPEG, accepts Blob input, and adds optional fields", async () => {
-    const { client, requests } = answering(INVOICE_FILE, status(200));
-    await client.invoices.uploadInvoiceFile(
-      upload(new Blob([PNG_BYTES]), { invoiceNumber: "ABC2026000000001", invoiceDateTime: NOW }),
-    );
-    await client.invoices.uploadInvoiceFile(upload(JPEG_BYTES));
-    const png = requests[0]?.body as FormData;
-    expect((png.get("file") as File).name).toBe("invoice.png");
-    expect(png.get("invoiceNumber")).toBe("ABC2026000000001");
-    expect(png.get("invoiceDateTime")).toBe(String(NOW));
-    const jpeg = requests[1]?.body as FormData;
-    expect((jpeg.get("file") as File).type).toBe("image/jpeg");
-  });
-
-  it("ignores a declared MIME type and file name: only magic bytes count", async () => {
-    const { client } = answering(INVOICE_FILE, status(201));
-    const notPdf = new File([new TextEncoder().encode("MZ not a pdf")], "invoice.pdf", {
-      type: "application/pdf",
-    });
-    await expect(client.invoices.uploadInvoiceFile(upload(notPdf))).rejects.toBeInstanceOf(
-      TrendyolRequestError,
-    );
-  });
-
-  it("rejects local paths, empty, oversized, unknown and future-dated input", async () => {
-    const big = new Uint8Array(INVOICE_FILE_MAX_BYTES + 1);
-    big.set(PDF_BYTES);
-    const atLimit = new Uint8Array(INVOICE_FILE_MAX_BYTES);
-    atLimit.set(PDF_BYTES);
-    const bad: unknown[] = [
-      upload("/tmp/invoice.pdf" as never),
-      upload(new Uint8Array(0)),
-      upload(big),
-      upload(new Uint8Array([1, 2, 3, 4, 5, 6])),
-      upload(new TextEncoder().encode("%PDF")),
-      upload(PDF_BYTES, { invoiceDateTime: NOW + 60_000 }),
-      upload(PDF_BYTES, { invoiceNumber: "nope" }),
-      { shipmentPackageId: 0, file: PDF_BYTES },
-      { shipmentPackageId: 777 },
-      null,
-    ];
-    for (const input of bad) {
-      await rejectsLocally((c) => c.invoices.uploadInvoiceFile(input as never));
-    }
-    const { client, requests } = answering(INVOICE_FILE, status(201));
-    await client.invoices.uploadInvoiceFile(upload(atLimit));
-    expect(requests).toHaveLength(1);
-  });
-});
-
 describe("write behaviour", () => {
   it("paces package-status writes by their service group", async () => {
     const { fake, client } = answering([WAREHOUSE, PACKAGE_STATUS], status(200), {
@@ -508,23 +351,8 @@ describe("write behaviour", () => {
   });
 });
 
-describe("review follow-ups", () => {
+describe("orders and invoices writes together", () => {
   const link = { shipmentPackageId: 777, invoiceLink: "https://example.com/a.pdf" };
-
-  it("uploads only the bytes of a Uint8Array view, not its whole backing buffer", async () => {
-    const pool = new Uint8Array(64).fill(0xaa);
-    pool.set(PDF_BYTES, 20);
-    const view = pool.subarray(20, 20 + PDF_BYTES.byteLength);
-    const { client, requests } = answering(INVOICE_FILE, status(201));
-    await client.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: view });
-    const file = (requests[0]?.body as FormData | undefined)?.get("file") as File;
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(PDF_BYTES);
-    expect(file.size).toBe(PDF_BYTES.byteLength);
-    const buffered = Buffer.from("%PDF-1.7 pooled");
-    await client.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: buffered });
-    const second = (requests[1]?.body as FormData | undefined)?.get("file") as File;
-    expect(Buffer.from(await second.arrayBuffer()).toString()).toBe("%PDF-1.7 pooled");
-  });
 
   it("paces updateLaborCosts and the invoice endpoints by their default endpoint window", async () => {
     const options = { rateLimit: { limit: 1, windowMs: 5000 } };

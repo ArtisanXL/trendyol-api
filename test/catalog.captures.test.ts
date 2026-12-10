@@ -6,7 +6,6 @@ import { cargoProviderReads } from "../src/testing/captures/cargo-providers.ts";
 import { categoryAttributeValueReads } from "../src/testing/captures/category-attribute-values.ts";
 import { categoryAttributeReads } from "../src/testing/captures/category-attributes.ts";
 import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
-import { productBaseReads } from "../src/testing/captures/product-base.ts";
 import { type CapturedPages, createFakeTrendyol, type FakeTrendyol } from "../src/testing.ts";
 
 // Sanitized captures of real reference-data responses (scripts/capture-fixtures.mjs), served by the fake
@@ -38,17 +37,6 @@ function reads<Page>(
 function countNodes(nodes: TrendyolCategory[]): number {
   return nodes.reduce((n, node) => n + 1 + countNodes(node.subCategories), 0);
 }
-
-describe("captured product base reads", () => {
-  it("parses every captured barcode lookup", async () => {
-    const captured = productBaseReads;
-    expect(captured.length).toBeGreaterThan(0);
-    for (const { parentId } of captured) {
-      const result = await client.products.getBase(String(parentId));
-      expect(result.barcode).toBe(String(parentId));
-    }
-  });
-});
 
 describe("captured brands", () => {
   it("parses every captured page, including the null one past the end", async () => {
