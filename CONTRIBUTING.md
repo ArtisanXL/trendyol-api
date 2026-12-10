@@ -26,8 +26,11 @@ pnpm build         # tsdown -> dist/
 pnpm verify        # all of the above
 ```
 
-Layout: `src/` is the library, `test/` the Vitest tests. Tests never call the real Trendyol API;
-inject a fake through the client's `fetch` option.
+Layout: `src/` is the library, `test/` the Vitest tests. `src/testing/` holds the fake Trendyol, its reply
+helpers, the virtual clock and the live captures, all published through the `./testing` entry. Tests never
+call the real Trendyol API and never wait on the wall clock: build the client from `createFakeTrendyol()`
+(spread its `clientOptions()`, which bring the fake `fetch` and its virtual clock), script replies on it and
+call `assertDone()` at the end (see "Testing" in the README and ADR-0011).
 
 ## Commits and pull requests
 
