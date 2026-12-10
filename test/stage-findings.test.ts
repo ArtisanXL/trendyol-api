@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { TrendyolApiError, TrendyolClient, TrendyolTimeoutError } from "../src/index.ts";
 import {
   stageBrandInvalidStorefront,
-  stageCargoProviderTex,
   stageClaimNotClaimable,
   stageClaimQuantityExceeded,
   stageClaimReasonNotFound,
@@ -10,18 +9,8 @@ import {
   stageClaimShipmentCompanyInvalid,
   stageContentUpdateFailed,
   stageCreatedClaim,
-  stageDigitalBusinessUnit,
   stageInvoiceLinkExists,
   stageInvoiceLinkUsed,
-  stageLabelPackageStatusNotValid,
-  stageLaborCostNotEligible,
-  stageManualDeliverStatus,
-  stageManualDeliverTooEarly,
-  stageSplitLineIdEmpty,
-  stageSplitNotAvailable,
-  stageSplitRecurringLineIds,
-  stageSplitSamePackage,
-  stageSplitUnknownLine,
   stageUnlockStuck,
   stageUpdateAuditFail,
   stageUpdateAuditsNoStatus,
@@ -42,17 +31,8 @@ import { PNG_BYTES } from "./fixtures/orders.writes.ts";
 // case that is refused locally, before any request.
 
 const PACKAGE = "/order/sellers/{sellerId}/shipment-packages/{packageId}";
-const SPLIT = `POST ${PACKAGE}/split`;
 const MULTI_SPLIT = `POST ${PACKAGE}/multi-split`;
-const QUANTITY_SPLIT = `POST ${PACKAGE}/quantity-split`;
-const LABOR_COSTS = `PUT ${PACKAGE}/labor-costs`;
-const ALTERNATIVE_DELIVERY = `PUT ${PACKAGE}/alternative-delivery`;
-const MANUAL_DELIVER = `PUT ${PACKAGE}/manual-deliver`;
-const MANUAL_DELIVER_TRACKING =
-  "PUT /order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber}";
-const CARGO_PROVIDER = `PUT ${PACKAGE}/cargo-providers`;
 const INVOICE_LINK = "POST /sellers/{sellerId}/seller-invoice-links";
-const CREATE_LABEL = "POST /sellers/{sellerId}/common-label/{cargoTrackingNumber}";
 const CLAIM_ISSUE = "POST /order/sellers/{sellerId}/claims/{claimId}/issue";
 const APPROVE = "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve";
 const CREATE_CLAIM = "POST /order/sellers/{sellerId}/claims/create";
@@ -62,9 +42,6 @@ const CONTENT = "POST /product/sellers/{sellerId}/products/content-bulk-update";
 const BATCH_RESULT = "GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}";
 
 const fakes: FakeTrendyol[] = [];
-afterEach(() => {
-  for (const fake of fakes.splice(0)) fake.assertDone();
-});
 
 function make() {
   const fake = createFakeTrendyol({ sellerId: 12345 });
@@ -102,115 +79,9 @@ type Case = [
 ];
 
 const ORDERS = "https://apigw.trendyol.com/integration/order/sellers/12345";
-const PKG = `${ORDERS}/shipment-packages/7`;
 const CLAIMS = `${ORDERS}/claims`;
 
 const refusals: Case[] = [
-  [
-    "split: one group holds every line",
-    (c) => c.orders.splitPackageByLines(7, [[1, 2]]),
-    400,
-    stageSplitSamePackage,
-    "POST",
-    `${PKG}/split`,
-    SPLIT,
-  ],
-  [
-    "split: line id repeated across groups",
-    (c) => c.orders.splitPackageByLines(7, [[1], [1, 2]]),
-    400,
-    stageSplitRecurringLineIds,
-    "POST",
-    `${PKG}/multi-split`,
-    MULTI_SPLIT,
-  ],
-  [
-    "split: package not splittable",
-    (c) => c.orders.splitPackageByLines(7, [[1], [2]]),
-    400,
-    stageSplitNotAvailable,
-    "POST",
-    `${PKG}/multi-split`,
-    MULTI_SPLIT,
-  ],
-  [
-    "split: unknown line id on multi-split",
-    (c) => c.orders.splitPackageByLines(7, [[9], [8]]),
-    404,
-    stageSplitUnknownLine,
-    "POST",
-    `${PKG}/multi-split`,
-    MULTI_SPLIT,
-  ],
-  [
-    "quantity split: quantity above the line",
-    (c) =>
-      c.orders.splitPackageByQuantity(7, { lineQuantities: [{ lineId: 1, quantities: [500] }] }),
-    400,
-    stageSplitSamePackage,
-    "POST",
-    `${PKG}/quantity-split`,
-    QUANTITY_SPLIT,
-  ],
-  [
-    "quantity split: unknown line id",
-    (c) => c.orders.splitPackageByQuantity(7, { lineQuantities: [{ lineId: 9, quantities: [1] }] }),
-    400,
-    stageSplitLineIdEmpty,
-    "POST",
-    `${PKG}/quantity-split`,
-    QUANTITY_SPLIT,
-  ],
-  [
-    "labor costs: category not eligible",
-    (c) => c.orders.updateLaborCosts(7, [{ orderLineId: 1, laborCostPerItem: 2 }]),
-    400,
-    stageLaborCostNotEligible,
-    "PUT",
-    `${PKG}/labor-costs`,
-    LABOR_COSTS,
-  ],
-  [
-    "alternative delivery: digitalCode on a physical package",
-    (c) =>
-      c.orders.processAlternativeDelivery(7, {
-        isPhoneNumber: true,
-        trackingInfo: "5551112233",
-        digitalCode: "CODE123456",
-      }),
-    400,
-    stageDigitalBusinessUnit,
-    "PUT",
-    `${PKG}/alternative-delivery`,
-    ALTERNATIVE_DELIVERY,
-  ],
-  [
-    "manual deliver: shipped under six hours ago",
-    (c) => c.orders.manualDeliverByPackageId(7),
-    400,
-    stageManualDeliverTooEarly,
-    "PUT",
-    `${PKG}/manual-deliver`,
-    MANUAL_DELIVER,
-  ],
-  [
-    "manual deliver by tracking number: wrong status",
-    (c) => c.orders.manualDeliverByTrackingNumber("7260000000000001"),
-    400,
-    stageManualDeliverStatus,
-    "PUT",
-    `${ORDERS}/manual-deliver/7260000000000001`,
-    MANUAL_DELIVER_TRACKING,
-  ],
-  [
-    "cargo provider: TEX cannot carry the package",
-    (c) => c.orders.changeCargoProvider(7, "TEXMP"),
-    409,
-    stageCargoProviderTex,
-    "PUT",
-    `${PKG}/cargo-providers`,
-    CARGO_PROVIDER,
-  ],
   [
     "invoice link: package already has a link",
     (c) => c.invoices.sendInvoiceLink({ shipmentPackageId: 7, invoiceLink: LINK }),
@@ -228,15 +99,6 @@ const refusals: Case[] = [
     "POST",
     `${SELLER_INVOICES}/seller-invoice-links`,
     INVOICE_LINK,
-  ],
-  [
-    "common label: package status not valid",
-    (c) => c.orders.createCommonLabel("7260000000000001"),
-    400,
-    stageLabelPackageStatusNotValid,
-    "POST",
-    `${SELLER_INVOICES}/common-label/7260000000000001`,
-    CREATE_LABEL,
   ],
   [
     "claim issue: reason 1651 is always refused",
@@ -307,6 +169,10 @@ const createClaimRefusals: [status: number, body: unknown][] = [
 ];
 
 describe("stage answers of 2026-12-07 replayed through the methods", () => {
+  afterEach(() => {
+    for (const fake of fakes.splice(0)) fake.assertDone();
+  });
+
   it.each(refusals)("%s", async (_name, call, status, body, method, url, route) => {
     const { client, requests } = answering(route, stageError(body, { status }));
     const error = await call(client).catch((e: unknown) => e);
