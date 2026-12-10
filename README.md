@@ -86,7 +86,7 @@ const client = new TrendyolClient({ sellerId, apiKey, apiSecret, baseUrl });
 
 Each entry exports only what you need to build a valid request or read a response: the client, its errors,
 the input limits it enforces (`*_MAX_LENGTH`, `*_MAX_SIZE`, `*_MAX_ITEMS`, ...), the window limits, the
-documented code lists, the base URLs, `ENDPOINT_PACING` and `orderDateToUtc`, plus the types of their
+documented code lists, the base URLs, `ENDPOINT_PACING`, `orderDateToUtc` and `writeOutcome`, plus the types of their
 signatures. Everything else, such as option defaults, the pacing tables and the `*Api` classes as values, is
 internal and may change in a minor release. Reach the API groups through `client.orders`, `client.products`
 and the rest; their classes are exported as types only. `CallOptions` is the per-call options type
@@ -121,7 +121,8 @@ because the server may already have applied it. A 5xx does not set the flag, but
 (stage answers 500 to some validation failures, and a split can succeed behind a 5xx). After either, read the
 resource back before sending again; creates and splits are not safe to repeat blindly. A write Trendyol
 answered with a 2xx is an accepted write: when its answer cannot be read, the error carries
-`writeAccepted: true` and the write must never be sent again (see "Accepted writes").
+`writeAccepted: true` and the write must never be sent again (see "Accepted writes"). `writeOutcome(error)`
+folds these rules into one answer (see "Errors").
 
 ### Errors
 
@@ -149,6 +150,33 @@ rejects with the signal's reason unchanged.
 (`getBuyboxInformation`) included. The raw `client.post/put/patch/delete` front door sets it by verb. On an
 oversized write answer both flags are `true` for now (#109 drops `outcomeUnknown` there); `writeAccepted`
 takes precedence.
+
+After a failed write, branch on `writeOutcome(error)` instead of combining the flags yourself:
+
+```ts
+import { writeOutcome } from "@artisanxl/trendyol-api";
+
+try {
+  await client.products.updatePriceAndInventory(items);
+} catch (error) {
+  switch (writeOutcome(error)) {
+    case "accepted":
+      // Took effect: never send it again. Read it back, allowing for lag.
+      break;
+    case "unknown":
+      // Timeout, network failure, 5xx, redirect, abort or a foreign error: read it back before sending again.
+      break;
+    case "rejected":
+      // A 4xx (a 429 after its retries included), or never sent: fix the input, then send it again.
+      break;
+  }
+}
+```
+
+The rules are checked in that order, so `writeAccepted` decides over `outcomeUnknown`. Only this package's own
+error classes are classified: anything else, an error from another installed copy included, is `"unknown"`.
+An abort through your own `signal` is always `"unknown"`, even when it happened before the request was sent,
+because the abort reason does not say where it happened. The result means nothing for a read.
 
 ### Accepted writes
 

@@ -202,3 +202,38 @@ export class TrendyolMalformedResponseError extends TrendyolError {
     this.writeAccepted = writeAccepted;
   }
 }
+
+/**
+ * Classifies an error thrown by a write call, so the caller knows whether the write may have taken effect
+ * (ADR-0002). Only meaningful for writes: a read's 4xx also returns `"rejected"`, which means nothing there.
+ *
+ * The rules are checked in this order:
+ *
+ * 1. `"accepted"`: a `TrendyolError` with `writeAccepted: true`. Trendyol answered 2xx, so the write took effect
+ *    (an accepted write, GLOSSARY). Never send it again; read it back, allowing for it not being visible yet.
+ *    This wins over `outcomeUnknown`, which an oversized 2xx write answer still sets until #109.
+ * 2. `"rejected"`: a `TrendyolApiError` (its 401, 403 and 429 subclasses included, a 429 after its retries)
+ *    with a 4xx status, a `TrendyolRequestError` or a `TrendyolConfigError`. Trendyol refused the request, or
+ *    it was never sent. That proves no more than a refusal; it is safe to fix the input and send it again.
+ * 3. `"unknown"`: everything else, such as an `outcomeUnknown` timeout or network error, any 5xx, a
+ *    `TrendyolRedirectError`, an abort reason, or any value that is not a `TrendyolError`. Read the resource back
+ *    before sending again.
+ *
+ * Only this copy's error classes are classified (`instanceof`): an error from another installed copy of the
+ * package, or a lookalike object, is `"unknown"`, which errs toward a read-back and never toward a resend.
+ *
+ * An abort through your own `signal` is always `"unknown"`, even when nothing was sent (an abort while the
+ * request waited for pacing or in the backoff after a 429): the abort reason is rethrown unchanged and does not
+ * say where it happened.
+ */
+export function writeOutcome(error: unknown): "accepted" | "unknown" | "rejected" {
+  if (!(error instanceof TrendyolError)) return "unknown";
+  if ("writeAccepted" in error && error.writeAccepted === true) return "accepted";
+  if (error instanceof TrendyolApiError && error.status >= 400 && error.status <= 499) {
+    return "rejected";
+  }
+  if (error instanceof TrendyolRequestError || error instanceof TrendyolConfigError) {
+    return "rejected";
+  }
+  return "unknown";
+}
