@@ -341,7 +341,7 @@ describe("against sanitized stage captures", () => {
   it("finishes the captured single-item batch and never earlier than its last poll", async () => {
     const batch = must(
       batchResultCaptures.find(
-        (c) => c.pages.every((p) => (p.itemCount ?? 1) <= 1) && c.pages.length > 1,
+        (c) => c.pages.every((p) => Number(p.itemCount ?? 1) <= 1) && c.pages.length > 1,
       ),
     );
     const { client, requests } = make();

@@ -73,7 +73,9 @@ describe("captured categories", () => {
         ...(storefrontCode !== undefined ? { storefrontCode } : {}),
       });
       const first = read.pages[0];
-      const raw = Array.isArray(first) ? first : (first?.categories ?? []);
+      const raw = (
+        Array.isArray(first) ? first : ((first as { categories?: unknown[] })?.categories ?? [])
+      ) as unknown[];
       expect(tree).toHaveLength(raw.length);
       expect(countNodes(tree), key).toBeGreaterThan(tree.length);
       for (const root of tree) expect(root.parentId).toBeUndefined();
@@ -85,10 +87,10 @@ describe("captured categories", () => {
     expect(captured.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captured) {
       const result = await client.catalog.getCategoryAttributes(Number(parentId));
-      const raw = pages[0]?.categoryAttributes ?? [];
+      const raw = (pages[0]?.categoryAttributes ?? []) as unknown[];
       expect(result.categoryAttributes).toHaveLength(raw.length);
       for (const attribute of result.categoryAttributes) {
-        expect(attribute.attribute.id).toEqual(expect.any(Number));
+        expect(attribute.attribute?.id).toEqual(expect.any(Number));
       }
     }
   });
@@ -99,8 +101,8 @@ describe("captured categories", () => {
     for (const { categoryId, attributeId, pages } of captured) {
       for (const raw of pages) {
         const result = await client.catalog.getCategoryAttributeValues(categoryId, attributeId, {
-          page: raw.page ?? 0,
-          size: raw.size ?? 0,
+          page: Number(raw.page ?? 0),
+          size: Number(raw.size ?? 0),
         });
         expect(result.content).toHaveLength(raw.content?.length ?? 0);
       }

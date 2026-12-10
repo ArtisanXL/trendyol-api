@@ -20,124 +20,134 @@ import {
   text,
   trimmedId,
 } from "./input.ts";
-import { forgivingNumeric, anyId as id, lenient, listOf, pageEnvelope } from "./schemas.ts";
+import {
+  anyId,
+  forgivingBoolean,
+  forgivingId,
+  forgivingIdList,
+  forgivingInt,
+  forgivingList,
+  forgivingNumber,
+  forgivingString,
+  identity,
+  listOf,
+  nested,
+  pagedOf,
+  structural,
+} from "./schemas.ts";
 
 // Customer names, the free-text notes and collection-point details are not listed, so they are dropped.
 // Actor fields of audits (`userInfoDocument`) and `requestedBy` of tickets can hold names or e-mail
 // addresses, so they are not listed either.
+// Leniency follows the one rule in schemas.ts: only `claimId`, a claim item's `id` and a claim issue reason's
+// `id` are checked. Keys of other records (order number, package and line ids) are forgiving.
 
-const ClaimReason = z.object({
-  name: lenient(z.string()),
-  externalReasonId: lenient(z.int()),
-  code: lenient(z.string()),
-});
+const ClaimReason = {
+  name: forgivingString,
+  externalReasonId: forgivingInt,
+  code: forgivingString,
+};
 
 const ClaimItem = z.object({
-  id: id,
-  orderLineItemId: lenient(id),
-  customerClaimItemReason: lenient(ClaimReason),
-  trendyolClaimItemReason: lenient(ClaimReason),
-  claimItemStatus: lenient(z.object({ name: lenient(z.string()) })),
-  resolved: lenient(z.boolean()),
-  autoAccepted: lenient(z.boolean()),
-  acceptedBySeller: lenient(z.boolean()),
+  id: identity(anyId),
+  orderLineItemId: forgivingId,
+  customerClaimItemReason: nested(ClaimReason),
+  trendyolClaimItemReason: nested(ClaimReason),
+  claimItemStatus: nested({ name: forgivingString }),
+  resolved: forgivingBoolean,
+  autoAccepted: forgivingBoolean,
+  acceptedBySeller: forgivingBoolean,
 });
 
 const ClaimLine = z.object({
-  orderLine: lenient(
-    z.object({
-      id: lenient(id),
-      barcode: lenient(z.string()),
-      merchantSku: lenient(z.string()),
-      productName: lenient(z.string()),
-      productColor: lenient(z.string()),
-      productSize: lenient(z.string()),
-      productCategory: lenient(z.string()),
-      salesCampaignId: lenient(z.int()),
-      price: lenient(z.number()),
-      vatBaseAmount: lenient(z.number()),
-      vatRate: lenient(z.number()),
-    }),
-  ),
-  claimItems: listOf(ClaimItem),
+  orderLine: nested({
+    id: forgivingId,
+    barcode: forgivingId,
+    merchantSku: forgivingString,
+    productName: forgivingString,
+    productColor: forgivingString,
+    productSize: forgivingString,
+    productCategory: forgivingString,
+    salesCampaignId: forgivingInt,
+    price: forgivingNumber,
+    vatBaseAmount: forgivingNumber,
+    vatRate: forgivingNumber,
+  }),
+  claimItems: forgivingList(ClaimItem),
 });
 
 export const TrendyolClaim = z.object({
-  id: lenient(id),
-  claimId: id,
-  orderNumber: lenient(id),
+  id: forgivingId,
+  claimId: identity(anyId),
+  orderNumber: forgivingId,
   /** Istanbul wall-clock time encoded as UTC epoch, like order packages. */
-  orderDate: lenient(z.number()),
-  claimDate: lenient(z.number()),
-  lastModifiedDate: lenient(z.number()),
-  orderShipmentPackageId: lenient(id),
-  orderOutboundPackageId: lenient(id),
-  cargoProviderName: lenient(z.string()),
-  cargoTrackingNumber: lenient(id),
-  cargoTrackingLink: lenient(z.string()),
-  cargoSenderNumber: lenient(id),
-  items: listOf(ClaimLine),
+  orderDate: forgivingInt,
+  claimDate: forgivingInt,
+  lastModifiedDate: forgivingInt,
+  orderShipmentPackageId: forgivingId,
+  orderOutboundPackageId: forgivingId,
+  cargoProviderName: forgivingString,
+  cargoTrackingNumber: forgivingId,
+  cargoTrackingLink: forgivingString,
+  cargoSenderNumber: forgivingId,
+  items: forgivingList(ClaimLine),
 });
 export type TrendyolClaim = z.infer<typeof TrendyolClaim>;
 
 /** Trendyol sends `content: null` for an empty result. */
-export const TrendyolClaimPage = z.object({ ...pageEnvelope, content: listOf(TrendyolClaim) });
+export const TrendyolClaimPage = pagedOf(TrendyolClaim);
 export type TrendyolClaimPage = z.infer<typeof TrendyolClaimPage>;
 
 export const TrendyolClaimIssueReason = z.object({
-  id,
-  name: lenient(z.string()),
+  id: identity(anyId),
+  name: forgivingString,
 });
 export type TrendyolClaimIssueReason = z.infer<typeof TrendyolClaimIssueReason>;
 
 export const TrendyolClaimIssueReasons = listOf(TrendyolClaimIssueReason);
 
+/** An audit row has no key of its own, so every field is forgiving. */
 export const TrendyolClaimItemAudit = z.object({
-  claimId: lenient(id),
-  claimItemId: lenient(id),
+  claimId: forgivingId,
+  claimItemId: forgivingId,
   /** Empty string for the first entry. */
-  previousStatus: lenient(z.string()),
-  newStatus: lenient(z.string()),
-  date: lenient(z.number()),
+  previousStatus: forgivingString,
+  newStatus: forgivingString,
+  date: forgivingInt,
 });
 export type TrendyolClaimItemAudit = z.infer<typeof TrendyolClaimItemAudit>;
 
 export const TrendyolClaimItemAudits = listOf(TrendyolClaimItemAudit);
 
 const CompensationItem = z.object({
-  itemAmount: lenient(z.number()),
-  itemCode: lenient(z.string()),
-  itemCount: lenient(z.number()),
-  itemName: lenient(z.string()),
+  itemAmount: forgivingNumber,
+  itemCode: forgivingString,
+  itemCount: forgivingNumber,
+  itemName: forgivingString,
 });
 
 /**
  * Trendyol sends statuses its documentation does not list, so `currentState` is a plain string. The
- * documentation types `totalItemsAmount` as a string; a numeric string becomes a number, anything else
- * (including a blank string) becomes undefined.
+ * documentation types `totalItemsAmount` as a string; a numeric string becomes a number.
  */
 export const TrendyolCompensationTicket = z.object({
-  orderNumber: lenient(id),
-  deliveryNumber: lenient(id),
-  cargoProvider: lenient(z.string()),
-  compensateReason: lenient(z.string()),
-  createDate: lenient(z.number()),
-  currentState: lenient(z.string()),
-  stateMessage: lenient(z.string()),
-  // The pipe keeps the key required in the output type (`number | undefined`), as it was before.
-  totalItemsAmount: z.pipe(
-    forgivingNumeric,
-    z.transform((value) => value),
-  ),
-  itemDetails: listOf(CompensationItem),
+  orderNumber: forgivingId,
+  deliveryNumber: forgivingId,
+  cargoProvider: forgivingString,
+  compensateReason: forgivingString,
+  createDate: forgivingInt,
+  currentState: forgivingString,
+  stateMessage: forgivingString,
+  totalItemsAmount: forgivingNumber,
+  itemDetails: forgivingList(CompensationItem),
 });
 export type TrendyolCompensationTicket = z.infer<typeof TrendyolCompensationTicket>;
 
 /** Trendyol answers `{ data, totalCount }` with no page numbers; `data` is exposed as `content`. */
 export const TrendyolCompensationTicketPage = z.pipe(
   z.object({
-    data: listOf(TrendyolCompensationTicket),
-    totalCount: lenient(z.int()),
+    data: structural(listOf(TrendyolCompensationTicket)),
+    totalCount: forgivingInt,
   }),
   z.transform(({ data, totalCount }) => ({ content: data, totalElements: totalCount })),
 );
@@ -145,9 +155,9 @@ export type TrendyolCompensationTicketPage = z.infer<typeof TrendyolCompensation
 
 /** Answer of `createClaim`. The docs type `cargoTrackingNumber` as int64 but show a string; both become a string. */
 export const TrendyolCreatedClaim = z.object({
-  claimId: lenient(id),
-  cargoTrackingNumber: lenient(id),
-  claimItemIds: listOf(id),
+  claimId: forgivingId,
+  cargoTrackingNumber: forgivingId,
+  claimItemIds: forgivingIdList,
 });
 export type TrendyolCreatedClaim = z.infer<typeof TrendyolCreatedClaim>;
 

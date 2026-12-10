@@ -134,6 +134,58 @@ describe("products reads", () => {
     );
   });
 
+  it.each([
+    ["totalPages", "2"],
+    ["size", "50"],
+    ["nextPageToken", 7],
+    ["content", { items: [] }],
+  ])("fails the page on a wrong-typed structural %s", async (field, value) => {
+    fake.script(APPROVED, jsonResponse(page([item(1)], { [field]: value })));
+
+    await expect(client.products.getApproved(firstPage)).rejects.toBeInstanceOf(
+      TrendyolMalformedResponseError,
+    );
+  });
+
+  it("reads a wrong-typed page or totalElements as undefined and keeps the page", async () => {
+    fake.script(
+      APPROVED,
+      jsonResponse(page([item(1)], { page: "first", totalElements: { n: 1 }, totalPages: 1 })),
+    );
+
+    const result = await client.products.getApproved(firstPage);
+    expect(result.page).toBeUndefined();
+    expect(result.totalElements).toBeUndefined();
+    expect(result.content).toHaveLength(1);
+  });
+
+  it("keeps a content whose non-identity fields have the wrong type", async () => {
+    fake.script(
+      APPROVED,
+      jsonResponse(
+        page([
+          {
+            ...item(1),
+            title: 42,
+            brand: "B",
+            variants: [
+              { barcode: "B-1", vatRate: "20", onSale: "yes", price: { salePrice: "9.5" } },
+            ],
+          },
+        ]),
+      ),
+    );
+
+    const [content] = (await client.products.getApproved(firstPage)).content;
+    expect(content).toMatchObject({ contentId: 1, title: undefined, brand: undefined });
+    expect(content?.variants[0]).toMatchObject({
+      barcode: "B-1",
+      vatRate: 20,
+      onSale: undefined,
+      price: { salePrice: 9.5 },
+    });
+  });
+
   it("accepts the empty page Trendyol returns when there is nothing to list", async () => {
     fake.script(APPROVED, jsonResponse({ content: [], totalPages: 0, totalElements: 0 }));
 

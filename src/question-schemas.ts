@@ -1,43 +1,46 @@
 // Question: customer questions with their answers, and the input rules of the question reads and answers.
 import * as z from "zod/mini";
 import { dateWindow, object, optional, string, text } from "./input.ts";
-import { anyId as id, lenient, listOf, pageEnvelope } from "./schemas.ts";
+import {
+  anyId,
+  forgivingBoolean,
+  forgivingId,
+  forgivingInt,
+  forgivingString,
+  identity,
+  nested,
+  pagedOf,
+} from "./schemas.ts";
 
 // Question and answer text is customer content: it is returned to the caller but never put in errors or logs
 // (ADR-0005). `userName` and `customerId` are personal data and not listed, so z.object drops them.
 // Statuses are plain strings because Trendyol may send values its documentation does not list.
+// Leniency follows the one rule in schemas.ts: only the question `id` is checked.
 
-const Answer = z.object({
-  text: lenient(z.string()),
-  creationDate: lenient(z.number()),
-  status: lenient(z.string()),
-});
+const Answer = { text: forgivingString, creationDate: forgivingInt, status: forgivingString };
 
 export const TrendyolQuestion = z.object({
-  id,
-  text: lenient(z.string()),
+  id: identity(anyId),
+  text: forgivingString,
   /** `WAITING_FOR_ANSWER`, `ANSWERED`, `REJECTED` or `REPORTED` per the docs; the set is open. */
-  status: lenient(z.string()),
-  public: lenient(z.boolean()),
-  productMainId: lenient(z.string()),
-  productName: lenient(z.string()),
-  imageUrl: lenient(z.string()),
-  webUrl: lenient(z.string()),
-  creationDate: lenient(z.number()),
-  answeredDateMessage: lenient(z.string()),
-  answer: lenient(Answer),
-  rejectedAnswer: lenient(Answer),
-  rejectedDate: lenient(z.number()),
-  reason: lenient(z.string()),
-  reportReason: lenient(z.string()),
-  reportedDate: lenient(z.number()),
+  status: forgivingString,
+  public: forgivingBoolean,
+  productMainId: forgivingId,
+  productName: forgivingString,
+  imageUrl: forgivingString,
+  webUrl: forgivingString,
+  creationDate: forgivingInt,
+  answeredDateMessage: forgivingString,
+  answer: nested(Answer),
+  rejectedAnswer: nested(Answer),
+  rejectedDate: forgivingInt,
+  reason: forgivingString,
+  reportReason: forgivingString,
+  reportedDate: forgivingInt,
 });
 export type TrendyolQuestion = z.infer<typeof TrendyolQuestion>;
 
-export const TrendyolQuestionPage = z.object({
-  ...pageEnvelope,
-  content: listOf(TrendyolQuestion),
-});
+export const TrendyolQuestionPage = pagedOf(TrendyolQuestion);
 export type TrendyolQuestionPage = z.infer<typeof TrendyolQuestionPage>;
 
 // --- inputs ------------------------------------------------------------------

@@ -14,69 +14,80 @@ import {
   string,
   trimmedId,
 } from "./input.ts";
-import { anyId, lenient, nullablePagedOf } from "./schemas.ts";
+import {
+  anyId,
+  forgivingId,
+  forgivingInt,
+  forgivingNumber,
+  forgivingString,
+  identity,
+  pagedOf,
+} from "./schemas.ts";
 
 // Seller, store and address fields are not listed, so z.object drops them.
+// Leniency follows the one rule in schemas.ts: only a row's own `id` is checked. Keys of other records (order
+// number, package and line ids, payment order id) are forgiving, so one bad row never stalls a walk.
 
 /** Used by both `settlements` and `otherfinancials`. `transactionType` is a string, e.g. "Kargo Fatura". */
 export const TrendyolFinancialTransaction = z.object({
   /** For a "Kargo Fatura" row of `DeductionInvoices` this is the cargo invoice serial number. */
-  id: anyId,
-  transactionDate: lenient(z.number()),
-  transactionType: z.string(),
-  description: lenient(z.string()),
-  barcode: lenient(z.string()),
-  debt: lenient(z.number()),
-  credit: lenient(z.number()),
-  receiptId: lenient(anyId),
-  paymentPeriod: lenient(z.number()),
-  paymentOrderId: lenient(anyId),
-  paymentDate: lenient(z.number()),
-  commissionRate: lenient(z.number()),
-  commissionAmount: lenient(z.number()),
-  commissionInvoiceSerialNumber: lenient(z.string()),
-  sellerRevenue: lenient(z.number()),
-  orderNumber: lenient(anyId),
+  id: identity(anyId),
+  transactionDate: forgivingInt,
+  transactionType: forgivingString,
+  description: forgivingString,
+  barcode: forgivingId,
+  debt: forgivingNumber,
+  credit: forgivingNumber,
+  receiptId: forgivingId,
+  paymentPeriod: forgivingNumber,
+  paymentOrderId: forgivingId,
+  paymentDate: forgivingInt,
+  commissionRate: forgivingNumber,
+  commissionAmount: forgivingNumber,
+  commissionInvoiceSerialNumber: forgivingString,
+  sellerRevenue: forgivingNumber,
+  orderNumber: forgivingId,
   /** Istanbul wall-clock time encoded as UTC epoch. */
-  orderDate: lenient(z.number()),
-  shipmentPackageId: lenient(anyId),
-  orderLineItemId: lenient(anyId),
-  country: lenient(z.string()),
-  currency: lenient(z.string()),
-  affiliate: lenient(z.string()),
+  orderDate: forgivingInt,
+  shipmentPackageId: forgivingId,
+  orderLineItemId: forgivingId,
+  country: forgivingString,
+  currency: forgivingString,
+  affiliate: forgivingString,
 });
 export type TrendyolFinancialTransaction = z.infer<typeof TrendyolFinancialTransaction>;
 
-export const TrendyolFinancialPage = nullablePagedOf(TrendyolFinancialTransaction);
+export const TrendyolFinancialPage = pagedOf(TrendyolFinancialTransaction);
 export type TrendyolFinancialPage = z.infer<typeof TrendyolFinancialPage>;
 
+/** A cargo invoice line has no key of its own, so every field is forgiving. */
 export const TrendyolCargoInvoiceItem = z.object({
-  shipmentPackageType: lenient(z.string()),
-  parcelUniqueId: lenient(anyId),
-  orderNumber: lenient(anyId),
-  amount: lenient(z.number()),
-  desi: lenient(z.number()),
+  shipmentPackageType: forgivingString,
+  parcelUniqueId: forgivingId,
+  orderNumber: forgivingId,
+  amount: forgivingNumber,
+  desi: forgivingNumber,
 });
 export type TrendyolCargoInvoiceItem = z.infer<typeof TrendyolCargoInvoiceItem>;
 
-export const TrendyolCargoInvoicePage = nullablePagedOf(TrendyolCargoInvoiceItem);
+export const TrendyolCargoInvoicePage = pagedOf(TrendyolCargoInvoiceItem);
 export type TrendyolCargoInvoicePage = z.infer<typeof TrendyolCargoInvoicePage>;
 
 // Bank, IBAN, account and region-address style fields are not listed, so z.object drops them.
 
 /** One paid payment order; `id` is the `paymentOrderId` that filters settlements and other financials. */
 export const TrendyolPaymentOrder = z.object({
-  id: anyId,
-  status: lenient(z.string()),
-  amount: lenient(z.number()),
+  id: identity(anyId),
+  status: forgivingString,
+  amount: forgivingNumber,
   /** Epoch milliseconds when the payment order was paid out. */
-  payoutDate: lenient(z.number()),
-  paymentType: lenient(z.string()),
-  regionCode: lenient(z.string()),
+  payoutDate: forgivingInt,
+  paymentType: forgivingString,
+  regionCode: forgivingString,
 });
 export type TrendyolPaymentOrder = z.infer<typeof TrendyolPaymentOrder>;
 
-export const TrendyolPaymentOrderPage = nullablePagedOf(TrendyolPaymentOrder);
+export const TrendyolPaymentOrderPage = pagedOf(TrendyolPaymentOrder);
 export type TrendyolPaymentOrderPage = z.infer<typeof TrendyolPaymentOrderPage>;
 
 // --- inputs ------------------------------------------------------------------

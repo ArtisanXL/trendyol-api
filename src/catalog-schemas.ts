@@ -11,12 +11,27 @@ import {
   refine,
   text,
 } from "./input.ts";
-import { anyId, lenient, listOf, nullablePagedOf } from "./schemas.ts";
+import {
+  anyId,
+  forgivingBoolean,
+  forgivingInt,
+  forgivingList,
+  forgivingString,
+  identity,
+  isRecord,
+  listOf,
+  nested,
+  pagedOf,
+  structural,
+} from "./schemas.ts";
+
+// Leniency follows the one rule in schemas.ts: only the record ids (brand, category, attribute, attribute value)
+// and the cargo provider code are checked.
 
 const Brand = z.object({
-  id: z.int(),
-  name: z.string(),
-  luxe: lenient(z.boolean()),
+  id: identity(z.int()),
+  name: forgivingString,
+  luxe: forgivingBoolean,
 });
 export type TrendyolBrand = z.infer<typeof Brand>;
 
@@ -25,64 +40,60 @@ export const TrendyolBrandList = listOf(Brand);
 // Trendyol answers `{ brands: [...] }` with no paging metadata; `brands: null` marks a page past the end.
 // The brands are exposed as `content` so the shared page iterator can walk them.
 export const TrendyolBrandPage = z.pipe(
-  z.object({ brands: listOf(Brand) }),
+  z.object({ brands: structural(listOf(Brand)) }),
   z.transform(({ brands }) => ({ content: brands })),
 );
 export type TrendyolBrandPage = z.infer<typeof TrendyolBrandPage>;
 
 export interface TrendyolCategory {
   id: number;
-  name: string;
+  name: string | undefined;
   parentId: number | undefined;
   subCategories: TrendyolCategory[];
 }
 
 const Category: z.ZodMiniType<TrendyolCategory, unknown> = z.object({
-  id: z.int(),
-  name: z.string(),
-  parentId: lenient(z.int()),
-  subCategories: z.lazy(() => listOf(Category)),
+  id: identity(z.int()),
+  name: forgivingString,
+  parentId: forgivingInt,
+  subCategories: z.lazy(() => forgivingList(Category)),
 });
 
+const categoriesOf = (body: unknown) => (isRecord(body) ? body.categories : body);
+
 // The documentation shows a bare array, the live API wraps it in `{ categories }`; both are accepted.
-export const TrendyolCategoryTree = z.union([
-  listOf(Category),
-  z.pipe(
-    z.object({ categories: listOf(Category) }),
-    z.transform((value) => value.categories),
-  ),
-]);
+export const TrendyolCategoryTree = z.pipe(z.transform(categoriesOf), listOf(Category));
 
 const CategoryAttribute = z.object({
-  allowCustom: lenient(z.boolean()),
-  attribute: z.object({ id: z.int(), name: lenient(z.string()) }),
-  categoryId: lenient(z.int()),
-  required: lenient(z.boolean()),
-  varianter: lenient(z.boolean()),
-  slicer: lenient(z.boolean()),
-  allowMultipleAttributeValues: lenient(z.boolean()),
+  allowCustom: forgivingBoolean,
+  attribute: nested({ id: identity(z.int()), name: forgivingString }),
+  categoryId: forgivingInt,
+  required: forgivingBoolean,
+  varianter: forgivingBoolean,
+  slicer: forgivingBoolean,
+  allowMultipleAttributeValues: forgivingBoolean,
 });
 
 export const TrendyolCategoryAttributes = z.object({
-  id: lenient(z.int()),
-  name: lenient(z.string()),
-  displayName: lenient(z.string()),
-  categoryAttributes: listOf(CategoryAttribute),
+  id: forgivingInt,
+  name: forgivingString,
+  displayName: forgivingString,
+  categoryAttributes: forgivingList(CategoryAttribute),
 });
 export type TrendyolCategoryAttributes = z.infer<typeof TrendyolCategoryAttributes>;
 
-export const TrendyolAttributeValuePage = nullablePagedOf(
-  z.object({ attributeValueId: z.int(), attributeValue: z.string() }),
+export const TrendyolAttributeValuePage = pagedOf(
+  z.object({ attributeValueId: identity(z.int()), attributeValue: forgivingString }),
 );
 export type TrendyolAttributeValuePage = z.infer<typeof TrendyolAttributeValuePage>;
 
 export const TrendyolCargoProviderList = listOf(
-  z.object({ code: z.string(), name: lenient(z.string()) }),
+  z.object({ code: identity(z.string()), name: forgivingString }),
 );
 export type TrendyolCargoProvider = z.infer<typeof TrendyolCargoProviderList>[number];
 
 /** `201 { brandId }`; the id is normalized to a string like every id in this client. */
-export const TrendyolCreatedBrand = z.object({ brandId: anyId });
+export const TrendyolCreatedBrand = z.object({ brandId: identity(anyId) });
 export type TrendyolCreatedBrand = z.infer<typeof TrendyolCreatedBrand>;
 
 /** Documented bounds of the brand logo files. */
