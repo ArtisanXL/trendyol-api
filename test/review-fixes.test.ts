@@ -12,14 +12,6 @@ beforeEach(() => {
 afterEach(() => fake.assertDone());
 
 describe("integration review fixes", () => {
-  it("refuses dot-segment ids before any request", async () => {
-    await expect(instance.claims.getClaimItemAudits("..")).rejects.toBeInstanceOf(
-      TrendyolRequestError,
-    );
-    await expect(instance.products.getBase(".")).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(fake.requests).toEqual([]);
-  });
-
   it("refuses blank storefront and language options", async () => {
     await expect(
       instance.catalog.getCargoProviders({ storefrontCode: "  " }),

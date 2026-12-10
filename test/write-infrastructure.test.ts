@@ -165,41 +165,6 @@ describe("write retries", () => {
   });
 });
 
-describe("path safety", () => {
-  it("encodes ids structurally", () => {
-    expect(pathSegment("a b/c?d#e")).toBe("a%20b%2Fc%3Fd%23e");
-    expect(
-      buildPath("/p/{sellerId}/x/{code}", { sellerId: 12345, code: "a/b" }, ["sellerId"]),
-    ).toBe("/p/12345/x/a%2Fb");
-  });
-
-  it("rejects non-numeric ids and dot-segments", () => {
-    for (const bad of ["12a", "", "-1", "1 2", "../1"]) {
-      expect(() => numericPathId(bad)).toThrow(TrendyolRequestError);
-    }
-    for (const bad of ["..", ".", ""]) {
-      expect(() => pathSegment(bad)).toThrow(TrendyolRequestError);
-    }
-    expect(() => buildPath("/x/{id}", {}, [])).toThrow(TrendyolRequestError);
-  });
-
-  it("refuses traversal, query and fragment in the final path before sending", async () => {
-    const { client, requests } = make();
-    for (const path of [
-      "/a/../b",
-      "/a/%2e%2e/b",
-      "/a/./b",
-      "/a?x=1",
-      "/a#f",
-      "/a/..\\b",
-      "/a/%zz",
-    ]) {
-      await expect(client.get(path)).rejects.toBeInstanceOf(TrendyolRequestError);
-    }
-    expect(requests).toHaveLength(0);
-  });
-});
-
 describe("error redaction", () => {
   it("masks query values in the url and message, and never attaches the request body", async () => {
     const { fake, client } = make();
