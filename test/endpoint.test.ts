@@ -801,3 +801,43 @@ describe("pagedListing over parsed pages", () => {
     );
   });
 });
+
+describe("executor route (ADR-0010, ADR-0012)", () => {
+  it("gives TrendyolClient no symbol-keyed member at runtime", () => {
+    expect(Object.getOwnPropertySymbols(TrendyolClient.prototype)).toEqual([]);
+  });
+
+  it("refuses a client this copy of the package did not create", async () => {
+    const foreign = Object.create(TrendyolClient.prototype) as TrendyolClient;
+    expect(() => callEndpoint(foreign, READ, { params: { itemId: 1 } })).toThrow(
+      TrendyolConfigError,
+    );
+    await expect(
+      pagedReads(foreign, PAGED, { params: { listId: 1 } }).get({ page: 0, size: 1 }),
+    ).rejects.toBeInstanceOf(TrendyolConfigError);
+  });
+
+  it("is not intercepted by a subclass that overrides every prototype member", async () => {
+    class Tampered extends TrendyolClient {}
+    for (const key of Reflect.ownKeys(TrendyolClient.prototype)) {
+      if (key === "constructor") continue;
+      Object.defineProperty(Tampered.prototype, key, {
+        value: () => {
+          throw new Error(`intercepted ${String(key)}`);
+        },
+      });
+    }
+    const { fake } = setup((request) =>
+      request.url.pathname.includes("/pages/")
+        ? ok({ content: [1], totalPages: 1 })
+        : ok({ id: 1 }),
+    );
+    const client = new Tampered({ ...fake.clientOptions(), rateLimit: false });
+
+    await expect(callEndpoint(client, READ, { params: { itemId: 1 } })).resolves.toEqual({ id: 1 });
+    await expect(
+      pagedReads(client, PAGED, { params: { listId: 1 } }).get({ page: 0, size: 1 }),
+    ).resolves.toMatchObject({ content: [1] });
+    expect(fake.requests).toHaveLength(2);
+  });
+});

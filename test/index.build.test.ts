@@ -48,10 +48,6 @@ describe("the built declarations", () => {
     );
   });
 
-  it("hide the EXECUTE member (stripInternal, ADR-0010)", () => {
-    for (const file of filesEndingIn(".d.ts")) expect(read(file), file).not.toContain("EXECUTE");
-  });
-
   it("give TrendyolClient no now() or wait()", () => {
     const client = classBody(bodies, "TrendyolClient");
     expect(client).toContain("maxLookbackDays");
@@ -72,6 +68,14 @@ describe("the built modules", () => {
     const main = (await import(join(build.dist, "index.js"))) as Record<string, unknown>;
     expect(API_CLASSES.filter((name) => name in main)).toEqual([]);
     expect(main.TrendyolClient).toBeTypeOf("function");
+  });
+
+  it("give TrendyolClient no symbol-keyed executor (ADR-0010, ADR-0012)", async () => {
+    // The executor lives in the client context, so nothing on the prototype can be read or overridden.
+    const { TrendyolClient } = (await import(join(build.dist, "index.js"))) as {
+      TrendyolClient: { prototype: object };
+    };
+    expect(Object.getOwnPropertySymbols(TrendyolClient.prototype)).toEqual([]);
   });
 
   it("share one chunk holding the client context between index.js and stage.js", () => {
