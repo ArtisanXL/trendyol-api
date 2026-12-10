@@ -1,17 +1,14 @@
 // The internal view of a client's settings and executor that its sub-modules, `StageApi` and the endpoint
-// module share (ADR-0012). Only `client.ts`, `endpoint.ts`, the `*Api` modules and `stage.ts` import this file,
-// and no entry point re-exports it (`test/architecture.test.ts`). The bundler puts it in one chunk that `index.js` and `stage.js` both import,
-// so the two entries see one `WeakMap`.
+// module share (ADR-0012). Only `client.ts`, `endpoint.ts`, the `*Api` modules and `stage.ts` import this
+// file, and no entry point re-exports it (`test/architecture.test.ts`). The bundler puts it in one chunk that
+// `index.js` and `stage.js` both import, so the two entries see one `WeakMap`.
 
 import type { CallOptions } from "./call-options.ts";
 import type { Clock } from "./clock.ts";
 import type { CallInput, Endpoint } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
 
-/**
- * Sends a declared endpoint: path building, pacing (keyed by the template), the `kind` policy for
- * `outcomeUnknown`, retry on 429, error mapping and response parsing.
- */
+/** Sends a declared endpoint; `callEndpoint` in `endpoint.ts` lists what it owns. */
 export type Executor = <P extends string, Out>(
   endpoint: Endpoint<P, Out>,
   input: CallInput<P>,
