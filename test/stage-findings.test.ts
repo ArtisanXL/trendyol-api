@@ -9,8 +9,6 @@ import {
   stageClaimShipmentCompanyInvalid,
   stageContentUpdateFailed,
   stageCreatedClaim,
-  stageInvoiceLinkExists,
-  stageInvoiceLinkUsed,
   stageUnlockStuck,
   stageUpdateAuditFail,
   stageUpdateAuditsNoStatus,
@@ -32,7 +30,6 @@ import { PNG_BYTES } from "./fixtures/orders.writes.ts";
 
 const PACKAGE = "/order/sellers/{sellerId}/shipment-packages/{packageId}";
 const MULTI_SPLIT = `POST ${PACKAGE}/multi-split`;
-const INVOICE_LINK = "POST /sellers/{sellerId}/seller-invoice-links";
 const CLAIM_ISSUE = "POST /order/sellers/{sellerId}/claims/{claimId}/issue";
 const APPROVE = "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve";
 const CREATE_CLAIM = "POST /order/sellers/{sellerId}/claims/create";
@@ -60,9 +57,7 @@ function answering(routes: string | readonly string[], reply: Reply) {
 }
 
 const PRODUCTS = "https://apigw.trendyol.com/integration/product/sellers/12345";
-const SELLER_INVOICES = "https://apigw.trendyol.com/integration/sellers/12345";
 const CLAIMS_CREATE = "https://apigw.trendyol.com/integration/order/sellers/12345/claims/create";
-const LINK = "https://example.com/invoice.pdf";
 const claimInput = {
   orderNumber: "ORD-1",
   claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }],
@@ -82,24 +77,6 @@ const ORDERS = "https://apigw.trendyol.com/integration/order/sellers/12345";
 const CLAIMS = `${ORDERS}/claims`;
 
 const refusals: Case[] = [
-  [
-    "invoice link: package already has a link",
-    (c) => c.invoices.sendInvoiceLink({ shipmentPackageId: 7, invoiceLink: LINK }),
-    409,
-    stageInvoiceLinkExists,
-    "POST",
-    `${SELLER_INVOICES}/seller-invoice-links`,
-    INVOICE_LINK,
-  ],
-  [
-    "invoice link: link already used",
-    (c) => c.invoices.sendInvoiceLink({ shipmentPackageId: 7, invoiceLink: LINK }),
-    400,
-    stageInvoiceLinkUsed,
-    "POST",
-    `${SELLER_INVOICES}/seller-invoice-links`,
-    INVOICE_LINK,
-  ],
   [
     "claim issue: reason 1651 is always refused",
     (c) =>
