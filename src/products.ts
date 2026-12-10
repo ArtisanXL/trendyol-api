@@ -1,23 +1,17 @@
+import { pollDurationRule, TrendyolBatchAccepted, TrendyolBatchResult } from "./batch-schemas.ts";
 import type { CallOptions } from "./call-options.ts";
+import {
+  BRAND_STOREFRONT,
+  brandForm,
+  brandInput,
+  type CreateBrandInput,
+  TrendyolCreatedBrand,
+} from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { contextOf } from "./client-context.ts";
 import { callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { TrendyolTimeoutError } from "./errors.ts";
-import {
-  bytes,
-  fail,
-  finite,
-  type HeaderLimit,
-  integer,
-  list,
-  object,
-  optional,
-  parseInput,
-  positiveId,
-  refine,
-  storefrontHeaders,
-  text,
-} from "./input.ts";
+import { parseInput, positiveId, storefrontHeaders } from "./input.ts";
 import {
   type IterateOptions,
   MAX_PAGE_SIZE,
@@ -26,58 +20,41 @@ import {
   type PageResult,
 } from "./pagination.ts";
 import {
-  type CreateProductItem,
-  createProductsBody,
-  PRODUCT_WRITE_MAX_ITEMS,
-  TrendyolUpdateAuditPage,
-  type UpdateContentItem,
-  type UpdateDeliveryInfoItem,
-  type UpdateUnapprovedProductItem,
-  type UpdateVariantItem,
-  updateContentBody,
-  updateDeliveryInfoBody,
-  updateUnapprovedBody,
-  updateVariantBody,
-} from "./product-create-schemas.ts";
-import {
   type ArchiveItem,
   archiveBody,
   type BarcodeItem,
-  BRAND_IMAGES_MAX,
   barcodeItemsBody,
+  buyboxBarcodesRule,
+  type CreateProductItem,
+  createProductsBody,
   DELETE_PRODUCTS_MAX_ITEMS,
-  TrendyolCreatedBrand,
-  UNLOCK_PRODUCTS_MAX_ITEMS,
-} from "./product-housekeeping-schemas.ts";
-import type { TrendyolBuyboxInfo } from "./product-write-schemas.ts";
-import {
-  TrendyolBatchAccepted,
-  TrendyolBatchResult,
+  type PriceAndInventoryItem,
+  plainBarcode,
+  priceAndInventoryBody,
+  type TrendyolBuyboxInfo,
   TrendyolBuyboxResponse,
-} from "./product-write-schemas.ts";
-import { ENDPOINT_PACING } from "./rate-limit.ts";
-import {
   TrendyolContentPage,
   TrendyolInventoryPage,
   TrendyolProductBase,
   TrendyolUnapprovedContentPage,
-} from "./schemas.ts";
+  TrendyolUpdateAuditPage,
+  UNLOCK_PRODUCTS_MAX_ITEMS,
+  type UpdateContentItem,
+  type UpdateDeliveryInfoItem,
+  type UpdateUnapprovedProductItem,
+  type UpdateVariantItem,
+  updateAuditsPagingRule,
+  updateContentBody,
+  updateDeliveryInfoBody,
+  updateUnapprovedBody,
+  updateVariantBody,
+} from "./product-schemas.ts";
+import { ENDPOINT_PACING } from "./rate-limit.ts";
 
-/** Documented stock cap of one product (see `docs/endpoints.md`). */
-export const PRICE_INVENTORY_MAX_QUANTITY = 20_000;
 const DEFAULT_WAIT_INTERVAL_MS = 2000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 /** Unchanged polls of a COMPLETED batch with missing items after which `waitForBatch` stops waiting. */
 const COMPLETED_STALE_POLLS = 5;
-
-/** One stock/price change. Send only the fields you want to change. */
-export interface PriceAndInventoryItem {
-  barcode: string;
-  /** Whole units, at most 20,000. */
-  quantity?: number;
-  salePrice?: number;
-  listPrice?: number;
-}
 
 export interface UpdateAuditsOptions {
   page?: number;
@@ -91,12 +68,6 @@ export interface UpdateAuditsOptions {
   signal?: AbortSignal;
 }
 
-export interface CreateBrandInput {
-  name: string;
-  /** 1 to 3 logo files. */
-  images: readonly (Blob | Uint8Array)[];
-}
-
 export interface CreateBrandOptions extends CallOptions {
   /** Header `storefrontcode`, 2 to 8 ASCII letters; default `TR`. */
   storefrontCode?: string;
@@ -108,28 +79,6 @@ export interface WaitForBatchOptions {
   /** Gives up with `TrendyolTimeoutError` after this long. Default 120000. */
   timeoutMs?: number;
   signal?: AbortSignal;
-}
-
-/** The storefront format `createBrand` accepts; see its JSDoc for what stage answered. */
-const BRAND_STOREFRONT: HeaderLimit = {
-  pattern: /^[A-Za-z]{2,8}$/,
-  expectation: "2 to 8 ASCII letters",
-};
-
-const IMAGE_TYPES: readonly { magic: readonly number[]; type: string; ext: string }[] = [
-  { magic: [0x89, 0x50, 0x4e, 0x47], type: "image/png", ext: "png" },
-  { magic: [0xff, 0xd8, 0xff], type: "image/jpeg", ext: "jpg" },
-  { magic: [0x47, 0x49, 0x46, 0x38], type: "image/gif", ext: "gif" },
-];
-
-/** Stage refuses a brand image without an image content type and a file extension; both come from the bytes. */
-function imageKindOf(head: Uint8Array): { type: string; ext: string } | undefined {
-  const kind = IMAGE_TYPES.find(({ magic }) => magic.every((byte, i) => head[i] === byte));
-  if (kind) return kind;
-  const isWebp =
-    String.fromCharCode(...head.subarray(0, 4)) === "RIFF" &&
-    String.fromCharCode(...head.subarray(8, 12)) === "WEBP";
-  return isWebp ? { type: "image/webp", ext: "webp" } : undefined;
 }
 
 /**
@@ -257,41 +206,6 @@ export const PRODUCT_ENDPOINTS = {
     TrendyolInventoryPage,
   ),
 } as const;
-
-const barcodeRule = text();
-
-/** A barcode used as a path segment: not `.` or `..`. */
-const plainBarcode = refine(barcodeRule, (value) =>
-  value === "." || value === ".." ? "must be a plain barcode" : undefined,
-);
-
-/** Documented cap of `getBuyboxInformation` (Trendyol answers 400 beyond it). */
-export const BUYBOX_MAX_BARCODES = 10;
-
-const brandRule = object({
-  name: text(),
-  images: list(
-    refine(bytes, (file) =>
-      (file instanceof Blob ? file.size : file.byteLength) === 0 ? "must not be empty" : undefined,
-    ),
-    { min: 1, max: BRAND_IMAGES_MAX },
-  ),
-});
-
-const priceAndInventoryRule = list(
-  object({
-    barcode: barcodeRule,
-    quantity: optional(integer({ max: PRICE_INVENTORY_MAX_QUANTITY })),
-    salePrice: optional(finite()),
-    listPrice: optional(finite()),
-  }),
-  { max: PRODUCT_WRITE_MAX_ITEMS },
-);
-
-/** At most 1000 items (the endpoint page states it); an empty list is accepted, as no minimum is documented. */
-function priceAndInventoryBody(items: readonly PriceAndInventoryItem[]) {
-  return { items: parseInput(priceAndInventoryRule, items, "items") };
-}
 
 /** Product reads through Trendyol's V2 filtering endpoints. */
 export class ProductsApi {
@@ -448,21 +362,12 @@ export class ProductsApi {
     input: CreateBrandInput,
     options: CreateBrandOptions = {},
   ): Promise<TrendyolCreatedBrand> {
-    const { name, images } = parseInput(brandRule, input, "input");
+    const brand = brandInput(input);
     const headers = storefrontHeaders(
       { storefrontCode: options.storefrontCode ?? "TR" },
       BRAND_STOREFRONT,
     );
-    const form = new FormData();
-    form.append("name", name);
-    for (const [index, file] of images.entries()) {
-      const head =
-        file instanceof Blob ? new Uint8Array(await file.slice(0, 12).arrayBuffer()) : file;
-      const kind = imageKindOf(head);
-      if (!kind) fail(`input.images[${index}]`, "must be a PNG, JPEG, GIF or WebP image");
-      const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
-      form.append("images", blob, `image-${index + 1}.${kind.ext}`);
-    }
+    const form = await brandForm(brand);
     return callEndpoint(this.#client, PRODUCT_ENDPOINTS.createBrand, { form, headers }, options);
   }
 
@@ -558,11 +463,7 @@ export class ProductsApi {
   ): Promise<TrendyolUpdateAuditPage> {
     const { page, size, status, storefrontCode, acceptLanguage, signal } = options;
     parseInput(positiveId, contentId, "contentId");
-    parseInput(
-      object({ page: optional(integer({ min: 0 })), size: optional(integer({ min: 0 })) }),
-      { page, size },
-      "options",
-    );
+    parseInput(updateAuditsPagingRule, { page, size }, "options");
     const headers = storefrontHeaders({ storefrontCode, acceptLanguage });
     return callEndpoint(
       this.#client,
@@ -605,8 +506,8 @@ export class ProductsApi {
   ): Promise<TrendyolBatchResult> {
     const intervalMs = options.intervalMs ?? DEFAULT_WAIT_INTERVAL_MS;
     const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
-    parseInput(finite({ min: 1 }), intervalMs, "intervalMs");
-    parseInput(finite({ min: 1 }), timeoutMs, "timeoutMs");
+    parseInput(pollDurationRule, intervalMs, "intervalMs");
+    parseInput(pollDurationRule, timeoutMs, "timeoutMs");
     const { clock } = contextOf(this.#client);
     const deadline = clock.now() + timeoutMs;
     let stalePolls = 0;
@@ -635,7 +536,7 @@ export class ProductsApi {
     barcodes: readonly string[],
     options: CallOptions = {},
   ): Promise<TrendyolBuyboxInfo[]> {
-    parseInput(list(barcodeRule, { max: BUYBOX_MAX_BARCODES }), barcodes, "barcodes");
+    parseInput(buyboxBarcodesRule, barcodes, "barcodes");
     const { buyboxInfo } = await callEndpoint(
       this.#client,
       PRODUCT_ENDPOINTS.getBuyboxInformation,

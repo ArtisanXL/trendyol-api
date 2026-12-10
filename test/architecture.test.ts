@@ -17,10 +17,10 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
  * Allowed callers, each with its reason:
  * - `client.ts`: the executor. Exactly one `safeParse` (the `json` mode) and one `response.parse(` (the `raw`
  *   escape hatch hands the payload to the declaration's function).
- * - `order-split-schemas.ts`: `parseSplitResult` never throws because the split write already happened; it
- *   is wired in as `raw(parseSplitResult)`.
+ * - `order-schemas.ts`: `parseSplitResult` never throws because the split write already happened; it is
+ *   wired in as `raw(parseSplitResult)`.
  */
-const ALLOWED_CALLERS = new Set(["client.ts", "order-split-schemas.ts"]);
+const ALLOWED_CALLERS = new Set(["client.ts", "order-schemas.ts"]);
 
 const SCHEMA_CALL = /\.(safeParse|safeParseAsync|parse|parseAsync)\(/g;
 

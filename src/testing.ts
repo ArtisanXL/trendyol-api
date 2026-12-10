@@ -6,7 +6,7 @@
 // capture that stops matching the schemas fails typecheck. Run them through `TrendyolClient` (inject a fake
 // `fetch`) to get the parsed `Trendyol*` types. Shapes and values may change whenever the captures are refreshed.
 
-import type { TrendyolBuyboxResponse } from "./product-write-schemas.ts";
+import type { TrendyolBuyboxResponse } from "./product-schemas.ts";
 import {
   batchResultCaptures as batchResults,
   buyboxCapture as buybox,

@@ -1,4 +1,6 @@
+// Location: countries, cities, districts and neighborhoods, and the input rule of a country code.
 import * as z from "zod/mini";
+import { pattern } from "./input.ts";
 import { lenient, listOf } from "./schemas.ts";
 
 export const TrendyolCountry = z.object({
@@ -36,3 +38,5 @@ export const TrendyolCountryList = listOf(TrendyolCountry);
 export const TrendyolLocationList = listOf(TrendyolLocation);
 export const TrendyolNeighborhoodList = listOf(TrendyolNeighborhood);
 export const TrendyolLocalizedLocationList = listOf(TrendyolLocalizedLocation);
+
+export const countryCodeRule = pattern(/^[A-Z]{2}$/, "two uppercase letters, like AE");

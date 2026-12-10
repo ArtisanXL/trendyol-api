@@ -195,6 +195,29 @@ describe("compensation tickets", () => {
     expect(page.content).toEqual([{ orderNumber: "1", itemDetails: [] }]);
   });
 
+  it("reads a numeric total as a number and a total of another type as undefined", async () => {
+    fake.script(
+      TICKETS,
+      jsonResponse({
+        data: [
+          { orderNumber: "1", totalItemsAmount: "12.5" },
+          { orderNumber: "2", totalItemsAmount: 7 },
+          { orderNumber: "3", totalItemsAmount: true },
+          { orderNumber: "4", totalItemsAmount: { value: 1 } },
+        ],
+      }),
+    );
+
+    const page = await client.claims.getCompensationTickets({}, { page: 0, size: 200 });
+
+    expect(page.content.map((ticket) => ticket.totalItemsAmount)).toEqual([
+      12.5,
+      7,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("walks pages until a short page", async () => {
     const full = Array.from({ length: 2 }, (_, i) => ({ orderNumber: String(i) }));
     fake.script(

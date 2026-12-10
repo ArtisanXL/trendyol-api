@@ -1,13 +1,10 @@
+// Batch request: the acknowledgement of an asynchronous product write and the per-item result read later.
 import * as z from "zod/mini";
-import { lenient, listOf } from "./schemas.ts";
+import { finite } from "./input.ts";
+import { anyId, lenient, listOf } from "./schemas.ts";
 
 /** Answer of every accepted asynchronous product write. */
-export const TrendyolBatchAccepted = z.object({
-  batchRequestId: z.pipe(
-    z.union([z.string().check(z.minLength(1)), z.number()]),
-    z.transform(String),
-  ),
-});
+export const TrendyolBatchAccepted = z.object({ batchRequestId: anyId });
 export type TrendyolBatchAccepted = z.infer<typeof TrendyolBatchAccepted>;
 
 export const TrendyolBatchItem = z.object({
@@ -35,12 +32,5 @@ export const TrendyolBatchResult = z.object({
 });
 export type TrendyolBatchResult = z.infer<typeof TrendyolBatchResult>;
 
-export const TrendyolBuyboxInfo = z.object({
-  barcode: z.string().check(z.minLength(1)),
-  buyboxOrder: lenient(z.number()),
-  buyboxPrice: lenient(z.number()),
-  hasMultipleSeller: lenient(z.boolean()),
-});
-export type TrendyolBuyboxInfo = z.infer<typeof TrendyolBuyboxInfo>;
-
-export const TrendyolBuyboxResponse = z.object({ buyboxInfo: listOf(TrendyolBuyboxInfo) });
+/** The poll interval and timeout of `waitForBatch`: positive milliseconds. */
+export const pollDurationRule = finite({ min: 1 });

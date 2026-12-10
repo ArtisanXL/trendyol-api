@@ -1,6 +1,8 @@
 import type { CallOptions } from "./call-options.ts";
 import type { TrendyolBrand, TrendyolCargoProvider, TrendyolCategory } from "./catalog-schemas.ts";
 import {
+  brandNameRule,
+  categoryNameRule,
   TrendyolAttributeValuePage,
   TrendyolBrandList,
   TrendyolBrandPage,
@@ -10,7 +12,7 @@ import {
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
-import { optional, parseInput, positiveId, storefrontHeaders, text } from "./input.ts";
+import { parseInput, positiveId, storefrontHeaders } from "./input.ts";
 import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 
@@ -117,13 +119,13 @@ export class CatalogApi {
 
   /** Brands matching a name (observed: case-insensitive, contains, at most 20 results). */
   async getBrandsByName(name: string): Promise<TrendyolBrand[]> {
-    parseInput(text(), name, "name");
+    parseInput(brandNameRule, name, "name");
     return callEndpoint(this.#client, CATALOG_ENDPOINTS.getBrandsByName, { query: { name } });
   }
 
   /** The category tree. The unfiltered tree is about 275 KB. */
   async getCategoryTree(options: CategoryTreeOptions = {}): Promise<TrendyolCategory[]> {
-    parseInput(optional(text()), options.name, "name");
+    parseInput(categoryNameRule, options.name, "name");
     const headers = storefrontHeaders(options);
     return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCategoryTree, {
       query: { name: options.name },

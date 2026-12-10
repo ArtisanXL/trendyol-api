@@ -5,7 +5,7 @@
 // link; that did not reproduce. Kept: field names and the `format` and `labelType` values. Changed: the
 // tracking number, and the ZPL body (shortened).
 
-import type { TrendyolCommonLabelResponse } from "../../order-write-schemas.ts";
+import type { TrendyolCommonLabelResponse } from "../../order-schemas.ts";
 import type { CapturedPagesFor, Wire } from "./types.ts";
 
 const commonLabelCapturesRaw = [

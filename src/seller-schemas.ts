@@ -1,5 +1,7 @@
+// Seller address: the seller's own addresses, reduced to ids and type flags.
 import * as z from "zod/mini";
-import { anyId, lenient, listOf } from "./schemas.ts";
+import type { HeaderLimit } from "./input.ts";
+import { lenient, listOf } from "./schemas.ts";
 
 // Only ids and type flags are kept: address lines, city and district, postal code, contact persons and tax
 // details are the seller's private data and never leave the client.
@@ -22,15 +24,13 @@ export const TrendyolSellerAddresses = z.object({
 });
 export type TrendyolSellerAddresses = z.infer<typeof TrendyolSellerAddresses>;
 
-// The callback URL can embed secrets and the credentials are secrets: neither is listed here.
-export const TrendyolWebhook = z.object({
-  id: anyId,
-  createdDate: lenient(z.number()),
-  lastModifiedDate: lenient(z.number()),
-  authenticationType: lenient(z.string()),
-  status: lenient(z.string()),
-  subscribedStatuses: listOf(z.string()),
-});
-export type TrendyolWebhook = z.infer<typeof TrendyolWebhook>;
+/** An empty or `null` body (no addresses) reads as an empty result, not as a malformed response. */
+export const TrendyolSellerAddressesBody = z.pipe(
+  z.transform((payload) => payload ?? undefined),
+  z.prefault(TrendyolSellerAddresses, {}),
+);
 
-export const TrendyolWebhookList = listOf(TrendyolWebhook);
+export const ADDRESSES_STOREFRONT: HeaderLimit = {
+  pattern: /^[A-Z]{2}$/,
+  expectation: "two uppercase letters, like TR",
+};
