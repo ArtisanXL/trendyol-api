@@ -9,6 +9,8 @@ import {
   STAGE_BASE_URL,
   TrendyolClient,
   type TrendyolClientOptions,
+  TrendyolRateLimitError,
+  type WriteOptions,
 } from "../src/index.ts";
 import { StageApi } from "../src/stage.ts";
 import {
@@ -16,6 +18,7 @@ import {
   type FakeTrendyol,
   jsonResponse,
   networkError,
+  rateLimited,
 } from "../src/testing.ts";
 import { createItem } from "./fixtures/product-create-writes.ts";
 import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
@@ -29,122 +32,148 @@ const WEBHOOK = {
   apiKey: "fake-api-key-0001",
 } as const;
 
-type Call = (client: TrendyolClient, stage: StageApi) => Promise<unknown>;
+type Call = (client: TrendyolClient, stage: StageApi, options?: WriteOptions) => Promise<unknown>;
 
 /**
  * Every call the client paces (or deliberately leaves on the per-endpoint default). The first entry is the
  * operation name in docs/endpoints.md; one library method can cover several documented operations.
  */
 const CALLS: readonly (readonly [string, Call])[] = [
-  ["createProducts", (c) => c.products.createProducts([{ ...createItem }])],
-  ["updateUnapprovedProducts", (c) => c.products.updateUnapprovedProducts([{ barcode: "A" }])],
-  ["updateContentBulk", (c) => c.products.updateContentBulk([{ contentId: 1 }])],
-  ["updateVariantBulk", (c) => c.products.updateVariantBulk([{ barcode: "A", stockCode: "S" }])],
+  ["createProducts", (c, _s, o) => c.products.createProducts([{ ...createItem }], o)],
+  [
+    "updateUnapprovedProducts",
+    (c, _s, o) => c.products.updateUnapprovedProducts([{ barcode: "A" }], o),
+  ],
+  ["updateContentBulk", (c, _s, o) => c.products.updateContentBulk([{ contentId: 1 }], o)],
+  [
+    "updateVariantBulk",
+    (c, _s, o) => c.products.updateVariantBulk([{ barcode: "A", stockCode: "S" }], o),
+  ],
   [
     "updateDeliveryInfoBulk",
-    (c) =>
-      c.products.updateDeliveryInfoBulk([
-        { barcode: "A", deliveryOptions: { deliveryDuration: 3 } },
-      ]),
+    (c, _s, o) =>
+      c.products.updateDeliveryInfoBulk(
+        [{ barcode: "A", deliveryOptions: { deliveryDuration: 3 } }],
+        o,
+      ),
   ],
-  ["deleteProducts", (c) => c.products.deleteProducts([{ barcode: "A" }])],
-  ["archiveProducts", (c) => c.products.archiveProducts([{ barcode: "A", archived: true }])],
-  ["unlockProducts", (c) => c.products.unlockProducts([{ barcode: "A" }])],
-  ["createBrand", (c) => c.products.createBrand({ name: "X", images: [PNG] })],
-  ["getBuyboxInformation", (c) => c.products.getBuyboxInformation(["A"])],
+  ["deleteProducts", (c, _s, o) => c.products.deleteProducts([{ barcode: "A" }], o)],
+  [
+    "archiveProducts",
+    (c, _s, o) => c.products.archiveProducts([{ barcode: "A", archived: true }], o),
+  ],
+  ["unlockProducts", (c, _s, o) => c.products.unlockProducts([{ barcode: "A" }], o)],
+  ["createBrand", (c, _s, o) => c.products.createBrand({ name: "X", images: [PNG] }, o)],
+  ["getBuyboxInformation", (c, _s, o) => c.products.getBuyboxInformation(["A"], o)],
   [
     "updatePriceAndInventory",
-    (c) => c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
+    (c, _s, o) => c.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }], o),
   ],
   ["getBatchRequestResult", (c) => c.products.getBatchRequestResult("b")],
   ["getUpdateAudits", (c) => c.products.getUpdateAudits(5001)],
   [
     "updatePackageStatus",
-    (c) => c.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }),
+    (c, _s, o) => c.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }, o),
   ],
   [
     "cancelOrderPackageItem",
-    (c) => c.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId: 500 }),
+    (c, _s, o) => c.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId: 500 }, o),
   ],
-  ["updateBoxInfo", (c) => c.orders.updateBoxInfo(777, { deci: 2.5, boxQuantity: 3 })],
-  ["changeCargoProvider", (c) => c.orders.changeCargoProvider(777, "ARASMP")],
-  ["updateWarehouse", (c) => c.orders.updateWarehouse(777, 42)],
+  ["updateBoxInfo", (c, _s, o) => c.orders.updateBoxInfo(777, { deci: 2.5, boxQuantity: 3 }, o)],
+  ["changeCargoProvider", (c, _s, o) => c.orders.changeCargoProvider(777, "ARASMP", o)],
+  ["updateWarehouse", (c, _s, o) => c.orders.updateWarehouse(777, 42, o)],
   [
     "updateLaborCosts",
-    (c) => c.orders.updateLaborCosts(777, [{ orderLineId: 5, laborCostPerItem: 1.25 }]),
+    (c, _s, o) => c.orders.updateLaborCosts(777, [{ orderLineId: 5, laborCostPerItem: 1.25 }], o),
   ],
-  ["createCommonLabel", (c) => c.orders.createCommonLabel("7260000000000001")],
-  ["getCommonLabel", (c) => c.orders.getCommonLabel(7260000000000001)],
-  ["splitShipmentPackage", (c) => c.orders.splitPackageByLines(777, [[11, 12]])],
-  ["multiSplitShipmentPackage", (c) => c.orders.splitPackageByLines(777, [[11], [12, 13]])],
+  ["createCommonLabel", (c, _s, o) => c.orders.createCommonLabel("7260000000000001", {}, o)],
+  ["getCommonLabel", (c, _s, o) => c.orders.getCommonLabel(7260000000000001, o)],
+  ["splitShipmentPackage", (c, _s, o) => c.orders.splitPackageByLines(777, [[11, 12]], o)],
+  [
+    "multiSplitShipmentPackage",
+    (c, _s, o) => c.orders.splitPackageByLines(777, [[11], [12, 13]], o),
+  ],
   [
     "splitShipmentPackageByQuantity",
-    (c) => c.orders.splitPackageByQuantity(777, { packages: [{ lines: LINES }] }),
+    (c, _s, o) => c.orders.splitPackageByQuantity(777, { packages: [{ lines: LINES }] }, o),
   ],
   [
     "splitMultiPackagesByQuantity",
-    (c) =>
-      c.orders.splitPackageByQuantity(777, {
-        lineQuantities: [{ lineId: 11, quantities: [1, 1] }],
-      }),
+    (c, _s, o) =>
+      c.orders.splitPackageByQuantity(
+        777,
+        { lineQuantities: [{ lineId: 11, quantities: [1, 1] }] },
+        o,
+      ),
   ],
-  ["deliveredByService", (c) => c.orders.deliveredByService(777)],
+  ["deliveredByService", (c, _s, o) => c.orders.deliveredByService(777, o)],
   [
     "processAlternativeDelivery",
-    (c) =>
-      c.orders.processAlternativeDelivery(777, { isPhoneNumber: true, trackingInfo: "5550000000" }),
+    (c, _s, o) =>
+      c.orders.processAlternativeDelivery(
+        777,
+        { isPhoneNumber: true, trackingInfo: "5550000000" },
+        o,
+      ),
   ],
-  ["manualDeliverByPackageId", (c) => c.orders.manualDeliverByPackageId(777)],
-  ["manualDeliverByTrackingNumber", (c) => c.orders.manualDeliverByTrackingNumber(1)],
-  ["manualReturnByPackageId", (c) => c.orders.manualReturnByPackageId(777)],
-  ["manualReturnByTrackingNumber", (c) => c.orders.manualReturnByTrackingNumber(1)],
+  ["manualDeliverByPackageId", (c, _s, o) => c.orders.manualDeliverByPackageId(777, o)],
+  ["manualDeliverByTrackingNumber", (c, _s, o) => c.orders.manualDeliverByTrackingNumber(1, o)],
+  ["manualReturnByPackageId", (c, _s, o) => c.orders.manualReturnByPackageId(777, o)],
+  ["manualReturnByTrackingNumber", (c, _s, o) => c.orders.manualReturnByTrackingNumber(1, o)],
   [
     "createClaim",
-    (c) =>
-      c.claims.createClaim({
-        orderNumber: "ORD-1",
-        claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }],
-      }),
+    (c, _s, o) =>
+      c.claims.createClaim(
+        { orderNumber: "ORD-1", claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }] },
+        o,
+      ),
   ],
-  ["approveClaimLineItems", (c) => c.claims.approveClaimLineItems("c-1", ["i-1"])],
+  ["approveClaimLineItems", (c, _s, o) => c.claims.approveClaimLineItems("c-1", ["i-1"], {}, o)],
   [
     "createClaimIssue",
-    (c) =>
-      c.claims.createClaimIssue("c-1", {
-        claimIssueReasonId: 1651,
-        claimItemIds: ["i-1"],
-        description: "Sample",
-      }),
+    (c, _s, o) =>
+      c.claims.createClaimIssue(
+        "c-1",
+        { claimIssueReasonId: 1651, claimItemIds: ["i-1"], description: "Sample" },
+        o,
+      ),
   ],
   [
     "sendInvoiceLink",
-    (c) =>
-      c.invoices.sendInvoiceLink({
-        shipmentPackageId: 777,
-        invoiceLink: "https://example.com/inv/1.pdf",
-      }),
+    (c, _s, o) =>
+      c.invoices.sendInvoiceLink(
+        { shipmentPackageId: 777, invoiceLink: "https://example.com/inv/1.pdf" },
+        o,
+      ),
   ],
   [
     "deleteInvoiceLink",
-    (c) => c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 99 }),
+    (c, _s, o) => c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 99 }, o),
   ],
-  ["uploadInvoiceFile", (c) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF })],
+  [
+    "uploadInvoiceFile",
+    (c, _s, o) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF }, o),
+  ],
   ["getQuestions", (c) => c.questions.getQuestions({}, { page: 0, size: 10 })],
   ["getQuestionById", (c) => c.questions.getQuestionById(1002)],
-  ["answerQuestion", (c) => c.questions.answerQuestion(1, "x".repeat(10))],
-  ["listWebhooks", (c) => c.webhooks.list()],
-  ["createWebhook", (c) => c.webhooks.create(WEBHOOK)],
+  ["answerQuestion", (c, _s, o) => c.questions.answerQuestion(1, "x".repeat(10), o)],
+  ["listWebhooks", (c, _s, o) => c.webhooks.list(o)],
+  ["createWebhook", (c, _s, o) => c.webhooks.create(WEBHOOK, o)],
   [
     "updateWebhook",
-    (c) =>
-      c.webhooks.update("11111111-1111-4111-8111-111111111111", {
-        ...WEBHOOK,
-        subscribedStatuses: [],
-      }),
+    (c, _s, o) =>
+      c.webhooks.update(
+        "11111111-1111-4111-8111-111111111111",
+        { ...WEBHOOK, subscribedStatuses: [] },
+        o,
+      ),
   ],
-  ["deleteWebhook", (c) => c.webhooks.delete("11111111-1111-4111-8111-111111111111")],
-  ["activateWebhook", (c) => c.webhooks.activate("11111111-1111-4111-8111-111111111111")],
-  ["deactivateWebhook", (c) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111")],
+  ["deleteWebhook", (c, _s, o) => c.webhooks.delete("11111111-1111-4111-8111-111111111111", o)],
+  ["activateWebhook", (c, _s, o) => c.webhooks.activate("11111111-1111-4111-8111-111111111111", o)],
+  [
+    "deactivateWebhook",
+    (c, _s, o) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111", o),
+  ],
   ["getBase", (c) => c.products.getBase("B-1")],
   ["getApproved", (c) => c.products.getApproved({ page: 0, size: 10 })],
   ["getUnapproved", (c) => c.products.getUnapproved({ page: 0, size: 10 })],
@@ -179,9 +208,9 @@ const CALLS: readonly (readonly [string, Call])[] = [
   ],
   ["getPaymentOrders", (c) => c.finance.getPaymentOrders({ page: 0, size: 10 })],
   ["getCargoInvoiceItems", (c) => c.finance.getCargoInvoiceItems(55, { page: 0, size: 10 })],
-  ["createTestOrder", (_c, s) => s.createTestOrder(createTestOrderInput() as never)],
-  ["updateTestOrderStatus", (_c, s) => s.updateTestOrderStatus(1, statusInput)],
-  ["updateTestClaimToWaitingInAction", (_c, s) => s.moveTestClaimToWaitingInAction(1)],
+  ["createTestOrder", (_c, s, o) => s.createTestOrder(createTestOrderInput() as never, o)],
+  ["updateTestOrderStatus", (_c, s, o) => s.updateTestOrderStatus(1, statusInput, o)],
+  ["updateTestClaimToWaitingInAction", (_c, s, o) => s.moveTestClaimToWaitingInAction(1, o)],
 ];
 
 /** Operations whose docs table has no group column; the group paragraph documents them instead. */
@@ -270,8 +299,12 @@ function connect(fake: FakeTrendyol, options: Partial<TrendyolClientOptions>): C
 }
 
 /** Runs `call` and returns what it threw, if anything: only what goes over the wire matters here. */
-function settle(call: Call, { client, stage }: Connection): Promise<unknown> {
-  return call(client, stage).then(
+function settle(
+  call: Call,
+  { client, stage }: Connection,
+  options?: WriteOptions,
+): Promise<unknown> {
+  return call(client, stage, options).then(
     () => undefined,
     (error: unknown) => error,
   );
@@ -331,6 +364,13 @@ async function pacingsOf(call: Call): Promise<string[]> {
   }
 }
 
+/** Route templates of the requests one plain run of `call` sends through `connection` to `fake`. */
+async function routesOf(call: Call, connection: Connection, fake: FakeTrendyol): Promise<string[]> {
+  const before = fake.requests.length;
+  await settle(call, connection);
+  return fake.requests.slice(before).map((request) => String(request.route));
+}
+
 /**
  * `METHOD /path/template kind` of the requests a call sends. The route comes from the fake's own table, the
  * kind from a lost response: only a write leaves its outcome unknown.
@@ -338,8 +378,7 @@ async function pacingsOf(call: Call): Promise<string[]> {
 async function wireShapeOf(call: Call): Promise<string[]> {
   const fake = probeFake();
   const connection = connect(fake, { rateLimit: false });
-  await settle(call, connection);
-  const routes = fake.requests.map((request) => String(request.route));
+  const routes = await routesOf(call, connection, fake);
   const [route] = routes;
   if (routes.length !== 1 || route === undefined) return routes;
   fake.script(route, networkError());
@@ -446,6 +485,71 @@ describe("method, path template and kind on the wire", () => {
     const call = CALLS.find(([name]) => name === op)?.[1];
     if (!call) throw new Error(`no CALLS entry for ${op}`);
     expect(await wireShapeOf(call)).toEqual([expected]);
+  });
+});
+
+/**
+ * Calls whose method takes no options, written out on purpose: a call missing from this list lands in the
+ * options table below, so a new call fails there until it forwards its options or is listed here. Every
+ * other call passes its options to the request, and the executor owns what they do (ADR-0010), so one table
+ * pins the forwarding instead of a retry test per method.
+ */
+const NO_OPTIONS = new Set([
+  "getBatchRequestResult",
+  "getUpdateAudits",
+  "getQuestions",
+  "getQuestionById",
+  "getBase",
+  "getApproved",
+  "getUnapproved",
+  "getApprovedInventoryAndPrice",
+  "getBrands",
+  "getBrandsByName",
+  "getCategoryTree",
+  "getCategoryAttributes",
+  "getCategoryAttributeValues",
+  "getCargoProviders",
+  "getSettlements",
+  "getOtherFinancials",
+  "getPaymentOrders",
+  "getCargoInvoiceItems",
+]);
+/** `webhooks.list` takes only a `signal`. */
+const SIGNAL_ONLY = new Set(["listWebhooks"]);
+const WITH_OPTIONS = CALLS.filter(([op]) => !NO_OPTIONS.has(op));
+
+describe("options reach the request", () => {
+  it("names only known calls as taking no options", () => {
+    const names = new Set(CALLS.map(([name]) => name));
+    for (const op of [...NO_OPTIONS, ...SIGNAL_ONLY]) expect(names, op).toContain(op);
+  });
+
+  it.each(WITH_OPTIONS.filter(([op]) => !SIGNAL_ONLY.has(op)))(
+    "%s: retry: false stops at the first 429",
+    async (_op, call) => {
+      const fake = probeFake();
+      const connection = connect(fake, { rateLimit: false });
+      const [route, ...more] = await routesOf(call, connection, fake);
+      expect(more, "one request per call").toEqual([]);
+      fake.script(String(route), rateLimited());
+      const error = await settle(call, connection, { retry: false });
+      expect(error).toBeInstanceOf(TrendyolRateLimitError);
+      expect(fake.requests.slice(1), "requests after the plain run").toHaveLength(1);
+      fake.assertDone();
+    },
+  );
+
+  it.each(WITH_OPTIONS)("%s: an aborted signal sends nothing", async (_op, call) => {
+    const fake = probeFake();
+    const controller = new AbortController();
+    const reason = new Error("caller gave up");
+    controller.abort(reason);
+    const error = await settle(call, connect(fake, { rateLimit: false }), {
+      signal: controller.signal,
+    });
+    expect(error).toBe(reason);
+    expect(fake.requests).toHaveLength(0);
+    fake.assertDone();
   });
 });
 

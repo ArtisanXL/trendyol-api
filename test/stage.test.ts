@@ -1,25 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { WriteOptions } from "../src/endpoint.ts";
 import {
   DEFAULT_BASE_URL,
   TrendyolApiError,
   TrendyolClient,
   TrendyolConfigError,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
   TrendyolRequestError,
-  TrendyolTimeoutError,
   TrendyolUnauthorizedError,
 } from "../src/index.ts";
 import { StageApi, TEST_ORDER_STATUSES } from "../src/stage.ts";
 import {
   createFakeTrendyol,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   type StageCapture,
   stageError,
   stageTestOrderCaptures,
@@ -219,79 +212,6 @@ describe("createTestOrder", () => {
       TrendyolUnauthorizedError,
     );
   });
-
-  it("does not retry a 5xx: one request, a TrendyolApiError with status 500", async () => {
-    const { stage, requests } = answering(CREATE_TEST_ORDER, status(500, { message: "boom" }));
-    const error = await stage.createTestOrder(createTestOrderInput() as never).catch((e) => e);
-    expect(error).toBeInstanceOf(TrendyolApiError);
-    expect(error.status).toBe(500);
-    expect(requests).toHaveLength(1);
-  });
-});
-
-type Call = {
-  name: string;
-  route: string;
-  run: (stage: StageApi, options?: WriteOptions) => Promise<unknown>;
-  reply: Reply;
-};
-const calls: Call[] = [
-  {
-    name: "createTestOrder",
-    route: CREATE_TEST_ORDER,
-    run: (stage, options) => stage.createTestOrder(createTestOrderInput() as never, options),
-    reply: jsonResponse(testOrderCreated),
-  },
-  {
-    name: "updateTestOrderStatus",
-    route: TEST_ORDER_STATUS,
-    run: (stage, options) => stage.updateTestOrderStatus(1, statusInput, options),
-    reply: status(200),
-  },
-  {
-    name: "moveTestClaimToWaitingInAction",
-    route: WAITING_IN_ACTION,
-    run: (stage, options) => stage.moveTestClaimToWaitingInAction(1, options),
-    reply: status(200),
-  },
-];
-
-describe.each(calls)("write options of $name", ({ route, run, reply }) => {
-  it("retries a 429 once and sends the successful attempt", async () => {
-    const { fake, stage, requests } = make();
-    fake.script(route, rateLimited(), reply);
-    await run(stage);
-    expect(requests).toHaveLength(2);
-  });
-
-  it("with retry: false the first 429 throws TrendyolRateLimitError and is sent once", async () => {
-    const { stage, requests } = answering(route, rateLimited());
-    await expect(run(stage, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(requests).toHaveLength(1);
-  });
-
-  it("honours an aborted signal without sending", async () => {
-    const { stage, requests } = answering(route, reply);
-    const controller = new AbortController();
-    controller.abort();
-    await expect(run(stage, { signal: controller.signal })).rejects.toThrow();
-    expect(requests).toHaveLength(0);
-  });
-
-  it("marks a network error as outcomeUnknown and does not resend", async () => {
-    const { stage, requests } = answering(route, networkError("socket closed"));
-    const error = (await run(stage).catch((e) => e)) as { outcomeUnknown?: boolean };
-    expect(error).toBeInstanceOf(TrendyolNetworkError);
-    expect(error.outcomeUnknown).toBe(true);
-    expect(requests).toHaveLength(1);
-  });
-
-  it("marks a timeout as outcomeUnknown", async () => {
-    const { stage } = answering(route, hang(), { timeoutMs: 5 });
-    const error = (await run(stage).catch((e) => e)) as { outcomeUnknown?: boolean };
-    expect(error).toBeInstanceOf(TrendyolTimeoutError);
-    expect(error.outcomeUnknown).toBe(true);
-  });
 });
 
 describe("updateTestOrderStatus", () => {
@@ -386,6 +306,25 @@ describe("moveTestClaimToWaitingInAction", () => {
     },
   );
 });
+
+/** The stage calls by name, for tables that route a captured answer to the endpoint that sent it. */
+const calls: { name: string; route: string; run: (stage: StageApi) => Promise<unknown> }[] = [
+  {
+    name: "createTestOrder",
+    route: CREATE_TEST_ORDER,
+    run: (stage) => stage.createTestOrder(createTestOrderInput() as never),
+  },
+  {
+    name: "updateTestOrderStatus",
+    route: TEST_ORDER_STATUS,
+    run: (stage) => stage.updateTestOrderStatus(1, statusInput),
+  },
+  {
+    name: "moveTestClaimToWaitingInAction",
+    route: WAITING_IN_ACTION,
+    run: (stage) => stage.moveTestClaimToWaitingInAction(1),
+  },
+];
 
 describe("sanitized stage captures", () => {
   const { createTestOrder, updateTestOrderStatus, moveTestClaimToWaitingInAction, errors } =

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
   TrendyolRequestError,
@@ -11,9 +10,7 @@ import {
   buyboxCaptures,
   createFakeTrendyol,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  status,
 } from "../src/testing.ts";
 import {
   batchAccepted,
@@ -21,7 +18,6 @@ import {
   batchResultPending,
   batchResultWithoutStatus,
   buyboxResponse,
-  limitError,
 } from "./fixtures/product-writes.ts";
 
 const PRICE_AND_INVENTORY = "POST /inventory/sellers/{sellerId}/products/price-and-inventory";
@@ -131,18 +127,12 @@ describe("products.updatePriceAndInventory", () => {
     expect(gaps(fake)).toEqual([60_000]);
   });
 
-  it("throws on a body without a batch id, and does not retry a 5xx", async () => {
-    const empty = make();
-    empty.fake.route(PRICE_AND_INVENTORY, () => jsonResponse({}));
+  it("throws on a body without a batch id", async () => {
+    const { fake, client } = make();
+    fake.route(PRICE_AND_INVENTORY, () => jsonResponse({}));
     await expect(
-      empty.client.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
+      client.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
     ).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
-    const down = make();
-    down.fake.route(PRICE_AND_INVENTORY, () => status(500, limitError));
-    await expect(
-      down.client.products.updatePriceAndInventory([{ barcode: "A", quantity: 1 }]),
-    ).rejects.toBeInstanceOf(TrendyolApiError);
-    expect(down.requests).toHaveLength(1);
   });
 });
 
@@ -261,31 +251,6 @@ describe("products.waitForBatch", () => {
         TrendyolRequestError,
       );
     }
-  });
-});
-
-describe("lost responses (kind decides outcomeUnknown)", () => {
-  /** Every request on `route` hangs until the client's own timeout aborts it. */
-  const timingOut = (route: string) => {
-    const { fake, client } = make({ timeoutMs: 5 });
-    fake.route(route, () => hang());
-    return client;
-  };
-
-  it("does not flag a timed-out getBuyboxInformation: a POST that only reads", async () => {
-    const client = timingOut(BUYBOX);
-    const error = await client.products.getBuyboxInformation(["A"]).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolTimeoutError);
-    expect((error as TrendyolTimeoutError).outcomeUnknown).toBe(false);
-  });
-
-  it("flags a timed-out write", async () => {
-    const client = timingOut(PRICE_AND_INVENTORY);
-    const error = await client.products
-      .updatePriceAndInventory([{ barcode: "A", quantity: 1 }])
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolTimeoutError);
-    expect((error as TrendyolTimeoutError).outcomeUnknown).toBe(true);
   });
 });
 

@@ -1,19 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  TrendyolApiError,
-  TrendyolClient,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
-  TrendyolRequestError,
-} from "../src/index.ts";
+import { TrendyolApiError, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import { splitDeliveryOutcomes } from "../src/testing/captures/split-delivery-outcomes.ts";
 import {
   createFakeTrendyol,
   type FakeTrendyol,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   status,
 } from "../src/testing.ts";
 import {
@@ -341,119 +333,72 @@ describe("manual delivery and return", () => {
   });
 });
 
-const calls: [string, string, string, (c: TrendyolClient, o?: object) => Promise<unknown>][] = [
+const calls: [string, string, string, (c: TrendyolClient) => Promise<unknown>][] = [
   [
     "splitPackageByLines (one group)",
     SPLIT,
     "order-split",
-    (c, o) => c.orders.splitPackageByLines(777, [[1]], o),
+    (c) => c.orders.splitPackageByLines(777, [[1]]),
   ],
   [
     "splitPackageByLines (many groups)",
     MULTI_SPLIT,
     "order-split",
-    (c, o) => c.orders.splitPackageByLines(777, [[1], [2]], o),
+    (c) => c.orders.splitPackageByLines(777, [[1], [2]]),
   ],
   [
     "splitPackageByQuantity (packages)",
     SPLIT_PACKAGES,
     "order-split",
-    (c, o) =>
-      c.orders.splitPackageByQuantity(
-        777,
-        { packages: [{ lines: [{ lineId: 1, quantity: 1 }] }] },
-        o,
-      ),
+    (c) =>
+      c.orders.splitPackageByQuantity(777, { packages: [{ lines: [{ lineId: 1, quantity: 1 }] }] }),
   ],
   [
     "splitPackageByQuantity (lineQuantities)",
     QUANTITY_SPLIT,
     "order-split",
-    (c, o) =>
-      c.orders.splitPackageByQuantity(777, { lineQuantities: [{ lineId: 1, quantities: [1] }] }, o),
+    (c) =>
+      c.orders.splitPackageByQuantity(777, { lineQuantities: [{ lineId: 1, quantities: [1] }] }),
   ],
   [
     "deliveredByService",
     DELIVERED_BY_SERVICE,
     "order-split",
-    (c, o) => c.orders.deliveredByService(777, o),
+    (c) => c.orders.deliveredByService(777),
   ],
   [
     "processAlternativeDelivery",
     ALTERNATIVE_DELIVERY,
     "order-package-status",
-    (c, o) =>
-      c.orders.processAlternativeDelivery(777, { isPhoneNumber: true, trackingInfo: "555" }, o),
+    (c) => c.orders.processAlternativeDelivery(777, { isPhoneNumber: true, trackingInfo: "555" }),
   ],
   [
     "manualDeliverByPackageId",
     MANUAL_DELIVER,
     "order-alt-delivery-final",
-    (c, o) => c.orders.manualDeliverByPackageId(777, o),
+    (c) => c.orders.manualDeliverByPackageId(777),
   ],
   [
     "manualDeliverByTrackingNumber",
     MANUAL_DELIVER_TRACKING,
     "order-alt-delivery-final",
-    (c, o) => c.orders.manualDeliverByTrackingNumber(1, o),
+    (c) => c.orders.manualDeliverByTrackingNumber(1),
   ],
   [
     "manualReturnByPackageId",
     MANUAL_RETURN,
     "order-alt-delivery-final",
-    (c, o) => c.orders.manualReturnByPackageId(777, o),
+    (c) => c.orders.manualReturnByPackageId(777),
   ],
   [
     "manualReturnByTrackingNumber",
     MANUAL_RETURN_TRACKING,
     "order-alt-delivery-final",
-    (c, o) => c.orders.manualReturnByTrackingNumber(1, o),
+    (c) => c.orders.manualReturnByTrackingNumber(1),
   ],
 ];
 
 describe("write behaviour of every method", () => {
-  it.each(calls)("%s: a 429 is retried once, then succeeds", async (_name, route, _group, call) => {
-    const { fake, client, requests } = make();
-    fake.script(route, rateLimited({ retryAfter: 1 }), status(200));
-    await call(client);
-    expect(requests).toHaveLength(2);
-    expect(sendTimes(fake)).toEqual([0, 1000]);
-  });
-
-  it.each(calls)("%s: retry false throws on the first 429", async (_name, route, _group, call) => {
-    const { client, requests } = answering(route, rateLimited());
-    await expect(call(client, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
-    expect(requests).toHaveLength(1);
-  });
-
-  it.each(calls)(
-    "%s: a 5xx is never retried and surfaces as TrendyolApiError",
-    async (_name, route, _group, call) => {
-      const { client, requests } = answering(route, status(503, {}));
-      await expect(call(client)).rejects.toBeInstanceOf(TrendyolApiError);
-      expect(requests).toHaveLength(1);
-    },
-  );
-
-  it.each(calls)(
-    "%s: a network error marks the outcome unknown and is not retried",
-    async (_name, route, _group, call) => {
-      const { client, requests } = answering(route, networkError());
-      const error = await call(client).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(TrendyolNetworkError);
-      expect(error).toMatchObject({ outcomeUnknown: true });
-      expect(requests).toHaveLength(1);
-    },
-  );
-
-  it.each(calls)("%s: an aborted signal stops the call", async (_name, _route, _group, call) => {
-    const { client, requests } = make();
-    const controller = new AbortController();
-    controller.abort(new Error("stop"));
-    await expect(call(client, { signal: controller.signal })).rejects.toThrow("stop");
-    expect(requests).toEqual([]);
-  });
-
   it.each(calls)("%s: is paced by its own service group", async (_name, route, group, call) => {
     const { fake, client } = answering(route, status(200), {
       pacing: { groups: { [group]: { limit: 1, windowMs: 5000 } } },

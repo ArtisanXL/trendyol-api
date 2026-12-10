@@ -1,13 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  INVOICE_FILE_MAX_BYTES,
-  TrendyolApiError,
-  TrendyolClient,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
-  TrendyolRequestError,
-  TrendyolTimeoutError,
-} from "../src/index.ts";
+import { INVOICE_FILE_MAX_BYTES, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import {
   orderWriteOutcomes,
   type WriteOutcome,
@@ -16,11 +8,8 @@ import {
   commonLabelCaptures,
   createFakeTrendyol,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   status,
 } from "../src/testing.ts";
 import {
@@ -493,37 +482,6 @@ describe("invoices.uploadInvoiceFile", () => {
 });
 
 describe("write behaviour", () => {
-  it("never retries a 5xx or a network error, and marks the outcome unknown", async () => {
-    const { client, requests } = answering(WAREHOUSE, status(503, {}));
-    await expect(client.orders.updateWarehouse(777, 1)).rejects.toBeInstanceOf(TrendyolApiError);
-    expect(requests).toHaveLength(1);
-
-    const failing = answering([INVOICE_LINK, CREATE_LABEL], networkError());
-    await expect(
-      failing.client.invoices.sendInvoiceLink({
-        shipmentPackageId: 777,
-        invoiceLink: "https://example.com/a.pdf",
-      }),
-    ).rejects.toMatchObject({ outcomeUnknown: true });
-    expect(failing.requests).toHaveLength(1);
-    await expect(failing.client.orders.createCommonLabel(1)).rejects.toBeInstanceOf(
-      TrendyolNetworkError,
-    );
-  });
-
-  it("retries a 429, then throws TrendyolRateLimitError when retries are exhausted", async () => {
-    const { fake, client, requests } = make();
-    fake.script(WAREHOUSE, rateLimited({ retryAfter: 2 }), status(200));
-    await client.orders.updateWarehouse(777, 1);
-    expect(requests).toHaveLength(2);
-    expect(sendTimes(fake)).toEqual([0, 2000]);
-
-    const exhausted = answering(WAREHOUSE, rateLimited(), { maxRetries: 0 });
-    await expect(exhausted.client.orders.updateWarehouse(777, 1)).rejects.toBeInstanceOf(
-      TrendyolRateLimitError,
-    );
-  });
-
   it("paces package-status writes by their service group", async () => {
     const { fake, client } = answering([WAREHOUSE, PACKAGE_STATUS], status(200), {
       pacing: { groups: { "order-package-status": { limit: 1, windowMs: 5000 } } },
@@ -552,77 +510,6 @@ describe("write behaviour", () => {
 
 describe("review follow-ups", () => {
   const link = { shipmentPackageId: 777, invoiceLink: "https://example.com/a.pdf" };
-  const calls: [
-    string,
-    string,
-    (c: TrendyolClient, o?: { signal?: AbortSignal }) => Promise<unknown>,
-  ][] = [
-    [
-      "updatePackageStatus",
-      PACKAGE_STATUS,
-      (c, o) => c.orders.updatePackageStatus(777, { status: "Picking", lines: LINES }, o),
-    ],
-    [
-      "cancelOrderPackageItem",
-      UNSUPPLIED,
-      (c, o) => c.orders.cancelOrderPackageItem(777, { lines: LINES, reasonId: 500 }, o),
-    ],
-    ["updateBoxInfo", BOX_INFO, (c, o) => c.orders.updateBoxInfo(777, { deci: 30 }, o)],
-    [
-      "changeCargoProvider",
-      CARGO_PROVIDER,
-      (c, o) => c.orders.changeCargoProvider(777, "ARASMP", o),
-    ],
-    ["updateWarehouse", WAREHOUSE, (c, o) => c.orders.updateWarehouse(777, 1, o)],
-    [
-      "updateLaborCosts",
-      LABOR_COSTS,
-      (c, o) => c.orders.updateLaborCosts(777, [{ orderLineId: 1, laborCostPerItem: 1 }], o),
-    ],
-    ["createCommonLabel", CREATE_LABEL, (c, o) => c.orders.createCommonLabel(1, {}, o)],
-    ["getCommonLabel", GET_LABEL, (c, o) => c.orders.getCommonLabel(1, o)],
-    ["sendInvoiceLink", INVOICE_LINK, (c, o) => c.invoices.sendInvoiceLink(link, o)],
-    [
-      "deleteInvoiceLink",
-      DELETE_INVOICE_LINK,
-      (c, o) => c.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 9 }, o),
-    ],
-    [
-      "uploadInvoiceFile",
-      INVOICE_FILE,
-      (c, o) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF_BYTES }, o),
-    ],
-  ];
-
-  it.each(calls)("%s: a 429 is retried once, then succeeds", async (_name, route, call) => {
-    const { fake, client, requests } = make();
-    fake.script(route, rateLimited({ retryAfter: 1 }), jsonResponse(commonLabelResponse));
-    await call(client);
-    expect(requests).toHaveLength(2);
-    expect(sendTimes(fake)).toEqual([0, 1000]);
-  });
-
-  it.each(calls)("%s: an aborted signal stops the call", async (_name, _route, call) => {
-    const { client, requests } = make();
-    const controller = new AbortController();
-    controller.abort(new Error("stop"));
-    await expect(call(client, { signal: controller.signal })).rejects.toThrow("stop");
-    expect(requests).toEqual([]);
-  });
-
-  it("resends the same multipart file after a 429", async () => {
-    const { fake, client, requests } = make();
-    fake.script(INVOICE_FILE, rateLimited(), status(201));
-    await client.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PNG_BYTES });
-    expect(requests).toHaveLength(2);
-    const bytes = await Promise.all(
-      requests.map(
-        async (r) => new Uint8Array(await ((r.body as FormData).get("file") as File).arrayBuffer()),
-      ),
-    );
-    expect(bytes[0]).toEqual(PNG_BYTES);
-    expect(bytes[1]).toEqual(PNG_BYTES);
-  });
 
   it("uploads only the bytes of a Uint8Array view, not its whole backing buffer", async () => {
     const pool = new Uint8Array(64).fill(0xaa);
@@ -639,14 +526,6 @@ describe("review follow-ups", () => {
     expect(Buffer.from(await second.arrayBuffer()).toString()).toBe("%PDF-1.7 pooled");
   });
 
-  it("times out a slow upload with outcomeUnknown, and does not retry", async () => {
-    const { client, requests } = answering(INVOICE_FILE, hang(), { timeoutMs: 20 });
-    await expect(
-      client.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF_BYTES }),
-    ).rejects.toMatchObject({ name: "TrendyolTimeoutError", outcomeUnknown: true });
-    expect(requests).toHaveLength(1);
-  });
-
   it("paces updateLaborCosts and the invoice endpoints by their default endpoint window", async () => {
     const options = { rateLimit: { limit: 1, windowMs: 5000 } };
     const labor = answering(LABOR_COSTS, status(200), options);
@@ -659,44 +538,6 @@ describe("review follow-ups", () => {
     await invoices.client.invoices.sendInvoiceLink({ ...link, shipmentPackageId: 778 });
     await invoices.client.invoices.deleteInvoiceLink({ shipmentPackageId: 777, customerId: 9 });
     expect(sendTimes(invoices.fake)).toEqual([0, 5000, 5000]);
-  });
-
-  it("getCommonLabel is a read: a lost response never claims an unknown outcome", async () => {
-    const slow = answering(GET_LABEL, hang(), { timeoutMs: 10, maxRetries: 0 });
-    const timedOut = await slow.client.orders.getCommonLabel(1).catch((error) => error);
-    expect(timedOut).toBeInstanceOf(TrendyolTimeoutError);
-    expect(timedOut).toHaveProperty("outcomeUnknown", false);
-
-    const network = answering(GET_LABEL, networkError(), { maxRetries: 0 });
-    const failed = await network.client.orders.getCommonLabel(1).catch((error) => error);
-    expect(failed).toBeInstanceOf(TrendyolNetworkError);
-    expect(failed).toHaveProperty("outcomeUnknown", false);
-
-    // createCommonLabel, the write on the same path, does flag it.
-    const write = answering(CREATE_LABEL, networkError(), { maxRetries: 0 });
-    await expect(write.client.orders.createCommonLabel(1)).rejects.toHaveProperty(
-      "outcomeUnknown",
-      true,
-    );
-  });
-
-  it("getCommonLabel still takes WriteOptions: retry false stops at the first 429, a signal aborts", async () => {
-    const limited = answering(GET_LABEL, rateLimited({ retryAfter: 1 }));
-    const start = limited.fake.clock.now();
-    await expect(limited.client.orders.getCommonLabel(1, { retry: false })).rejects.toBeInstanceOf(
-      TrendyolRateLimitError,
-    );
-    expect(limited.requests).toHaveLength(1);
-    // No backoff slept.
-    expect(limited.fake.clock.now()).toBe(start);
-
-    const aborted = answering(GET_LABEL, jsonResponse(commonLabelResponse));
-    const controller = new AbortController();
-    controller.abort(new Error("stop"));
-    await expect(
-      aborted.client.orders.getCommonLabel(1, { signal: controller.signal }),
-    ).rejects.toThrow("stop");
-    expect(aborted.requests).toEqual([]);
   });
 
   it("routes captured invoice and common label errors through their own methods", async () => {

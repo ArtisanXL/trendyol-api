@@ -6,8 +6,6 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
-  TrendyolNetworkError,
-  TrendyolRateLimitError,
   TrendyolRequestError,
   UNLOCK_PRODUCTS_MAX_ITEMS,
 } from "../src/index.ts";
@@ -28,11 +26,8 @@ import {
 import {
   createFakeTrendyol,
   type FakeTrendyol,
-  hang,
   jsonResponse,
-  networkError,
   type Reply,
-  rateLimited,
   stageError,
   status,
 } from "../src/testing.ts";
@@ -110,49 +105,6 @@ describe.each(batchWrites)("products.%s", (method, verb, path, item, max) => {
   it("accepts a numeric batch id", async () => {
     const { client } = answering(route, jsonResponse({ batchRequestId: 42 }));
     await expect(call(client, [item])).resolves.toEqual({ batchRequestId: "42" });
-  });
-
-  it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    for (const code of [500, 502, 504]) {
-      const { client, requests } = answering(route, status(code, {}));
-      await expect(call(client, [item])).rejects.toBeInstanceOf(TrendyolApiError);
-      expect(requests).toHaveLength(1);
-    }
-    const network = answering(route, networkError("socket hang up"));
-    const error = await call(network.client, [item]).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolNetworkError);
-    expect(error).toMatchObject({ outcomeUnknown: true });
-    expect(network.requests).toHaveLength(1);
-
-    const timeout = answering(route, hang(), { timeoutMs: 5 });
-    const timeoutError = await call(timeout.client, [item]).catch((e: unknown) => e);
-    expect(timeoutError).toMatchObject({ outcomeUnknown: true });
-    expect(timeout.requests).toHaveLength(1);
-  });
-
-  it("retries a 429 with an identical body, and not with retry: false", async () => {
-    const retried = make();
-    retried.fake.script(route, rateLimited(), jsonResponse(batchAccepted));
-    await call(retried.client, [item]);
-    expect(retried.requests).toHaveLength(2);
-    expect(JSON.stringify(retried.requests[1]?.body)).toBe(
-      JSON.stringify(retried.requests[0]?.body),
-    );
-    expect(retried.requests[1]?.method).toBe(verb);
-
-    const off = answering(route, rateLimited());
-    await expect(call(off.client, [item], { retry: false })).rejects.toBeInstanceOf(
-      TrendyolRateLimitError,
-    );
-    expect(off.requests).toHaveLength(1);
-  });
-
-  it("stops on an aborted signal before sending", async () => {
-    const { client, requests } = answering(route, jsonResponse(batchAccepted));
-    const controller = new AbortController();
-    controller.abort(new Error("stop"));
-    await expect(call(client, [item], { signal: controller.signal })).rejects.toThrow("stop");
-    expect(requests).toEqual([]);
   });
 
   it("is paced by the product-write group", async () => {
@@ -254,22 +206,6 @@ describe("pacing and abort across the housekeeping writes", () => {
     await client.products.unlockProducts([{ barcode: "A" }]);
     await client.products.createBrand({ name: "X", images: [PNG] });
     expect(gaps(fake)).toEqual([60_000, 60_000, 60_000]);
-  });
-
-  it("an abort during the 429 backoff stops without another request", async () => {
-    const controller = new AbortController();
-    const { fake, client, requests } = make();
-    fake.route(ARCHIVE, () => {
-      // Fires 1 ms into the 7 s backoff that follows this 429.
-      void fake.clock.sleep(1).then(() => controller.abort(new Error("stop")));
-      return rateLimited({ retryAfter: 7 });
-    });
-    await expect(
-      client.products.archiveProducts([{ barcode: "A", archived: true }], {
-        signal: controller.signal,
-      }),
-    ).rejects.toThrow("stop");
-    expect(requests).toHaveLength(1);
   });
 });
 
@@ -493,38 +429,6 @@ describe("products.createBrand", () => {
     expect(form.getAll("images")).toHaveLength(3);
   });
 
-  it("retries a 429 with the same form, and not with retry: false", async () => {
-    const retried = make();
-    retried.fake.script(BRANDS, rateLimited(), created);
-    await retried.client.products.createBrand(input);
-    expect(retried.requests).toHaveLength(2);
-    const names = retried.requests.map((r) => (r.body as FormData).get("name"));
-    expect(names).toEqual(["Brand X", "Brand X"]);
-    const bytes = await Promise.all(
-      retried.requests.map(
-        async (r) =>
-          new Uint8Array(await ((r.body as FormData).get("images") as File).arrayBuffer()),
-      ),
-    );
-    expect(bytes[1]).toEqual(PNG);
-
-    const off = answering(BRANDS, rateLimited());
-    await expect(off.client.products.createBrand(input, { retry: false })).rejects.toBeInstanceOf(
-      TrendyolRateLimitError,
-    );
-    expect(off.requests).toHaveLength(1);
-  });
-
-  it("stops on an aborted signal before sending", async () => {
-    const { client, requests } = make();
-    const controller = new AbortController();
-    controller.abort(new Error("stop"));
-    await expect(client.products.createBrand(input, { signal: controller.signal })).rejects.toThrow(
-      "stop",
-    );
-    expect(requests).toEqual([]);
-  });
-
   it("is paced by the product-write group", async () => {
     const { fake, client } = answering(BRANDS, created, {
       pacing: { groups: { "product-write": { limit: 1 } } },
@@ -532,22 +436,6 @@ describe("products.createBrand", () => {
     await client.products.createBrand(input);
     await client.products.createBrand(input);
     expect(gaps(fake)).toEqual([60_000]);
-  });
-
-  it("is not retried on 5xx and marks network failures and timeouts as outcomeUnknown", async () => {
-    const server = answering(BRANDS, status(500, {}));
-    await expect(server.client.products.createBrand(input)).rejects.toBeInstanceOf(
-      TrendyolApiError,
-    );
-    expect(server.requests).toHaveLength(1);
-    const network = answering(BRANDS, networkError("socket hang up"));
-    const error = await network.client.products.createBrand(input).catch((e: unknown) => e);
-    expect(error).toMatchObject({ name: "TrendyolNetworkError", outcomeUnknown: true });
-    expect(network.requests).toHaveLength(1);
-    const timeout = answering(BRANDS, hang(), { timeoutMs: 5 });
-    await expect(timeout.client.products.createBrand(input)).rejects.toMatchObject({
-      outcomeUnknown: true,
-    });
   });
 
   it("throws a malformed-response error when the answer has no brand id", async () => {

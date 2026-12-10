@@ -3,7 +3,6 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
-  TrendyolRateLimitError,
   TrendyolRequestError,
 } from "../src/index.ts";
 import {
@@ -16,8 +15,6 @@ import {
   type FakeHandler,
   type FakeTrendyol,
   jsonResponse,
-  networkError,
-  rateLimited,
   status,
 } from "../src/testing.ts";
 import {
@@ -187,16 +184,6 @@ describe("webhooks.create", () => {
     expect(dump).not.toContain(FAKE_API_KEY);
     expect(dump).not.toContain("invalid");
   });
-
-  it("does not retry a 5xx and flags a network failure as outcome unknown", async () => {
-    answer(() => new Response("boom", { status: 500 }));
-    await expect(client.webhooks.create(apiKey)).rejects.toBeInstanceOf(TrendyolApiError);
-    expect(fake.requests).toHaveLength(1);
-    answer(() => networkError("network down"));
-    const error = await client.webhooks.create(apiKey).catch((e: unknown) => e);
-    expect((error as { outcomeUnknown?: boolean }).outcomeUnknown).toBe(true);
-    expect(fake.requests).toHaveLength(2);
-  });
 });
 
 describe("webhooks.update", () => {
@@ -312,68 +299,15 @@ describe("url pre-check", () => {
   });
 });
 
-const writes: [
-  string,
-  (c: TrendyolClient, o?: { retry?: boolean; signal?: AbortSignal }) => Promise<unknown>,
-][] = [
-  ["create", (c, o) => c.webhooks.create(apiKey, o)],
-  ["update", (c, o) => c.webhooks.update(webhookId, { ...apiKey, subscribedStatuses: [] }, o)],
-  ["delete", (c, o) => c.webhooks.delete(webhookId, o)],
-  ["activate", (c, o) => c.webhooks.activate(webhookId, o)],
-  ["deactivate", (c, o) => c.webhooks.deactivate(webhookId, o)],
+const writes: [string, (c: TrendyolClient) => Promise<unknown>][] = [
+  ["create", (c) => c.webhooks.create(apiKey)],
+  ["update", (c) => c.webhooks.update(webhookId, { ...apiKey, subscribedStatuses: [] })],
+  ["delete", (c) => c.webhooks.delete(webhookId)],
+  ["activate", (c) => c.webhooks.activate(webhookId)],
+  ["deactivate", (c) => c.webhooks.deactivate(webhookId)],
 ];
 
-describe("webhook write options and pacing", () => {
-  it.each(writes)("%s: retries a 429 once, then succeeds", async (name, call) => {
-    let n = 0;
-    answer(() =>
-      ++n === 1
-        ? rateLimited({ retryAfter: 2 })
-        : name === "create"
-          ? jsonResponse(createdAnswer, { status: 201 })
-          : status(200),
-    );
-    await call(client);
-    expect(fake.requests).toHaveLength(2);
-    expect(gaps()).toEqual([2000]);
-  });
-
-  it.each(writes)(
-    "%s: retry:false throws TrendyolRateLimitError after one request",
-    async (_n, call) => {
-      answer(() => status(429));
-      await expect(call(client, { retry: false })).rejects.toBeInstanceOf(TrendyolRateLimitError);
-      expect(fake.requests).toHaveLength(1);
-    },
-  );
-
-  it.each(writes)(
-    "%s: a 5xx is not retried and a network failure has outcomeUnknown",
-    async (_n, call) => {
-      answer(() => new Response("x", { status: 503 }));
-      await expect(call(client)).rejects.toBeInstanceOf(TrendyolApiError);
-      expect(fake.requests).toHaveLength(1);
-      answer(() => networkError("network down"));
-      await expect(call(client)).rejects.toMatchObject({ outcomeUnknown: true });
-      expect(fake.requests).toHaveLength(2);
-    },
-  );
-
-  it.each(writes)("%s: an aborted signal stops the call", async (_n, call) => {
-    answer(() => status(200));
-    const controller = new AbortController();
-    controller.abort();
-    await expect(call(client, { signal: controller.signal })).rejects.toBeDefined();
-    expect(fake.requests).toHaveLength(0);
-  });
-
-  it("list passes the signal on and aborts too", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    await expect(client.webhooks.list({ signal: controller.signal })).rejects.toBeDefined();
-    expect(fake.requests).toHaveLength(0);
-  });
-
+describe("webhook pacing", () => {
   it("paces all six methods in one shared group", async () => {
     answer(() => jsonResponse([]));
     const paced = new TrendyolClient({
