@@ -25,6 +25,32 @@ import type { CapturedPages, Wire } from "./testing/captures/types.ts";
 export type { StageTestOrderCaptures } from "./testing/captures/stage-test-orders.ts";
 export type { CapturedPages, CapturedPagesFor, StageCapture } from "./testing/captures/types.ts";
 export {
+  createFakeTrendyol,
+  type FakeClientOptions,
+  type FakeHandler,
+  type FakeRequest,
+  type FakeStep,
+  type FakeTrendyol,
+  type FakeTrendyolOptions,
+} from "./testing/fake-trendyol.ts";
+export {
+  type BodyReply,
+  type DelayReply,
+  delay,
+  type HangBodyReply,
+  type HangReply,
+  hang,
+  hangBody,
+  jsonResponse,
+  type NetworkErrorReply,
+  networkError,
+  type Reply,
+  type ReplyInit,
+  rateLimited,
+  stageError,
+  status,
+} from "./testing/replies.ts";
+export {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,

@@ -105,3 +105,13 @@ _Avoid_: Dispute, objection
 **Webhook**:
 A seller-registered URL to which Trendyol pushes event notifications, active or inactive.
 _Avoid_: Callback, subscription
+
+### Testing
+
+**Fake Trendyol**:
+An in-memory stand-in for Trendyol that answers the client's requests.
+_Avoid_: Mock server, fake API, stub
+
+**Capture**:
+A sanitized real Trendyol response, kept as raw wire data.
+_Avoid_: Fixture, snapshot
