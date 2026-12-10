@@ -441,18 +441,18 @@ describe("abort signal", () => {
 
   it("an abort mid-flight rejects with the original reason, not a wrapped outcomeUnknown error", async () => {
     const controller = new AbortController();
-    const { fake, client } = setup(() => hang());
-
-    const pending = callEndpoint(client, WRITE, {}, { signal: controller.signal }).catch(
-      (e: unknown) => e,
-    );
-    // 1 ms of virtual time, well inside the timeout: the request is on the wire when the caller aborts.
-    await fake.clock.sleep(1);
-    expect(fake.requests[0]?.outcome).toBe("pending");
-    controller.abort(abortReason);
+    // The request is on the wire when the caller aborts.
+    const { fake, client } = setup((request) => {
+      expect(request.outcome).toBe("pending");
+      controller.abort(abortReason);
+      return hang();
+    });
 
     // The caller aborted on purpose: the error is theirs, unwrapped, even for a write.
-    const error = await pending;
+    const error = await callEndpoint(client, WRITE, {}, { signal: controller.signal }).catch(
+      (e: unknown) => e,
+    );
+    expect(fake.requests).toHaveLength(1);
     expect(error).toBe(abortReason);
     expect(error).not.toBeInstanceOf(TrendyolNetworkError);
     expect(error).not.toBeInstanceOf(TrendyolTimeoutError);
@@ -468,6 +468,23 @@ describe("abort signal", () => {
       abortReason,
     );
     expect(requests).toHaveLength(1);
+    // The backoff sleep itself rejects on the abort, without waiting out the rest of the second.
+    expect(fake.clock.now() - START).toBe(500);
+  });
+
+  it("an abort during a pacing wait rejects at once, before the next request", async () => {
+    const controller = new AbortController();
+    const { fake, client, requests } = setup(() => ok({ id: 1 }), {
+      rateLimit: { limit: 1, windowMs: 10_000 },
+    });
+    await callEndpoint(client, READ, { params: { itemId: "a" } });
+    void fake.clock.sleep(2_000).then(() => controller.abort(abortReason));
+
+    await expect(
+      callEndpoint(client, READ, { params: { itemId: "a" } }, { signal: controller.signal }),
+    ).rejects.toBe(abortReason);
+    expect(requests).toHaveLength(1);
+    expect(fake.clock.now() - START).toBe(2_000);
   });
 });
 

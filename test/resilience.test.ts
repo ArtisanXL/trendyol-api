@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
   ORDER_STREAM_MIN_INTERVAL_MS,
@@ -135,13 +135,11 @@ describe("redirects", () => {
       "GET /x",
       () => new Response(null, { status: 302, headers: { location: "https://evil.example" } }),
     );
-    // The fake does not log the `redirect` mode, so a spy on its `fetch` reads it from the init.
-    const fetch = vi.fn(fake.fetch);
-    const client = new TrendyolClient({ ...fake.clientOptions(), fetch });
+    const client = new TrendyolClient(fake.clientOptions());
 
     await expect(client.get("x")).rejects.toBeInstanceOf(TrendyolRedirectError);
     expect(fake.requests).toHaveLength(1);
-    expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    expect(fake.requests[0]?.redirect).toBe("manual");
   });
 });
 

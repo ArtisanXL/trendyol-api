@@ -140,20 +140,32 @@ type Scalar = string | number;
 
 /**
  * One captured read the fake serves by default. `params` are path parameters and `query` the query
- * parameters it was captured with; both must match the request. A `page` in `query` is the page number of
- * `pages[0]`. `polls` captures answer successive requests with successive pages (and then the last page
- * again) instead of paging by `page` or `nextCursor`.
+ * parameters it was captured with; both must match the request. `headers` (lower-cased names) are the
+ * request headers that selected this answer, such as `storefrontcode`: a header any capture of the route
+ * names must have the same value in the request, or be absent from both. A `page` in `query` is the page
+ * number of `pages[0]`. `polls` captures answer successive requests with successive pages (and then the
+ * last page again) instead of paging by `page` or `nextCursor`.
  */
 export interface CaptureSource {
   params?: Record<string, Scalar>;
   query?: Record<string, Scalar>;
+  headers?: Record<string, string>;
   pages: readonly unknown[];
   polls?: boolean;
 }
 
 const byQuery = (
-  captures: readonly { params: Record<string, Scalar>; pages: readonly unknown[] }[],
-): CaptureSource[] => captures.map(({ params, pages }) => ({ query: params, pages }));
+  captures: readonly {
+    params: Record<string, Scalar>;
+    headers?: Record<string, string>;
+    pages: readonly unknown[];
+  }[],
+): CaptureSource[] =>
+  captures.map(({ params, headers, pages }) => ({
+    query: params,
+    ...(headers && { headers }),
+    pages,
+  }));
 
 const byParent = (
   name: string,

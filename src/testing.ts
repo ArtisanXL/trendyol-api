@@ -29,6 +29,7 @@ export {
   type FakeClientOptions,
   type FakeHandler,
   type FakeRequest,
+  type FakeRequestOutcome,
   type FakeStep,
   type FakeTrendyol,
   type FakeTrendyolOptions,
@@ -54,7 +55,7 @@ export {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,
-} from "./virtual-clock.ts";
+} from "./testing/virtual-clock.ts";
 
 /** `settlements` (Sale, Return) and `otherfinancials` (Stoppage, DeductionInvoices, ...) windows, keyed by transaction type. */
 export const financeCaptures = financeWindows;

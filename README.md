@@ -753,18 +753,20 @@ The fake returns:
   step is a reply, a raw `Response`, or a `(request) => Reply` function (for example to echo an id).
 - `requests`: one entry per request: `method`, `url` (a `URL`), `route` (the matched `"METHOD /template"`, or
   `undefined`), `params`, `query`, `headers` (lower-cased), `body` (parsed JSON, `FormData` or `undefined`),
-  `at` (virtual time) and `outcome` (`"answered"`, `"aborted"`, `"unmatched"`, or `"pending"` while in flight).
-- `assertDone()`: throws if any request was unmatched or any scripted step was never used. Call it at the end
-  of a test: the client wraps whatever `fetch` throws in `TrendyolNetworkError`, so an unmatched request can
-  otherwise go unnoticed.
+  `redirect` (the init's redirect mode; the client always sends `"manual"`), `at` (virtual time) and `outcome`
+  (`"answered"`, `"aborted"`, `"unmatched"`, or `"pending"` while in flight).
+- `assertDone()`: throws if any request was unmatched, any scripted step was never used, or a `route(key, [...])`
+  array still holds replies. Call it at the end of a test: the client wraps whatever `fetch` throws in
+  `TrendyolNetworkError`, so an unmatched request can otherwise go unnoticed.
 
 Options: `sellerId` (default `1111`, the captures' seller), `baseUrl` (default production), `strictHost`
 (by default routes match under any host, with or without `/integration`, so stage clients work too; `true`
 matches only under `baseUrl`) and `clock` (virtual clock options such as `start`).
 
-Default answers: a read route that has captures serves them, matched by path parameters and query (a request
-may only add `page`, `size` or `nextCursor`) and paged by `page` or `nextCursor`; a query no capture covers is
-unmatched. Batch results answer successive polls with successive captured pages. Every other known route
+Default answers: a read route that has captures serves them, matched by path parameters, query (a request
+may only add `page`, `size` or `nextCursor`) and the headers a capture was taken with (the category tree
+captured with `storefrontcode: AE` answers only requests that send it), and paged by `page` or `nextCursor`; a
+request no capture covers is unmatched. Batch results answer successive polls with successive captured pages. Every other known route
 answers 200 `{}`. An unknown method and path is unmatched (`no route for POST /...`).
 
 The route table is the fake's own, written from Trendyol's API documentation. It does not import the client's
@@ -785,6 +787,10 @@ All replies are plain data, so one reply can be served any number of times.
 | `hangBody({ status?, headers? })`           | Sends status and headers, then a body that never ends until abort. |
 | `delay(ms, reply)`                          | Answers with `reply` after `ms` of virtual time.                   |
 
+Like a real `fetch`, the fake rejects with the signal's reason as soon as the request signal aborts, also while
+a handler or `delay` is still running. `hang()` and `hangBody()` end only through the request signal, so on a
+request without one (the client always sends one) the fake refuses them as unmatched instead of hanging.
+
 For anything else (an opaque redirect, `status: 0`, an oversized or malformed body), return a raw `Response`
 from a handler or a script step.
 
@@ -792,8 +798,9 @@ from a handler or a script step.
 
 `createVirtualClock({ start?, auto? })` is a clock for the client's `clock` option: `now`, sleeps (retry
 backoff, pacing, `client.wait`) and the per-attempt timeout. Time starts at 2026-01-01T00:00:00Z unless
-`start` says otherwise. Whenever a sleep is pending, the clock jumps to the earliest due timer by itself, so
-concurrent callers wake in deadline order. `auto: false` leaves time still until `advance(ms)` is called.
+`start` says otherwise. Whenever a sleep is pending, the clock moves toward the earliest sleep deadline by
+itself, firing each timer due on the way, so concurrent callers wake in deadline order. A negative or NaN
+duration counts as 0, like real timers. `auto: false` leaves time still until `advance(ms)` is called.
 `hang(signal?)` tells it a request is hanging, which lets pending timeouts fire. The fake Trendyol creates
 and wires one for you; use it directly when a test only needs time.
 

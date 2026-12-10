@@ -7,18 +7,11 @@ import { categoryAttributeValueReads } from "../src/testing/captures/category-at
 import { categoryAttributeReads } from "../src/testing/captures/category-attributes.ts";
 import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
 import { productBaseReads } from "../src/testing/captures/product-base.ts";
-import {
-  type CapturedPages,
-  createFakeTrendyol,
-  type FakeTrendyol,
-  jsonResponse,
-} from "../src/testing.ts";
+import { type CapturedPages, createFakeTrendyol, type FakeTrendyol } from "../src/testing.ts";
 
 // Sanitized captures of real reference-data responses (scripts/capture-fixtures.mjs), served by the fake
 // Trendyol: they prove the schemas accept what Trendyol really sends. Reference lists are trimmed, so counts
 // are those of the capture.
-
-const CATEGORY_TREE = "GET /product/product-categories";
 
 let fake: FakeTrendyol;
 let client: TrendyolClient;
@@ -86,12 +79,10 @@ describe("captured brands", () => {
 describe("captured categories", () => {
   it("parses every captured tree and keeps the nesting", async () => {
     for (const [key, read] of reads(categoryTreeReads)) {
-      // The fake matches captures by path and query only, so the `storefrontcode: AE` capture (same path
-      // and query as `all`) is scripted explicitly.
-      if (key === "ae") fake.script(CATEGORY_TREE, jsonResponse(read.pages[0]));
+      const storefrontCode = read.headers?.storefrontcode;
       const tree = await client.catalog.getCategoryTree({
         ...(typeof read.params.name === "string" ? { name: read.params.name } : {}),
-        ...(key === "ae" ? { storefrontCode: "AE" } : {}),
+        ...(storefrontCode !== undefined ? { storefrontCode } : {}),
       });
       const first = read.pages[0];
       const raw = Array.isArray(first) ? first : (first?.categories ?? []);

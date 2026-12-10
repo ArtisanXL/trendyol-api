@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stripTrailingSlashes } from "../src/base-urls.ts";
 import {
   DAY_MS,
   TrendyolApiError,
@@ -8,6 +9,7 @@ import {
   TrendyolRedirectError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
+import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
 import { stageSplitSamePackage } from "../src/testing/captures/stage-errors.ts";
 import {
   batchResultCaptures,
@@ -85,6 +87,23 @@ describe("fake Trendyol routing", () => {
     }
     expect(fake.requests.map((r) => r.route)).toEqual([BOX_INFO, BOX_INFO, BOX_INFO]);
     fake.assertDone();
+  });
+
+  it("drops trailing slashes from its base URL", () => {
+    const fake = createFakeTrendyol({ baseUrl: "https://forwarder.example/integration///" });
+    expect(fake.clientOptions().baseUrl).toBe("https://forwarder.example/integration");
+  });
+
+  it("strips trailing slashes in linear time, even after a long run of slashes", () => {
+    expect(stripTrailingSlashes("https://x.example/integration//")).toBe(
+      "https://x.example/integration",
+    );
+    expect(stripTrailingSlashes("///")).toBe("");
+    const long = `${"/".repeat(100_000)}x`;
+    const start = performance.now();
+    expect(stripTrailingSlashes(long)).toBe(long);
+    expect(stripTrailingSlashes(`${long}${"/".repeat(100_000)}`)).toBe(long);
+    expect(performance.now() - start).toBeLessThan(100);
   });
 
   it("matches only its own base URL with strictHost", async () => {
@@ -186,6 +205,17 @@ describe("fake Trendyol scripts", () => {
     expect(() => fake.assertDone()).toThrow(/1 scripted step\(s\) on PUT \/order\/sellers/);
   });
 
+  it("fails assertDone while a route's reply queue still holds replies", async () => {
+    const { fake, client } = setup();
+    fake.route(BOX_INFO, [status(200), status(200), status(200)]);
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    expect(() => fake.assertDone()).toThrow(/2 queued reply\(ies\) on PUT \/order\/sellers/);
+
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    fake.assertDone();
+  });
+
   it("serves stage capture bodies with their status", async () => {
     const { fake, client } = setup();
     const { unknownPackage } = stageTestOrderCaptures.errors;
@@ -285,6 +315,62 @@ describe("fake Trendyol on the virtual clock", () => {
     );
     expect(fake.requests[0]?.outcome).toBe("aborted");
   });
+
+  it.each([
+    ["hang", hang()],
+    ["hangBody", hangBody()],
+  ])("settles %s when the signal aborted while the handler ran", async (_, reply) => {
+    const fake = createFakeTrendyol();
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    fake.route("PUT /custom", async () => {
+      controller.abort(reason);
+      return reply;
+    });
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", {
+        method: "PUT",
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fake.requests[0]?.outcome).toBe("aborted");
+    fake.assertDone();
+  });
+
+  it("rejects with the abort reason when the signal aborts while an async handler runs", async () => {
+    const fake = createFakeTrendyol();
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    void fake.clock.sleep(50).then(() => controller.abort(reason));
+    fake.route("PUT /custom", async () => {
+      await fake.clock.sleep(100);
+      return status(200);
+    });
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", {
+        method: "PUT",
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fake.requests[0]?.outcome).toBe("aborted");
+  });
+
+  it.each([
+    ["hang", hang()],
+    ["hangBody", hangBody()],
+    ["a delayed hang", delay(100, hang())],
+  ])("refuses %s on a request without a signal, which could never settle", async (_, reply) => {
+    const fake = createFakeTrendyol();
+    fake.route("PUT /custom", () => reply);
+
+    await expect(
+      fake.fetch("https://apigw.trendyol.com/integration/custom", { method: "PUT" }),
+    ).rejects.toThrow(/without a signal/);
+    expect(fake.requests[0]?.outcome).toBe("unmatched");
+    expect(() => fake.assertDone()).toThrow(/without a signal/);
+  });
 });
 
 describe("fake Trendyol captures", () => {
@@ -321,6 +407,27 @@ describe("fake Trendyol captures", () => {
     await expect(
       client.claims.getClaims({ ...query, claimItemStatus: "Created" }, { page: 0, size: 200 }),
     ).rejects.toBeInstanceOf(TrendyolNetworkError);
+    expect(() => fake.assertDone()).toThrow(/no capture covers GET/);
+  });
+
+  it("serves a capture only for the headers it was captured with", async () => {
+    const { fake, client } = setup();
+    const [all] = categoryTreeReads.all ?? [];
+    const [ae] = categoryTreeReads.ae ?? [];
+    const rootNames = (page: unknown) =>
+      (page as { categories: { name: string }[] }).categories.map((root) => root.name);
+
+    const tree = await client.catalog.getCategoryTree();
+    const aeTree = await client.catalog.getCategoryTree({ storefrontCode: "AE" });
+
+    expect(tree.map((root) => root.name)).toEqual(rootNames(all?.pages[0]));
+    expect(aeTree.map((root) => root.name)).toEqual(rootNames(ae?.pages[0]));
+    expect(aeTree.map((root) => root.name)).not.toEqual(tree.map((root) => root.name));
+    fake.assertDone();
+
+    await expect(client.catalog.getCategoryTree({ storefrontCode: "SA" })).rejects.toBeInstanceOf(
+      TrendyolNetworkError,
+    );
     expect(() => fake.assertDone()).toThrow(/no capture covers GET/);
   });
 

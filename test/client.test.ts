@@ -107,14 +107,14 @@ describe("TrendyolClient", () => {
   it("propagates caller aborts untouched", async () => {
     const controller = new AbortController();
     const { fake, client } = make();
-    fake.route("GET /x", () => hang());
+    // The caller aborts while the request is on the wire.
+    fake.route("GET /x", (request) => {
+      expect(request.outcome).toBe("pending");
+      controller.abort(new Error("stop"));
+      return hang();
+    });
 
-    const pending = client.get("x", { signal: controller.signal });
-    pending.catch(() => undefined);
-    await fake.clock.sleep(1);
-    expect(fake.requests[0]?.outcome).toBe("pending");
-    controller.abort(new Error("stop"));
-
-    await expect(pending).rejects.toThrow("stop");
+    await expect(client.get("x", { signal: controller.signal })).rejects.toThrow("stop");
+    expect(fake.requests[0]?.outcome).toBe("aborted");
   });
 });

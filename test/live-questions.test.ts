@@ -4,8 +4,8 @@ import { createClaimCapture } from "../src/testing/captures/claim-create.ts";
 import { questionByIdCapture, questionPageCaptures } from "../src/testing/captures/questions.ts";
 import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
-// Sanitized stage captures (see the header of the fixture), served by the fake Trendyol and read through the
-// real methods.
+// Sanitized stage captures (see the header of each capture file), served by the fake Trendyol and read
+// through the real methods.
 
 let fake: FakeTrendyol;
 let client: TrendyolClient;

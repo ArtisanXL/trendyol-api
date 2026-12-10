@@ -2,15 +2,15 @@
 // path template from its own hand-written table (`fake-routes.ts`, never the endpoint declarations), serves the
 // live captures by default, plays scripted replies and logs every request, all on a virtual clock.
 
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "../base-urls.ts";
+import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
+import { isReply, jsonResponse, type Reply } from "./replies.ts";
 import {
   createVirtualClock,
   type VirtualClock,
   type VirtualClockOptions,
-} from "../virtual-clock.ts";
-import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
-import { isReply, type Reply } from "./replies.ts";
+} from "./virtual-clock.ts";
 
-const PRODUCTION_BASE_URL = "https://apigw.trendyol.com/integration";
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 /** Query parameters a capture never has to name: paging, which picks the page instead. */
 const PAGING = new Set(["page", "size", "nextCursor"]);
@@ -27,15 +27,23 @@ export interface FakeRequest {
   readonly headers: Readonly<Record<string, string>>;
   /** The parsed JSON body, the `FormData` of a multipart call, or `undefined` for a bodiless request. */
   readonly body: unknown;
+  /** The `redirect` mode of the request init (the client always sends `"manual"`), if one was given. */
+  readonly redirect: RequestInit["redirect"];
   /** Virtual time (`clock.now()`) when the request arrived. */
   readonly at: number;
   /**
    * `answered` once a response was handed back, `aborted` when the request signal aborted first (or while a
    * `hangBody` body was still open), `unmatched` when no route, reply or capture covered it, and `pending`
-   * while it is still in flight.
+   * while it is still in flight. Read-only to callers, but it changes as the request progresses: the fake
+   * updates it in place.
    */
-  readonly outcome: "pending" | "answered" | "aborted" | "unmatched";
+  readonly outcome: FakeRequestOutcome;
 }
+
+export type FakeRequestOutcome = "pending" | "answered" | "aborted" | "unmatched";
+
+/** The fake's own view of a logged request: the one field it updates in place is writable. */
+type LoggedRequest = Omit<FakeRequest, "outcome"> & { outcome: FakeRequestOutcome };
 
 /** Answers one request: a reply from the helpers, or a raw `Response` for anything they cannot express. */
 export type FakeHandler = (request: FakeRequest) => Reply | Response | Promise<Reply | Response>;
@@ -85,7 +93,10 @@ export interface FakeTrendyol {
   route(route: string, answer: FakeHandler | readonly FakeStep[]): FakeTrendyol;
   /** One-shot steps served in order before the route's default answer. */
   script(route: string, ...steps: FakeStep[]): FakeTrendyol;
-  /** Throws if any request was unmatched or any scripted step was never used. */
+  /**
+   * Throws if any request was unmatched, any scripted step was never used, or a `route(key, [...])` queue
+   * still holds replies.
+   */
   assertDone(): void;
 }
 
@@ -98,7 +109,31 @@ interface Route {
   steps: FakeStep[];
 }
 
+/**
+ * The fake cannot answer the request: no route, reply or capture covers it, or a hanging reply has no
+ * signal that could ever end it. The request is logged as `unmatched` and reported by `assertDone`.
+ */
 class Unmatched extends Error {}
+
+/** `promise`, or a rejection with `signal.reason` as soon as `signal` aborts, whichever comes first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 function parseRoute(route: string): { method: string; segments: string[]; key: string } {
   const match = /^([A-Z]+) +(\S+)$/.exec(route.trim());
@@ -146,10 +181,6 @@ function decode(segment: string): string {
   }
 }
 
-function stripTrailingSlashes(value: string): string {
-  return value.replace(/\/+$/, "");
-}
-
 function parseBody(body: unknown): unknown {
   if (typeof body !== "string") return body ?? undefined;
   try {
@@ -166,11 +197,12 @@ function describe(request: { method: string; url: URL }): string {
 export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrendyol {
   const clock = createVirtualClock(options.clock);
   const sellerId = String(options.sellerId ?? 1111);
-  const baseUrl = stripTrailingSlashes(options.baseUrl ?? PRODUCTION_BASE_URL);
+  const baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
   const basePath = splitPath(new URL(baseUrl).pathname);
-  const requests: FakeRequest[] = [];
+  const requests: LoggedRequest[] = [];
   const failures = new Map<FakeRequest, string>();
-  const polls = new Map<CaptureSource, number>();
+  /** How many times each `polls` capture was read, to serve its pages in turn. */
+  const captureReads = new Map<CaptureSource, number>();
   const routes = new Map<string, Route>();
 
   const addRoute = (route: string): Route => {
@@ -211,9 +243,11 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
   };
 
   const fromCaptures = (route: Route, request: FakeRequest): Reply => {
-    for (const source of route.captures ?? []) {
-      const page = capturedPage(source, request, polls);
-      if (page !== NO_PAGE) return { kind: "body", status: 200, headers: {}, body: page };
+    const captures = route.captures ?? [];
+    const selectors = new Set(captures.flatMap((source) => Object.keys(source.headers ?? {})));
+    for (const source of captures) {
+      const page = capturedPage(source, request, selectors, captureReads);
+      if (page !== NO_PAGE) return jsonResponse(page);
     }
     throw new Unmatched(`no capture covers ${describe(request)}`);
   };
@@ -223,7 +257,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     const step = route.steps.shift() ?? nextQueued(route, request);
     if (step !== undefined) return typeof step === "function" ? step(request) : step;
     if (route.captures) return fromCaptures(route, request);
-    if (builtIn.has(route.key)) return { kind: "body", status: 200, headers: {}, body: {} };
+    if (builtIn.has(route.key)) return jsonResponse({});
     throw new Unmatched(`no reply for ${describe(request)} on ${route.key}`);
   };
 
@@ -236,16 +270,26 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     return next;
   };
 
-  const settle = (request: FakeRequest, outcome: FakeRequest["outcome"]): void => {
-    (request as { outcome: FakeRequest["outcome"] }).outcome = outcome;
+  const settle = (request: LoggedRequest, outcome: FakeRequestOutcome): void => {
+    request.outcome = outcome;
   };
 
+  /**
+   * Turns `reply` into the `Response` (or rejection) `fetch` hands back. A signal that is already aborted
+   * rejects at once, as real `fetch` does. A hanging reply settles only through `signal`, so on a request
+   * without one it is refused (as unmatched) instead of hanging the test.
+   */
   const serve = async (
-    request: FakeRequest,
+    request: LoggedRequest,
     reply: Reply | Response,
     signal: AbortSignal | undefined,
   ): Promise<Response> => {
+    signal?.throwIfAborted();
     if (!isReply(reply)) return reply;
+    const neverSettles = () =>
+      new Unmatched(
+        `${reply.kind} on ${describe(request)}, a request without a signal, would never settle`,
+      );
     switch (reply.kind) {
       case "body": {
         const headers: Record<string, string> =
@@ -261,15 +305,15 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
         await clock.sleep(reply.ms, signal);
         return serve(request, reply.reply, signal);
       case "hang":
+        if (!signal) throw neverSettles();
         return new Promise<Response>((_, reject) => {
-          if (!signal) return;
           clock.hang(signal);
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
       case "hang-body": {
+        if (!signal) throw neverSettles();
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
-            if (!signal) return;
             clock.hang(signal);
             signal.addEventListener(
               "abort",
@@ -292,7 +336,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     const signal =
       init.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
     const matched = findRoute(method, url);
-    const request: FakeRequest = {
+    const request: LoggedRequest = {
       method,
       url,
       route: matched?.route.key,
@@ -302,6 +346,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
         new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined)),
       ),
       body: parseBody(init.body),
+      redirect: init.redirect ?? (input instanceof Request ? input.redirect : undefined),
       at: clock.now(),
       outcome: "pending",
     };
@@ -310,7 +355,9 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     try {
       signal?.throwIfAborted();
       if (!matched) throw new Unmatched(`no route for ${describe(request)}`);
-      const response = await serve(request, await answerFor(matched.route, request), signal);
+      // Like real `fetch`, an abort rejects at once, even while an async handler is still working.
+      const reply = await untilAborted(answerFor(matched.route, request), signal);
+      const response = await serve(request, reply, signal);
       if (request.outcome === "pending") settle(request, "answered");
       return response;
     } catch (error) {
@@ -346,12 +393,15 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
       return fake;
     },
     assertDone() {
-      const problems = [
-        ...[...failures.values()].map((message) => `unmatched: ${message}`),
-        ...[...routes.values()]
-          .filter((route) => route.steps.length > 0)
-          .map((route) => `unused: ${route.steps.length} scripted step(s) on ${route.key}`),
-      ];
+      const problems = [...failures.values()].map((message) => `unmatched: ${message}`);
+      for (const route of routes.values()) {
+        if (route.steps.length > 0) {
+          problems.push(`unused: ${route.steps.length} scripted step(s) on ${route.key}`);
+        }
+        if (Array.isArray(route.answer) && route.answer.length > 0) {
+          problems.push(`unused: ${route.answer.length} queued reply(ies) on ${route.key}`);
+        }
+      }
       if (problems.length > 0) {
         throw new Error(`Fake Trendyol is not done:\n- ${problems.join("\n- ")}`);
       }
@@ -364,14 +414,20 @@ const NO_PAGE: unique symbol = Symbol("no page");
 
 /**
  * The page of `source` that answers `request`, or `NO_PAGE`. Path params and every captured query param must
- * match; the request may add only paging params. `nextCursor` picks the page after the one that returned it,
- * `page` counts from the captured `page` (default 0).
+ * match; the request may add only paging params. Each header in `selectors` (the headers any capture of the
+ * route was selected by) must carry the captured value, or be absent from both. `nextCursor` picks the page
+ * after the one that returned it, `page` counts from the captured `page` (default 0), and a `polls` capture
+ * serves its pages in turn, counted in `reads`.
  */
 function capturedPage(
   source: CaptureSource,
   request: FakeRequest,
-  polls: Map<CaptureSource, number>,
+  selectors: ReadonlySet<string>,
+  reads: Map<CaptureSource, number>,
 ): unknown {
+  for (const name of selectors) {
+    if (request.headers[name] !== source.headers?.[name]) return NO_PAGE;
+  }
   for (const [name, value] of Object.entries(source.params ?? {})) {
     if (request.params[name] !== String(value)) return NO_PAGE;
   }
@@ -386,8 +442,8 @@ function capturedPage(
   const { pages } = source;
   let index: number;
   if (source.polls) {
-    index = Math.min(polls.get(source) ?? 0, pages.length - 1);
-    polls.set(source, index + 1);
+    index = Math.min(reads.get(source) ?? 0, pages.length - 1);
+    reads.set(source, index + 1);
   } else if (request.query.nextCursor !== undefined) {
     index =
       pages.findIndex(

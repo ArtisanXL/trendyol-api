@@ -1,3 +1,4 @@
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-urls.ts";
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
 import { type Clock, resolveClock } from "./clock.ts";
@@ -40,9 +41,7 @@ import {
 import { SellerApi } from "./seller.ts";
 import { WebhooksApi } from "./webhooks.ts";
 
-export const DEFAULT_BASE_URL = "https://apigw.trendyol.com/integration";
-/** The public stage (test) host. Stage-only APIs refuse the production host locally (ADR-0001). */
-export const STAGE_BASE_URL = "https://stageapigw.trendyol.com/integration";
+export { DEFAULT_BASE_URL, STAGE_BASE_URL } from "./base-urls.ts";
 export const DEFAULT_INTEGRATOR_NAME = "SelfIntegration";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 4;
@@ -57,12 +56,6 @@ const PROTECTED_HEADERS = new Set(["authorization", "user-agent", "content-type"
 
 function protectedHeader(headers: Record<string, string> | undefined): string | undefined {
   return Object.keys(headers ?? {}).find((name) => PROTECTED_HEADERS.has(name.toLowerCase()));
-}
-
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
-  return value.slice(0, end);
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -261,7 +254,7 @@ export class TrendyolClient {
     this.#pacer = rateLimit
       ? new Pacer(
           () => clock.now(),
-          (ms) => clock.sleep(ms),
+          (ms, signal) => clock.sleep(ms, signal),
         )
       : undefined;
     this.#defaultRateLimit = rateLimit || undefined;
@@ -384,7 +377,7 @@ export class TrendyolClient {
     for (let retry = 0; ; retry++) {
       plan.signal?.throwIfAborted();
       for (const window of windows) {
-        await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs);
+        await this.#pacer?.acquire(window.key, window.rateLimit, window.minIntervalMs, plan.signal);
       }
       plan.signal?.throwIfAborted();
 
@@ -424,7 +417,8 @@ export class TrendyolClient {
       if (response.status === 429 && retry < maxRetries) {
         const retryAfter = response.headers.get("retry-after");
         await discard(response);
-        await this.#clock.sleep(this.#backoffMs(retry, retryAfter));
+        // The caller's abort ends the backoff at once, with the same error as the check before the retry.
+        await this.#clock.sleep(this.#backoffMs(retry, retryAfter), plan.signal);
         continue;
       }
 
