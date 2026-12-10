@@ -43,21 +43,29 @@ export interface ReplyInit {
   headers?: Record<string, string>;
 }
 
+/** The one place a body reply is built; `headers` is copied so later changes to it do not leak in. */
+function bodyReply(code: number, body: unknown, headers: Record<string, string> = {}): BodyReply {
+  return { kind: "body", status: code, headers: { ...headers }, body };
+}
+
 /** A JSON answer, 200 unless `status` says otherwise. */
 export function jsonResponse(body: unknown, init: ReplyInit = {}): BodyReply {
-  return { kind: "body", status: init.status ?? 200, headers: { ...init.headers }, body };
+  return bodyReply(init.status ?? 200, body, init.headers);
 }
 
 /** An answer with `code` and, when given, a JSON body; without one the body is empty. */
 export function status(code: number, body?: unknown): BodyReply {
-  return { kind: "body", status: code, headers: {}, body };
+  return bodyReply(code, body);
 }
 
 /** A 429, with a `Retry-After` header (seconds) when `retryAfter` is given. */
 export function rateLimited(options: { retryAfter?: number | string } = {}): BodyReply {
-  const headers: Record<string, string> =
-    options.retryAfter === undefined ? {} : { "retry-after": String(options.retryAfter) };
-  return { kind: "body", status: 429, headers, body: undefined };
+  const { retryAfter } = options;
+  return bodyReply(
+    429,
+    undefined,
+    retryAfter === undefined ? {} : { "retry-after": String(retryAfter) },
+  );
 }
 
 /**
@@ -65,7 +73,7 @@ export function rateLimited(options: { retryAfter?: number | string } = {}): Bod
  * `status` 400 unless given.
  */
 export function stageError(body: unknown, options: { status?: number } = {}): BodyReply {
-  return { kind: "body", status: options.status ?? 400, headers: {}, body };
+  return bodyReply(options.status ?? 400, body);
 }
 
 /** `fetch` rejects with a `TypeError("fetch failed")`, like a refused connection. */
@@ -88,14 +96,18 @@ export function delay(ms: number, reply: Reply): DelayReply {
   return { kind: "delay", ms, reply };
 }
 
-const KINDS = new Set(["body", "network-error", "hang", "hang-body", "delay"]);
+/** Every `kind` of the {@link Reply} union; `satisfies` fails typecheck on a missing or unknown one. */
+const KINDS = {
+  body: true,
+  "network-error": true,
+  hang: true,
+  "hang-body": true,
+  delay: true,
+} as const satisfies Record<Reply["kind"], true>;
 
 /** Whether `value` is a reply built by the helpers above (as opposed to a raw `Response`). */
 export function isReply(value: unknown): value is Reply {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !(value instanceof Response) &&
-    KINDS.has((value as { kind?: unknown }).kind as string)
-  );
+  if (typeof value !== "object" || value === null || value instanceof Response) return false;
+  const { kind } = value as { kind?: unknown };
+  return typeof kind === "string" && Object.hasOwn(KINDS, kind);
 }
