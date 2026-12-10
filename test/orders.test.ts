@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS } from "../src/dates.ts";
-import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import {
+  TrendyolClient,
+  TrendyolMalformedResponseError,
+  TrendyolRequestError,
+} from "../src/index.ts";
 import { createFakeTrendyol, type FakeTrendyol, jsonResponse } from "../src/testing.ts";
 
 const now = Date.UTC(2026, 5, 1);
@@ -64,6 +68,35 @@ describe("orders stream", () => {
       size: "50",
       nextCursor: "abc",
     });
+  });
+
+  it.each([
+    ["hasMore", "true"],
+    ["nextCursor", 5],
+    ["size", "1"],
+    ["content", "none"],
+  ])("fails the page on a wrong-typed structural %s", async (field, value) => {
+    fake.script(STREAM, jsonResponse({ content: [pkg], hasMore: false, [field]: value }));
+
+    await expect(client.orders.getPackagesStream(query)).rejects.toBeInstanceOf(
+      TrendyolMalformedResponseError,
+    );
+  });
+
+  it("reads an empty foreign key as undefined without failing the page", async () => {
+    const line = { ...pkg.lines[0], barcode: "" };
+    fake.script(
+      STREAM,
+      jsonResponse({
+        content: [{ ...pkg, cargoTrackingNumber: "", lines: [line] }],
+        hasMore: false,
+      }),
+    );
+
+    const [parsed] = (await client.orders.getPackagesStream(query)).content;
+    expect(parsed?.cargoTrackingNumber).toBeUndefined();
+    expect(parsed?.lines[0]?.barcode).toBeUndefined();
+    expect(parsed?.lines[0]?.lineId).toBe(String(pkg.lines[0]?.lineId));
   });
 
   it("keeps unknown statuses as strings and drops customer data", async () => {
@@ -190,14 +223,13 @@ describe("package shipping fields", () => {
 
   it.each([
     ["1", 1],
-    [" 1 ", 1],
     ["2", 2],
     [1, 1],
   ])("reads whoPays %j as %j", async (sent, expected) => {
     expect((await parse({ whoPays: sent })).whoPays).toBe(expected);
   });
 
-  it.each(["", "  ", "abc", true, {}, [], [1], Number.NaN])(
+  it.each(["", "  ", " 1 ", "0x1", "1e0", "abc", true, {}, [], [1], Number.NaN])(
     "turns malformed whoPays %j into undefined without failing the package",
     async (sent) => {
       const parsed = await parse({ whoPays: sent });
@@ -210,7 +242,7 @@ describe("package shipping fields", () => {
 
   it("turns malformed deci, fastDelivery and fastDeliveryType into undefined", async () => {
     const parsed = await parse({
-      deci: "4.4",
+      deci: "4.4kg",
       fastDelivery: "true",
       fastDeliveryType: 7,
     });
@@ -220,6 +252,13 @@ describe("package shipping fields", () => {
     expect(parsed.fastDeliveryType).toBeUndefined();
     expect(parsed.orderNumber).toBe("10654411111");
     expect(parsed.lines).toHaveLength(1);
+  });
+
+  it("reads a numeric string in deci and cargoDeci as a number, like every numeric field", async () => {
+    const parsed = await parse({ deci: "4.4", cargoDeci: "12.5" });
+
+    expect(parsed.deci).toBe(4.4);
+    expect(parsed.cargoDeci).toBe(12.5);
   });
 
   it("parses packages that carry none of the new fields", async () => {

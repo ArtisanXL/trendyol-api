@@ -22,123 +22,128 @@ import {
   text,
 } from "./input.ts";
 import {
+  anyId,
   forgivingBoolean,
-  forgivingFinite,
-  forgivingNumeric,
+  forgivingId,
+  forgivingIdList,
+  forgivingInt,
+  forgivingList,
+  forgivingNumber,
   forgivingString,
   forgivingStringList,
-  anyId as id,
+  identity,
   lenient,
   listOf,
+  pageCount,
+  structural,
 } from "./schemas.ts";
 
 // Customer and address fields are never listed, so z.object drops them: no personal data leaves the client.
 // Statuses are plain strings because Trendyol sends statuses its documentation does not list.
+// Leniency follows the one rule in schemas.ts: only the package and line keys and the stream envelope are checked.
 
 const DiscountDetail = z.object({
-  lineItemId: lenient(id),
-  lineItemPrice: lenient(z.number()),
-  lineItemSellerDiscount: lenient(z.number()),
-  lineItemTyDiscount: lenient(z.number()),
+  lineItemId: forgivingId,
+  lineItemPrice: forgivingNumber,
+  lineItemSellerDiscount: forgivingNumber,
+  lineItemTyDiscount: forgivingNumber,
 });
 
 /** Money fields on a line are per unit; `discountDetails` lists every unit with its own `lineItemId`. */
 export const TrendyolOrderLine = z.object({
-  lineId: id,
-  quantity: lenient(z.int()),
-  contentId: lenient(z.int()),
-  barcode: lenient(z.string()),
-  stockCode: lenient(z.string()),
-  productName: lenient(z.string()),
-  productSize: lenient(z.string()),
-  productColor: lenient(z.string()),
-  productCategoryId: lenient(z.int()),
-  businessUnit: lenient(z.string()),
-  salesCampaignId: lenient(z.int()),
-  currencyCode: lenient(z.string()),
-  vatRate: lenient(z.number()),
-  commission: lenient(z.number()),
-  lineGrossAmount: lenient(z.number()),
-  lineSellerDiscount: lenient(z.number()),
-  lineTyDiscount: lenient(z.number()),
-  lineTotalDiscount: lenient(z.number()),
-  lineUnitPrice: lenient(z.number()),
-  discountDetails: listOf(DiscountDetail),
-  orderLineItemStatusName: lenient(z.string()),
-  cancelledBy: lenient(z.string()),
-  cancelReason: lenient(z.string()),
-  cancelReasonCode: lenient(z.int()),
+  lineId: identity(anyId),
+  quantity: forgivingInt,
+  contentId: forgivingInt,
+  barcode: forgivingId,
+  stockCode: forgivingString,
+  productName: forgivingString,
+  productSize: forgivingString,
+  productColor: forgivingString,
+  productCategoryId: forgivingInt,
+  businessUnit: forgivingString,
+  salesCampaignId: forgivingInt,
+  currencyCode: forgivingString,
+  vatRate: forgivingNumber,
+  commission: forgivingNumber,
+  lineGrossAmount: forgivingNumber,
+  lineSellerDiscount: forgivingNumber,
+  lineTyDiscount: forgivingNumber,
+  lineTotalDiscount: forgivingNumber,
+  lineUnitPrice: forgivingNumber,
+  discountDetails: forgivingList(DiscountDetail),
+  orderLineItemStatusName: forgivingString,
+  cancelledBy: forgivingString,
+  cancelReason: forgivingString,
+  cancelReasonCode: forgivingInt,
   /**
    * Trendyol's OpenAPI puts the fast-delivery label on lines; its guide sample puts `fastDelivery` and
    * `fastDeliveryType` on the package. Both are kept so the label survives wherever production sends it.
    */
-  fastDelivery: forgivingBoolean,
-  fastDeliveryType: forgivingString,
+  fastDelivery: z.optional(forgivingBoolean),
+  fastDeliveryType: z.optional(forgivingString),
   fastDeliveryOptions: forgivingStringList,
 });
 export type TrendyolOrderLine = z.infer<typeof TrendyolOrderLine>;
 
 export const TrendyolOrderPackage = z.object({
-  shipmentPackageId: id,
-  orderNumber: id,
+  shipmentPackageId: identity(anyId),
+  orderNumber: identity(anyId),
   /** Istanbul wall-clock time encoded as UTC epoch; see `orderDateToUtc`. */
-  orderDate: lenient(z.number()),
-  lastModifiedDate: lenient(z.number()),
-  status: lenient(z.string()),
-  shipmentPackageStatus: lenient(z.string()),
-  createdBy: lenient(z.string()),
-  commercial: lenient(z.boolean()),
-  micro: lenient(z.boolean()),
-  is4P: lenient(z.boolean()),
-  isCod: lenient(z.boolean()),
-  paymentMethod: lenient(z.string()),
-  currencyCode: lenient(z.string()),
-  packageGrossAmount: lenient(z.number()),
-  packageSellerDiscount: lenient(z.number()),
-  packageTyDiscount: lenient(z.number()),
-  packageTotalDiscount: lenient(z.number()),
-  packageTotalPrice: lenient(z.number()),
-  discountDisplays: listOf(
-    z.object({ displayName: lenient(z.string()), discountAmount: lenient(z.number()) }),
+  orderDate: forgivingInt,
+  lastModifiedDate: forgivingInt,
+  status: forgivingString,
+  shipmentPackageStatus: forgivingString,
+  createdBy: forgivingString,
+  commercial: forgivingBoolean,
+  micro: forgivingBoolean,
+  is4P: forgivingBoolean,
+  isCod: forgivingBoolean,
+  paymentMethod: forgivingString,
+  currencyCode: forgivingString,
+  packageGrossAmount: forgivingNumber,
+  packageSellerDiscount: forgivingNumber,
+  packageTyDiscount: forgivingNumber,
+  packageTotalDiscount: forgivingNumber,
+  packageTotalPrice: forgivingNumber,
+  discountDisplays: forgivingList(
+    z.object({ displayName: forgivingString, discountAmount: forgivingNumber }),
   ),
-  cargoProviderName: lenient(z.string()),
-  cargoTrackingNumber: lenient(id),
-  cargoSenderNumber: lenient(id),
+  cargoProviderName: forgivingString,
+  cargoTrackingNumber: forgivingId,
+  cargoSenderNumber: forgivingId,
   /** Trendyol may change `cargoDeci` after the fact. */
-  cargoDeci: lenient(z.number()),
+  cargoDeci: forgivingNumber,
   /** Desi the seller declared. */
-  deci: forgivingFinite,
+  deci: z.optional(forgivingNumber),
   /**
-   * `1` when the seller ships on their own carrier contract; absent when Trendyol's contract applies. Absence is
-   * meaningful, so it stays `undefined` and a value that is not a number (or numeric string) also becomes `undefined`.
+   * `1` when the seller ships on their own carrier contract; absent when Trendyol's contract applies, so
+   * `undefined` is a real answer and is not the same as `1`.
    */
-  whoPays: forgivingNumeric,
-  boxQuantity: lenient(z.number()),
-  deliveryType: lenient(z.string()),
+  whoPays: z.optional(forgivingNumber),
+  boxQuantity: forgivingNumber,
+  deliveryType: forgivingString,
   /** Package-level fast-delivery flag, and its type (documented: TodayDelivery, SameDayShipping, FastDelivery, or ""). */
-  fastDelivery: forgivingBoolean,
-  fastDeliveryType: forgivingString,
-  agreedDeliveryDate: lenient(z.number()),
-  estimatedDeliveryStartDate: lenient(z.number()),
-  estimatedDeliveryEndDate: lenient(z.number()),
-  originShipmentDate: lenient(z.number()),
-  channelId: lenient(z.int()),
-  warehouseId: lenient(z.int()),
-  shipmentNumber: lenient(id),
-  originPackageIds: listOf(id),
+  fastDelivery: z.optional(forgivingBoolean),
+  fastDeliveryType: z.optional(forgivingString),
+  agreedDeliveryDate: forgivingInt,
+  estimatedDeliveryStartDate: forgivingInt,
+  estimatedDeliveryEndDate: forgivingInt,
+  originShipmentDate: forgivingInt,
+  channelId: forgivingInt,
+  warehouseId: forgivingInt,
+  shipmentNumber: forgivingId,
+  originPackageIds: forgivingIdList,
   /** True UTC, unlike `orderDate`. */
-  packageHistories: listOf(
-    z.object({ createdDate: lenient(z.number()), status: lenient(z.string()) }),
-  ),
-  lines: listOf(TrendyolOrderLine),
+  packageHistories: forgivingList(z.object({ createdDate: forgivingInt, status: forgivingString })),
+  lines: forgivingList(TrendyolOrderLine),
 });
 export type TrendyolOrderPackage = z.infer<typeof TrendyolOrderPackage>;
 
 export const TrendyolOrderStreamPage = z.object({
-  content: listOf(TrendyolOrderPackage),
-  size: z.optional(z.int()),
-  hasMore: lenient(z.boolean()),
-  nextCursor: lenient(z.string()),
+  content: structural(listOf(TrendyolOrderPackage)),
+  size: pageCount(),
+  hasMore: structural(lenient(z.boolean())),
+  nextCursor: structural(lenient(z.string())),
 });
 export type TrendyolOrderStreamPage = z.infer<typeof TrendyolOrderStreamPage>;
 
@@ -148,13 +153,13 @@ export type TrendyolOrderStreamPage = z.infer<typeof TrendyolOrderStreamPage>;
  * string.
  */
 export const TrendyolCommonLabel = z.object({
-  label: z.string(),
-  format: lenient(z.string()),
-  labelType: lenient(z.string()),
+  label: forgivingString,
+  format: forgivingString,
+  labelType: forgivingString,
 });
 export type TrendyolCommonLabel = z.infer<typeof TrendyolCommonLabel>;
 
-export const TrendyolCommonLabelResponse = z.object({ data: listOf(TrendyolCommonLabel) });
+export const TrendyolCommonLabelResponse = z.object({ data: forgivingList(TrendyolCommonLabel) });
 
 /**
  * Package ids a split answer may carry. The docs show `{ newPackageId }`, `{ results: [{ newPackageId }] }`
@@ -173,7 +178,7 @@ export interface TrendyolSplitResult {
 }
 
 function idOf(value: unknown): string[] {
-  const parsed = id.safeParse(value);
+  const parsed = anyId.safeParse(value);
   return parsed.success ? [parsed.data] : [];
 }
 

@@ -11,23 +11,31 @@ import {
   parseInput,
   refine,
 } from "./input.ts";
-import { anyId, lenient, listOf } from "./schemas.ts";
+import {
+  anyId,
+  forgivingInt,
+  forgivingString,
+  forgivingStringList,
+  identity,
+  listOf,
+} from "./schemas.ts";
 
 // The callback URL can embed secrets and the credentials are secrets: neither is listed here.
+// Leniency follows the one rule in schemas.ts: only the webhook `id` is checked.
 export const TrendyolWebhook = z.object({
-  id: anyId,
-  createdDate: lenient(z.number()),
-  lastModifiedDate: lenient(z.number()),
-  authenticationType: lenient(z.string()),
-  status: lenient(z.string()),
-  subscribedStatuses: listOf(z.string()),
+  id: identity(anyId),
+  createdDate: forgivingInt,
+  lastModifiedDate: forgivingInt,
+  authenticationType: forgivingString,
+  status: forgivingString,
+  subscribedStatuses: forgivingStringList,
 });
 export type TrendyolWebhook = z.infer<typeof TrendyolWebhook>;
 
 export const TrendyolWebhookList = listOf(TrendyolWebhook);
 
 /** Answer of `createWebhook`: only the new webhook's id. */
-export const TrendyolWebhookCreated = z.object({ id: anyId });
+export const TrendyolWebhookCreated = z.object({ id: identity(anyId) });
 export type TrendyolWebhookCreated = z.infer<typeof TrendyolWebhookCreated>;
 
 // --- inputs ------------------------------------------------------------------

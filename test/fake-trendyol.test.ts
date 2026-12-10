@@ -458,7 +458,7 @@ describe("fake Trendyol captures", () => {
     expect(polls[0]?.items).toEqual([]);
     // Past the last captured poll, the final state repeats.
     expect(polls.at(-1)).toEqual(polls.at(-2));
-    expect(polls.at(-1)?.items).toHaveLength(last?.items?.length ?? -1);
+    expect(polls.at(-1)?.items).toHaveLength((last?.items as unknown[] | undefined)?.length ?? -1);
   });
 });
 

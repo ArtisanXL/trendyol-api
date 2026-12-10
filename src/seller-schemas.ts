@@ -1,26 +1,29 @@
 // Seller address: the seller's own addresses, reduced to ids and type flags.
 import * as z from "zod/mini";
 import type { HeaderLimit } from "./input.ts";
-import { lenient, listOf } from "./schemas.ts";
+import { forgivingBoolean, forgivingList, forgivingString, identity, nested } from "./schemas.ts";
 
 // Only ids and type flags are kept: address lines, city and district, postal code, contact persons and tax
 // details are the seller's private data and never leave the client.
-export const TrendyolSellerAddress = z.object({
-  id: z.int(),
-  addressType: lenient(z.string()),
-  isDefault: lenient(z.boolean()),
-  isShipmentAddress: lenient(z.boolean()),
-  isReturningAddress: lenient(z.boolean()),
-  isInvoiceAddress: lenient(z.boolean()),
-});
+// Leniency follows the one rule in schemas.ts: only the address `id` is checked.
+const addressShape = {
+  id: identity(z.int()),
+  addressType: forgivingString,
+  isDefault: forgivingBoolean,
+  isShipmentAddress: forgivingBoolean,
+  isReturningAddress: forgivingBoolean,
+  isInvoiceAddress: forgivingBoolean,
+};
+
+export const TrendyolSellerAddress = z.object(addressShape);
 export type TrendyolSellerAddress = z.infer<typeof TrendyolSellerAddress>;
 
 export const TrendyolSellerAddresses = z.object({
-  supplierAddresses: listOf(TrendyolSellerAddress),
-  // A malformed default must not hide the address list, so it falls back to undefined.
-  defaultShipmentAddress: z.catch(lenient(TrendyolSellerAddress), undefined),
-  defaultInvoiceAddress: z.catch(lenient(TrendyolSellerAddress), undefined),
-  defaultReturningAddress: lenient(z.object({ present: lenient(z.boolean()) })),
+  supplierAddresses: forgivingList(TrendyolSellerAddress),
+  // A malformed default must not hide the address list: as a nested object it reads as undefined.
+  defaultShipmentAddress: nested(addressShape),
+  defaultInvoiceAddress: nested(addressShape),
+  defaultReturningAddress: nested({ present: forgivingBoolean }),
 });
 export type TrendyolSellerAddresses = z.infer<typeof TrendyolSellerAddresses>;
 

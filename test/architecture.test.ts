@@ -186,6 +186,7 @@ const TEST_AREAS = new Set([
   "jsdoc",
   "exports",
   "build",
+  "leniency",
 ]);
 const WHOLE_TREE_TESTS = new Set(["architecture"]);
 
@@ -446,6 +447,15 @@ describe("architecture", () => {
       .map((match) => match[1] as string)
       .filter((specifier) => resolveImport(srcPath(entry), specifier) === context);
     expect(reExported).toEqual([]);
+  });
+
+  it.each(PUBLISHED_ENTRIES)("does not export the leniency markers from %s", async (entry) => {
+    // #63: `markerOf` and the `identity`/`structural` markers are internal; only the tests read them.
+    const exported = Object.keys(await import(new URL(entry, SRC).href));
+    expect(exported.length).toBeGreaterThan(0);
+    expect(
+      exported.filter((name) => ["markerOf", "identity", "structural"].includes(name)),
+    ).toEqual([]);
   });
 
   it("lists every package entry point among the published entries", () => {

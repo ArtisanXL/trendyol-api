@@ -144,7 +144,23 @@ rejects with the signal's reason unchanged.
 
 ## Reading data
 
-Every read is validated; unknown fields are dropped and a body of the wrong shape throws `TrendyolMalformedResponseError`.
+Every read is validated against one leniency rule, the same for every answer. Unknown fields are dropped.
+
+- **Ids and paging fields are checked.** A record's own key (a package's `shipmentPackageId`, a line's `lineId`, a
+  variant's `barcode`, a claim's `claimId`, ...) and the fields the iterators read to find the next page (`content`,
+  `totalPages`, `size`, `nextPageToken`, and the order stream's `hasMore` and `nextCursor`) must have the right type.
+  A wrong type in one throws `TrendyolMalformedResponseError`; a paging field may still be absent or `null`.
+- **Everything else is forgiving.** Absent, `null` or a value of the wrong type reads as `undefined`, a list as `[]`,
+  and a nested object (a variant's `price`, a question's `answer`) that is not an object as `undefined`. A forgiving
+  field is never filled with a placeholder such as `""` or `0`, so `undefined` always means "not usable".
+- **Numeric strings become numbers.** A plain decimal such as `"12.5"` in a numeric field reads as `12.5`; `"0x10"`,
+  `"1e3"` and `" 12 "` read as `undefined`. Keys that point at other records (a finance row's `orderNumber`, a
+  line's `barcode`) read as strings, and an empty one reads as `undefined`.
+- **A bad value never fails the page or drops a record.** Only a broken id or paging field does, so a page that
+  parses holds every record Trendyol sent. The one exception is `getApprovedInventoryAndPrice`, which drops a variant
+  without a usable barcode and counts it in `skippedVariants`.
+
+Statuses and other open sets stay plain strings, and booleans are never read from strings.
 
 ### Product reads
 
@@ -242,13 +258,11 @@ client.finance.iterateOtherFinancials({
 client.finance.iterateCargoInvoiceItems(invoiceId);
 ```
 
-Order packages carry the shipping fields Trendyol documents, so a consumer can estimate shipping. Each is
-`undefined` when Trendyol omits it, sends `null`, or sends a value of an unexpected type; a bad value never
-fails the package.
+Order packages carry the shipping fields Trendyol documents, so a consumer can estimate shipping. They follow the
+leniency rule above like every other field.
 
 - `whoPays` (`number`): `1` means the seller ships on their own carrier contract. Trendyol sends nothing when its
-  own contract applies, so `undefined` is a real answer and is not the same as `1`. A numeric string such as `"1"`
-  is read as a number.
+  own contract applies, so `undefined` is a real answer and is not the same as `1`.
 - `deci` (`number`): the desi the seller declared. `cargoDeci` is the desi Trendyol uses and may change later.
 - `fastDelivery` (`boolean`) and `fastDeliveryType` (`string`; documented values `TodayDelivery`, `SameDayShipping`
   and `FastDelivery`, and `""` when none): the package's fast-delivery label.

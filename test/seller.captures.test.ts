@@ -30,7 +30,9 @@ describe("captured seller addresses", () => {
   it("parses every address and keeps only ids and flags", async () => {
     const result = await client.seller.getAddresses();
 
-    expect(result.supplierAddresses).toHaveLength(raw?.supplierAddresses?.length ?? -1);
+    expect(result.supplierAddresses).toHaveLength(
+      (raw?.supplierAddresses as unknown[] | undefined)?.length ?? -1,
+    );
     expect(result.supplierAddresses.length).toBeGreaterThan(0);
     expect(result.defaultShipmentAddress?.isShipmentAddress).toBe(true);
     expect(result.defaultInvoiceAddress?.isInvoiceAddress).toBe(true);

@@ -14,13 +14,13 @@ import {
   stringMap,
   text,
 } from "./input.ts";
-import { anyId, lenient } from "./schemas.ts";
+import { anyId, forgivingString, identity } from "./schemas.ts";
 
 /** Answer of `createTestOrder`. Trendyol documents only `orderNumber`; anything else is dropped. */
 export const TrendyolTestOrderCreated = z.object({
-  orderNumber: anyId,
+  orderNumber: identity(anyId),
   /** Not documented; kept when Trendyol sends it. */
-  message: lenient(z.string()),
+  message: forgivingString,
 });
 export type TrendyolTestOrderCreated = z.infer<typeof TrendyolTestOrderCreated>;
 

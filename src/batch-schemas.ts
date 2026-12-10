@@ -1,34 +1,44 @@
 // Batch request: the acknowledgement of an asynchronous product write and the per-item result read later.
 import * as z from "zod/mini";
 import { finite } from "./input.ts";
-import { anyId, lenient, listOf } from "./schemas.ts";
+import {
+  anyId,
+  forgivingId,
+  forgivingInt,
+  forgivingList,
+  forgivingRecord,
+  forgivingString,
+  forgivingStringList,
+  identity,
+} from "./schemas.ts";
 
-/** Answer of every accepted asynchronous product write. */
-export const TrendyolBatchAccepted = z.object({ batchRequestId: anyId });
+/** Answer of every accepted asynchronous product write; `batchRequestId` is its own key and is checked. */
+export const TrendyolBatchAccepted = z.object({ batchRequestId: identity(anyId) });
 export type TrendyolBatchAccepted = z.infer<typeof TrendyolBatchAccepted>;
 
 export const TrendyolBatchItem = z.object({
   /** The item as it was sent. Kept as a loose record: its shape depends on the batch type. */
-  requestItem: lenient(z.record(z.string(), z.unknown())),
+  requestItem: forgivingRecord,
   /** `SUCCESS` or `FAILED`; the docs' examples also show `IN_PROGRESS`, so the set is open. */
-  status: lenient(z.string()),
-  failureReasons: listOf(z.string()),
+  status: forgivingString,
+  failureReasons: forgivingStringList,
 });
 export type TrendyolBatchItem = z.infer<typeof TrendyolBatchItem>;
 
+/** The answer of a poll. It echoes the id that was asked for, so every field is forgiving. */
 export const TrendyolBatchResult = z.object({
-  batchRequestId: lenient(z.string()),
+  batchRequestId: forgivingId,
   /** `IN_PROGRESS` or `COMPLETED`. There is no failed value: failures live on the items. */
-  status: lenient(z.string()),
-  creationDate: lenient(z.number()),
-  lastModification: lenient(z.number()),
-  sourceType: lenient(z.string()),
-  itemCount: lenient(z.int()),
-  failedItemCount: lenient(z.int()),
-  batchRequestType: lenient(z.string()),
-  items: listOf(TrendyolBatchItem),
+  status: forgivingString,
+  creationDate: forgivingInt,
+  lastModification: forgivingInt,
+  sourceType: forgivingString,
+  itemCount: forgivingInt,
+  failedItemCount: forgivingInt,
+  batchRequestType: forgivingString,
+  items: forgivingList(TrendyolBatchItem),
   /** Only in the guide's examples. */
-  notes: lenient(z.string()),
+  notes: forgivingString,
 });
 export type TrendyolBatchResult = z.infer<typeof TrendyolBatchResult>;
 

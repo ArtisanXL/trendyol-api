@@ -17,91 +17,113 @@ import {
   text,
   unknown,
 } from "./input.ts";
-import { anyId, lenient, listOf, pagedOf } from "./schemas.ts";
+import {
+  forgivingBoolean,
+  forgivingDate,
+  forgivingId,
+  forgivingInt,
+  forgivingList,
+  forgivingNumber,
+  forgivingString,
+  identity,
+  listOf,
+  nested,
+  opaque,
+  pagedOf,
+  structural,
+} from "./schemas.ts";
 
 // --- reads -------------------------------------------------------------------
 
+// Leniency follows the one rule in schemas.ts: only a content's `contentId` and `productMainId` and a variant's
+// `barcode` are checked (an unapproved product: the variant `barcode` only); every other field is forgiving.
+
+const nonEmptyString = () => z.string().check(z.minLength(1));
+
 const Attribute = z.object({
-  attributeId: z.optional(z.int()),
-  attributeName: z.optional(z.string()),
-  attributeValueId: lenient(z.int()),
-  attributeValue: z.optional(z.string()),
+  attributeId: z.optional(forgivingInt),
+  attributeName: z.optional(forgivingString),
+  attributeValueId: forgivingInt,
+  attributeValue: z.optional(forgivingString),
 });
 
+const Reference = nested({ id: z.optional(forgivingInt), name: forgivingString });
+
 export const TrendyolVariant = z.object({
-  variantId: z.optional(z.int()),
-  barcode: z.string().check(z.minLength(1)),
-  stockCode: lenient(z.string()),
-  vatRate: z.number(),
-  onSale: z.boolean(),
-  archived: z.boolean(),
-  locked: z.boolean(),
-  blacklisted: z.boolean(),
-  price: z.object({ salePrice: z.number(), listPrice: z.number() }),
-  stock: z.object({ quantity: z.int() }),
-  attributes: z.optional(z.array(Attribute)),
+  variantId: z.optional(forgivingInt),
+  barcode: identity(nonEmptyString()),
+  stockCode: forgivingString,
+  vatRate: forgivingNumber,
+  onSale: forgivingBoolean,
+  archived: forgivingBoolean,
+  locked: forgivingBoolean,
+  blacklisted: forgivingBoolean,
+  price: nested({ salePrice: forgivingNumber, listPrice: forgivingNumber }),
+  stock: nested({ quantity: forgivingInt }),
+  attributes: forgivingList(Attribute),
 });
 export type TrendyolVariant = z.infer<typeof TrendyolVariant>;
 
 export const TrendyolContent = z.object({
-  contentId: z.int(),
-  productMainId: z.string().check(z.minLength(1)),
-  title: z.string(),
-  description: lenient(z.string()),
-  brand: z.object({ id: z.optional(z.int()), name: z.string() }),
-  category: z.object({ id: z.optional(z.int()), name: z.string() }),
-  images: z.array(z.object({ url: z.string() })),
-  attributes: z.optional(z.array(Attribute)),
-  creationDate: z.optional(z.number()),
-  lastModifiedDate: z.optional(z.number()),
-  variants: z.array(TrendyolVariant),
+  contentId: identity(z.int()),
+  productMainId: identity(nonEmptyString()),
+  title: forgivingString,
+  description: forgivingString,
+  brand: Reference,
+  category: Reference,
+  images: forgivingList(z.object({ url: forgivingString })),
+  attributes: forgivingList(Attribute),
+  creationDate: z.optional(forgivingInt),
+  lastModifiedDate: z.optional(forgivingInt),
+  variants: forgivingList(TrendyolVariant),
 });
 export type TrendyolContent = z.infer<typeof TrendyolContent>;
 
-// Unapproved contents are still in review, so anything but the variant barcode may be absent or null.
+// Unapproved contents are still in review, so only the variant barcode is checked.
 export const TrendyolUnapprovedVariant = z.object({
-  barcode: z.string().check(z.minLength(1)),
-  stockCode: lenient(z.string()),
-  vatRate: lenient(z.number()),
-  onSale: lenient(z.boolean()),
-  archived: lenient(z.boolean()),
-  locked: lenient(z.boolean()),
-  blacklisted: lenient(z.boolean()),
-  price: lenient(z.object({ salePrice: lenient(z.number()), listPrice: lenient(z.number()) })),
-  stock: lenient(z.object({ quantity: lenient(z.int()) })),
+  barcode: identity(nonEmptyString()),
+  stockCode: forgivingString,
+  vatRate: forgivingNumber,
+  onSale: forgivingBoolean,
+  archived: forgivingBoolean,
+  locked: forgivingBoolean,
+  blacklisted: forgivingBoolean,
+  price: nested({ salePrice: forgivingNumber, listPrice: forgivingNumber }),
+  stock: nested({ quantity: forgivingInt }),
 });
 export type TrendyolUnapprovedVariant = z.infer<typeof TrendyolUnapprovedVariant>;
 
 export const TrendyolUnapprovedContent = z.object({
-  contentId: lenient(z.int()),
-  productMainId: lenient(z.string()),
-  title: lenient(z.string()),
-  description: lenient(z.string()),
-  brand: lenient(z.object({ id: lenient(z.int()), name: lenient(z.string()) })),
-  category: lenient(z.object({ id: lenient(z.int()), name: lenient(z.string()) })),
-  images: lenient(z.array(z.object({ url: lenient(z.string()) }))),
-  creationDate: lenient(z.number()),
-  lastModifiedDate: lenient(z.number()),
-  variants: listOf(TrendyolUnapprovedVariant),
+  contentId: forgivingInt,
+  productMainId: forgivingString,
+  title: forgivingString,
+  description: forgivingString,
+  brand: nested({ id: forgivingInt, name: forgivingString }),
+  category: nested({ id: forgivingInt, name: forgivingString }),
+  images: forgivingList(z.object({ url: forgivingString })),
+  creationDate: forgivingInt,
+  lastModifiedDate: forgivingInt,
+  variants: forgivingList(TrendyolUnapprovedVariant),
 });
 export type TrendyolUnapprovedContent = z.infer<typeof TrendyolUnapprovedContent>;
 
 export const TrendyolInventoryVariant = z.object({
-  variantId: z.optional(z.int()),
-  barcode: z.string().check(z.minLength(1)),
-  stockCode: lenient(z.string()),
-  quantity: z.int(),
-  salePrice: z.number(),
-  listPrice: z.number(),
+  variantId: z.optional(forgivingInt),
+  barcode: identity(nonEmptyString()),
+  stockCode: forgivingString,
+  quantity: forgivingInt,
+  salePrice: forgivingNumber,
+  listPrice: forgivingNumber,
 });
 export type TrendyolInventoryVariant = z.infer<typeof TrendyolInventoryVariant>;
 
-// One malformed variant must not fail the whole page: it is dropped and counted in `skippedVariants`.
+// The one documented exception to the leniency rule (ADR-0003): a variant that is not an object or has no usable
+// barcode does not fail the page; it is dropped and counted in `skippedVariants`.
 export const TrendyolInventoryItem = z.pipe(
   z.object({
-    contentId: z.int(),
-    productMainId: z.string().check(z.minLength(1)),
-    variants: z.array(z.catch(z.nullable(TrendyolInventoryVariant), null)),
+    contentId: identity(z.int()),
+    productMainId: identity(nonEmptyString()),
+    variants: forgivingList(z.catch(z.nullable(TrendyolInventoryVariant), null)),
   }),
   z.transform(({ variants, ...item }) => {
     const valid = variants.filter((v): v is TrendyolInventoryVariant => v !== null);
@@ -120,24 +142,24 @@ export const TrendyolInventoryPage = pagedOf(TrendyolInventoryItem);
 export type TrendyolInventoryPage = z.infer<typeof TrendyolInventoryPage>;
 
 export const TrendyolProductBase = z.object({
-  barcode: z.string().check(z.minLength(1)),
-  approved: lenient(z.boolean()),
-  approvedDate: lenient(z.number()),
-  archived: lenient(z.boolean()),
-  listingId: lenient(z.string()),
-  contentId: lenient(z.int()),
+  barcode: identity(nonEmptyString()),
+  approved: forgivingBoolean,
+  approvedDate: forgivingInt,
+  archived: forgivingBoolean,
+  listingId: forgivingString,
+  contentId: forgivingInt,
 });
 export type TrendyolProductBase = z.infer<typeof TrendyolProductBase>;
 
 export const TrendyolBuyboxInfo = z.object({
-  barcode: z.string().check(z.minLength(1)),
-  buyboxOrder: lenient(z.number()),
-  buyboxPrice: lenient(z.number()),
-  hasMultipleSeller: lenient(z.boolean()),
+  barcode: identity(nonEmptyString()),
+  buyboxOrder: forgivingNumber,
+  buyboxPrice: forgivingNumber,
+  hasMultipleSeller: forgivingBoolean,
 });
 export type TrendyolBuyboxInfo = z.infer<typeof TrendyolBuyboxInfo>;
 
-export const TrendyolBuyboxResponse = z.object({ buyboxInfo: listOf(TrendyolBuyboxInfo) });
+export const TrendyolBuyboxResponse = z.object({ buyboxInfo: forgivingList(TrendyolBuyboxInfo) });
 
 // --- writes ------------------------------------------------------------------
 
@@ -390,42 +412,44 @@ export const updateDeliveryInfoBody = (items: unknown) => ({
   items: buildItems(items, DELIVERY_FIELDS, deliveryShape),
 });
 
-// getUpdateAudits: every field except the update type stays optional, Trendyol's status and type sets are open.
+// getUpdateAudits: audit rows have no key of their own, so every field is forgiving; Trendyol's status and type
+// sets are open.
 
 export const TrendyolUpdateAuditRejectReason = z.object({
-  type: lenient(z.string()),
-  reason: lenient(z.string()),
-  detail: lenient(z.string()),
-  parameters: lenient(z.unknown()),
+  type: forgivingString,
+  reason: forgivingString,
+  detail: forgivingString,
+  parameters: opaque,
 });
 export type TrendyolUpdateAuditRejectReason = z.infer<typeof TrendyolUpdateAuditRejectReason>;
 
 export const TrendyolUpdateAuditUpdate = z.object({
   /** `TITLE`, `DESCRIPTION`, `MEDIA`, `ATTRIBUTE` in the docs; kept open. */
-  type: lenient(z.string()),
+  type: forgivingString,
   /** `SUCCESS`, `FAIL` or `RUNNING` in the docs; kept open. */
-  status: lenient(z.string()),
+  status: forgivingString,
   /** Stage sends an ISO-8601 string; the docs do not say. Kept as received. */
-  completedDate: lenient(z.union([z.string(), z.number()])),
-  rejectReasons: listOf(TrendyolUpdateAuditRejectReason),
+  completedDate: forgivingDate,
+  rejectReasons: forgivingList(TrendyolUpdateAuditRejectReason),
 });
 export type TrendyolUpdateAuditUpdate = z.infer<typeof TrendyolUpdateAuditUpdate>;
 
 export const TrendyolUpdateAudit = z.object({
-  barcode: lenient(z.string()),
-  contentId: lenient(anyId),
-  batchRequestId: lenient(anyId),
+  barcode: forgivingId,
+  contentId: forgivingId,
+  batchRequestId: forgivingId,
   /** Stage sends an ISO-8601 string; kept as received. */
-  requestDate: lenient(z.union([z.string(), z.number()])),
-  updates: listOf(TrendyolUpdateAuditUpdate),
+  requestDate: forgivingDate,
+  updates: forgivingList(TrendyolUpdateAuditUpdate),
 });
 export type TrendyolUpdateAudit = z.infer<typeof TrendyolUpdateAudit>;
 
+/** `content` is structural like every page content; the page counters are forgiving (#63). */
 export const TrendyolUpdateAuditPage = z.object({
-  page: lenient(z.int()),
-  size: lenient(z.int()),
-  totalPage: lenient(z.int()),
-  content: listOf(TrendyolUpdateAudit),
+  page: forgivingInt,
+  size: forgivingInt,
+  totalPage: forgivingInt,
+  content: structural(listOf(TrendyolUpdateAudit)),
 });
 export type TrendyolUpdateAuditPage = z.infer<typeof TrendyolUpdateAuditPage>;
 
