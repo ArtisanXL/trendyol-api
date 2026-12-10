@@ -1,19 +1,30 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  hang,
+  jsonResponse,
+  status,
+} from "../src/testing.ts";
 
 const credentials = { sellerId: 12345, apiKey: "key", apiSecret: "secret" };
 
-function headersOf(init: RequestInit | undefined): Record<string, string> {
-  return { ...(init?.headers as Record<string, string> | undefined) };
-}
+const fakes: FakeTrendyol[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.assertDone();
+});
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status });
+function make(options: Partial<ConstructorParameters<typeof TrendyolClient>[0]> = {}) {
+  const fake = createFakeTrendyol({ sellerId: 12345 });
+  fakes.push(fake);
+  const client = new TrendyolClient({ ...fake.clientOptions(), ...options });
+  return { fake, client };
 }
 
 describe("TrendyolClient", () => {
@@ -24,53 +35,50 @@ describe("TrendyolClient", () => {
   });
 
   it("sends Basic auth, User-Agent and query parameters", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({ ok: true }));
-    const client = new TrendyolClient({ ...credentials, integratorName: "Acme", fetch });
+    const { fake, client } = make({ integratorName: "Acme" });
+    fake.route("GET /product/sellers/{sellerId}/products", () => jsonResponse({ ok: true }));
 
     const result = await client.get("/product/sellers/12345/products", {
       query: { page: 0, size: 50, barcode: undefined, approved: true },
     });
 
     expect(result).toEqual({ ok: true });
-    const [url, init] = fetch.mock.calls[0] ?? [];
-    expect(url).toBe(
+    const [request] = fake.requests;
+    expect(request?.url.href).toBe(
       "https://apigw.trendyol.com/integration/product/sellers/12345/products?page=0&size=50&approved=true",
     );
-    const headers = headersOf(init);
-    expect(headers.Authorization).toBe(`Basic ${Buffer.from("key:secret").toString("base64")}`);
-    expect(headers["User-Agent"]).toBe("12345 - Acme");
-    expect(init?.method).toBe("GET");
+    expect(request?.headers.authorization).toBe(
+      `Basic ${Buffer.from("key:secret").toString("base64")}`,
+    );
+    expect(request?.headers["user-agent"]).toBe("12345 - Acme");
+    expect(request?.method).toBe("GET");
   });
 
   it("strips any number of trailing slashes from baseUrl", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
-    const client = new TrendyolClient({
-      ...credentials,
+    const { fake, client } = make({
       baseUrl: `https://example.test/integration${"/".repeat(50_000)}`,
-      fetch,
     });
+    fake.route("GET /orders", () => jsonResponse({}));
 
     await client.get("orders");
 
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://example.test/integration/orders");
+    expect(fake.requests[0]?.url.href).toBe("https://example.test/integration/orders");
   });
 
   it("serializes JSON bodies", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
-    const client = new TrendyolClient({ ...credentials, fetch });
+    const { fake, client } = make();
+    fake.route("POST /orders", () => jsonResponse({}));
 
     await client.post("orders", { body: { a: 1 } });
 
-    const [, init] = fetch.mock.calls[0] ?? [];
-    expect(init?.body).toBe('{"a":1}');
-    expect(headersOf(init)["Content-Type"]).toBe("application/json");
+    const [request] = fake.requests;
+    expect(request?.body).toEqual({ a: 1 });
+    expect(request?.headers["content-type"]).toBe("application/json");
   });
 
   it("throws TrendyolApiError with the parsed body on non-2xx", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-      jsonResponse({ message: "nope" }, 401),
-    );
-    const client = new TrendyolClient({ ...credentials, fetch });
+    const { fake, client } = make();
+    fake.route("GET /orders", () => status(401, { message: "nope" }));
 
     const error = await client.get("orders").catch((e: unknown) => e);
 
@@ -79,38 +87,32 @@ describe("TrendyolClient", () => {
   });
 
   it("returns undefined for empty bodies and text for non-JSON bodies", async () => {
-    const empty = new TrendyolClient({
-      ...credentials,
-      fetch: async () => new Response(null, { status: 204 }),
-    });
-    const text = new TrendyolClient({
-      ...credentials,
-      fetch: async () => new Response("plain", { status: 200 }),
-    });
+    const empty = make();
+    empty.fake.route("DELETE /x", () => status(204));
+    const text = make();
+    text.fake.route("GET /x", () => new Response("plain", { status: 200 }));
 
-    expect(await empty.delete("x")).toBeUndefined();
-    expect(await text.get("x")).toBe("plain");
+    expect(await empty.client.delete("x")).toBeUndefined();
+    expect(await text.client.get("x")).toBe("plain");
   });
 
   it("throws TrendyolTimeoutError when the request times out", async () => {
-    const fetch: typeof globalThis.fetch = (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      });
-    const client = new TrendyolClient({ ...credentials, timeoutMs: 10, fetch });
+    const { fake, client } = make({ timeoutMs: 10 });
+    fake.route("GET /slow", () => hang());
 
     await expect(client.get("slow")).rejects.toBeInstanceOf(TrendyolTimeoutError);
+    expect(fake.clock.now() - (fake.requests[0]?.at ?? 0)).toBe(10);
   });
 
   it("propagates caller aborts untouched", async () => {
     const controller = new AbortController();
-    const fetch: typeof globalThis.fetch = (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      });
-    const client = new TrendyolClient({ ...credentials, fetch });
+    const { fake, client } = make();
+    fake.route("GET /x", () => hang());
 
     const pending = client.get("x", { signal: controller.signal });
+    pending.catch(() => undefined);
+    await fake.clock.sleep(1);
+    expect(fake.requests[0]?.outcome).toBe("pending");
     controller.abort(new Error("stop"));
 
     await expect(pending).rejects.toThrow("stop");

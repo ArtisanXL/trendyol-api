@@ -13,13 +13,14 @@ function items(count: number, from = 0) {
   return Array.from({ length: count }, (_, i) => ({ id: from + i }));
 }
 
+/** A listing whose loader answers the n-th load with `pages[n]` (a page loader, not a fetch fake). */
 function setup(pages: PagedContent[]) {
-  const queue = [...pages];
   const requests: PageRequest[] = [];
   const listing = pagedListing(async (request) => {
+    const page = pages[requests.length];
     requests.push(request);
-    if (queue.length === 0) throw new Error("load ran out of scripted pages");
-    return queue.shift() as PagedContent;
+    if (page === undefined) throw new Error("load ran out of scripted pages");
+    return page;
   });
   return { listing, requests };
 }
@@ -182,12 +183,12 @@ describe("pagedListing paging rules", () => {
 });
 
 describe("iterateStream", () => {
-  function stream(pages: unknown[]) {
-    const queue = [...pages] as { content: unknown[]; hasMore?: boolean; nextCursor?: string }[];
+  /** A page loader that answers the n-th call with `pages[n]`. */
+  function stream(pages: { content: unknown[]; hasMore?: boolean; nextCursor?: string }[]) {
     const cursors: (string | undefined)[] = [];
     const fetchPage = async (cursor: string | undefined) => {
+      const next = pages[cursors.length];
       cursors.push(cursor);
-      const next = queue.shift();
       if (!next) throw new Error("ran out of scripted pages");
       return next;
     };

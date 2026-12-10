@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const SRC = new URL("../src/", import.meta.url);
+const TEST = new URL("./", import.meta.url);
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /**
@@ -129,6 +130,37 @@ const read = (name: string) => readFileSync(new URL(name, SRC), "utf8");
 const srcPath = (name: string) => fileURLToPath(new URL(name, SRC));
 const readAbsolute = (file: string) => readFileSync(file, "utf8");
 
+/**
+ * The test hygiene rule (ADR-0011, #71): tests reach Trendyol only through the fake Trendyol and its virtual
+ * clock. No `test/*.test.ts` file may call `setTimeout(` or `AbortSignal.timeout` (a wait on the wall clock),
+ * script a hand-written queue fake (`queue.shift`) or pass an inline `fetch: async` fake. Comments and string
+ * contents are ignored.
+ *
+ * Exempt: the fake's own tests, which exercise the fake and its clock from the outside. Any other exemption
+ * goes on `HYGIENE_ALLOWED` as `file -> reason`; the goal is an empty list.
+ */
+const FAKE_OWN_TESTS = new Set([
+  "fake-trendyol.test.ts",
+  "fake-trendyol-coverage.test.ts",
+  "virtual-clock.test.ts",
+]);
+const HYGIENE_ALLOWED = new Map<string, string>();
+
+const HYGIENE_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  ["setTimeout(", /\bsetTimeout\s*\(/],
+  ["AbortSignal.timeout", /\bAbortSignal\s*\.\s*timeout\b/],
+  ["queue.shift", /\bqueue\s*\.\s*shift\b/],
+  ["fetch: async", /\bfetch\s*:\s*async\b/],
+];
+
+/** The hygiene patterns `source` uses, once each, in pattern order. */
+function hygieneViolations(source: string): string[] {
+  const code = stripNonCode(source);
+  return HYGIENE_PATTERNS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name);
+}
+
+const testFiles = readdirSync(TEST).filter((name) => name.endsWith(".test.ts"));
+
 /** Test-only source: the `./testing` entry and the live captures it serves. Never shipped in the main or stage bundle. */
 const TESTING_ONLY = [srcPath("testing.ts"), srcPath("testing/")];
 const isTestingOnly = (file: string) =>
@@ -179,6 +211,25 @@ describe("detector", () => {
   });
 });
 
+describe("test hygiene detector", () => {
+  it("flags wall-clock waits, queue fakes and inline fetch fakes", () => {
+    expect(hygieneViolations("setTimeout(done, 10);")).toEqual(["setTimeout("]);
+    expect(hygieneViolations("const s = AbortSignal.timeout(5);")).toEqual(["AbortSignal.timeout"]);
+    expect(hygieneViolations("const next = queue.shift();")).toEqual(["queue.shift"]);
+    expect(hygieneViolations("new C({ fetch: async () => r });")).toEqual(["fetch: async"]);
+    expect(hygieneViolations("new C({ fetch:async (i) => r });")).toEqual(["fetch: async"]);
+  });
+
+  it("ignores comments, strings and look-alike names", () => {
+    expect(hygieneViolations("// setTimeout(x)\n/* queue.shift() */")).toEqual([]);
+    expect(
+      hygieneViolations('const s = "AbortSignal.timeout(1)"; const t = `fetch: async`;'),
+    ).toEqual([]);
+    expect(hygieneViolations("realSetTimeout(fn); steps.shift(); clock.timeout(5);")).toEqual([]);
+    expect(hygieneViolations("new C({ ...fake.clientOptions(), fetch: fake.fetch });")).toEqual([]);
+  });
+});
+
 describe("architecture", () => {
   it("scans the source tree", () => {
     expect(sourceFiles).toContain("client.ts");
@@ -211,6 +262,18 @@ describe("architecture", () => {
     const block = client.slice(client.indexOf("export interface RequestOptions"));
     const body = block.slice(0, block.indexOf("\n}\n"));
     expect(body).not.toMatch(/pacingKey|minIntervalMs/);
+  });
+
+  it("keeps wall-clock waits and hand-written fetch fakes out of the tests", () => {
+    expect(testFiles).toContain("client.test.ts");
+    const offenders = testFiles
+      .filter((name) => !FAKE_OWN_TESTS.has(name) && !HYGIENE_ALLOWED.has(name))
+      .flatMap((name) =>
+        hygieneViolations(readFileSync(new URL(name, TEST), "utf8")).map(
+          (hit) => `${name}: ${hit}`,
+        ),
+      );
+    expect(offenders).toEqual([]);
   });
 
   it("never imports the test tree from src", () => {
