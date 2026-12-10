@@ -1,4 +1,4 @@
-import { DEFAULT_BASE_URL } from "./base-urls.ts";
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-urls.ts";
 import { CatalogApi } from "./catalog.ts";
 import { ClaimsApi } from "./claims.ts";
 import { type Clock, resolveClock } from "./clock.ts";
@@ -56,12 +56,6 @@ const PROTECTED_HEADERS = new Set(["authorization", "user-agent", "content-type"
 
 function protectedHeader(headers: Record<string, string> | undefined): string | undefined {
   return Object.keys(headers ?? {}).find((name) => PROTECTED_HEADERS.has(name.toLowerCase()));
-}
-
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
-  return value.slice(0, end);
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

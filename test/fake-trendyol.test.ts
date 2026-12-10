@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stripTrailingSlashes } from "../src/base-urls.ts";
 import {
   DAY_MS,
   TrendyolApiError,
@@ -86,6 +87,23 @@ describe("fake Trendyol routing", () => {
     }
     expect(fake.requests.map((r) => r.route)).toEqual([BOX_INFO, BOX_INFO, BOX_INFO]);
     fake.assertDone();
+  });
+
+  it("drops trailing slashes from its base URL", () => {
+    const fake = createFakeTrendyol({ baseUrl: "https://forwarder.example/integration///" });
+    expect(fake.clientOptions().baseUrl).toBe("https://forwarder.example/integration");
+  });
+
+  it("strips trailing slashes in linear time, even after a long run of slashes", () => {
+    expect(stripTrailingSlashes("https://x.example/integration//")).toBe(
+      "https://x.example/integration",
+    );
+    expect(stripTrailingSlashes("///")).toBe("");
+    const long = `${"/".repeat(100_000)}x`;
+    const start = performance.now();
+    expect(stripTrailingSlashes(long)).toBe(long);
+    expect(stripTrailingSlashes(`${long}${"/".repeat(100_000)}`)).toBe(long);
+    expect(performance.now() - start).toBeLessThan(100);
   });
 
   it("matches only its own base URL with strictHost", async () => {

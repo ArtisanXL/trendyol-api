@@ -2,7 +2,7 @@
 // path template from its own hand-written table (`fake-routes.ts`, never the endpoint declarations), serves the
 // live captures by default, plays scripted replies and logs every request, all on a virtual clock.
 
-import { DEFAULT_BASE_URL } from "../base-urls.ts";
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "../base-urls.ts";
 import { CAPTURE_SOURCES, type CaptureSource, TRENDYOL_ROUTES } from "./fake-routes.ts";
 import { isReply, jsonResponse, type Reply } from "./replies.ts";
 import {
@@ -179,10 +179,6 @@ function decode(segment: string): string {
   } catch {
     return segment;
   }
-}
-
-function stripTrailingSlashes(value: string): string {
-  return value.replace(/\/+$/, "");
 }
 
 function parseBody(body: unknown): unknown {
