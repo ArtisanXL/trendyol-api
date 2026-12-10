@@ -59,6 +59,7 @@ const products = await client.get(`/product/sellers/${client.sellerId}/products`
 | `rateLimit`              | `{ limit: 50, windowMs: 10000 }` | Per-endpoint pacing; `false` disables all pacing, group pacing included.   |
 | `pacing`                 | `{ tier: "50k" }`                | Service-group pacing: `tier`, `groups` (see "Rate limits and retries").    |
 | `maxLookbackDays`        | `85`                             | How far back `startDate` may reach in stream, claim and finance windows.   |
+| `onForgivenField`        | none                             | Called per forgiven value; see "Observing forgiven values".                |
 | `headers`                | none                             | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
 | `fetch`                  | `globalThis.fetch`               | Custom `fetch` implementation.                                             |
 | `clock`                  | real clock                       | Time, sleeps, timeouts; `createVirtualClock()` from `./testing`.           |
@@ -161,6 +162,49 @@ Every read is validated against one leniency rule, the same for every answer. Un
   without a usable barcode and counts it in `skippedVariants`.
 
 Statuses and other open sets stay plain strings, and booleans are never read from strings.
+
+### Observing forgiven values
+
+A forgiving field turns a value it cannot read into `undefined`, so by default you cannot tell "Trendyol left
+it out" from "Trendyol sent something unusable". Pass `onForgivenField` to find out where that happens. It is
+called once per field path and reason in each parsed answer, with a count, and never with the value itself
+or any id:
+
+```ts
+import { type ForgivenField, TrendyolClient } from "@artisanxl/trendyol-api";
+
+// Any metrics counter works; this one is an OpenTelemetry counter from your own `meter`.
+const forgivenValues = meter.createCounter("trendyol.forgiven_values");
+// `path` is a diagnostic label that may change in a minor release; add it only while you investigate.
+const withPaths = process.env.TRENDYOL_FORGIVEN_PATHS === "1";
+
+const client = new TrendyolClient({
+  sellerId,
+  apiKey,
+  apiSecret,
+  onForgivenField: ({ operation, path, reason, count }: ForgivenField) => {
+    // operation: "GET product/sellers/{sellerId}/products/approved", never a seller or record id
+    // path: "content[].variants[].price", Trendyol's wire key names, [] for list items, no index
+    forgivenValues.add(count, { operation, reason, ...(withPaths && { path }) });
+  },
+});
+```
+
+`reason` is `"wrong-type"` (a value the client could not read, passed on as `undefined` or `[]`),
+`"dropped-object"` (a nested object passed on as `undefined`; nothing inside it is reported) or
+`"dropped-entry"` (entries left out of a list, such as the inventory read's variants without a usable barcode;
+`count` is the number dropped). Absent and `null` values, numeric strings such as `"12.5"`, `""` in an id field
+and opaque values are not reported.
+
+Each page of a paged walk or stream reports on its own, `waitForBatch` reports on every poll, and an answer
+that throws `TrendyolMalformedResponseError` reports nothing. Raw `client.request` calls, writes that read no
+body and the split writes never report. The callback runs synchronously and its return value is ignored;
+anything it throws is swallowed, so catch inside it if you care. Without a callback, no extra work is done.
+
+Use `operation` and `reason` as metric attributes. The keys, their types and the `operation` and `path`
+formats are stable; a single `path` string may change in a minor release when a schema changes or Trendyol
+renames a key (with a changelog note), so keep it as an optional diagnostic label. See
+[ADR-0013](docs/adr/0013-reporting-forgiven-values.md).
 
 ### Product reads
 

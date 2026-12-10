@@ -53,6 +53,7 @@ export {
 export type { ClaimsApi } from "./claims.ts";
 export { CLAIMS_MAX_SIZE, COMPENSATION_TICKETS_MAX_SIZE } from "./claims.ts";
 export type {
+  ForgivenField,
   HttpMethod,
   QueryValue,
   RequestOptions,

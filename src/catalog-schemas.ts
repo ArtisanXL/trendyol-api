@@ -13,12 +13,12 @@ import {
 } from "./input.ts";
 import {
   anyId,
+  bareOrWrapped,
   forgivingBoolean,
   forgivingInt,
   forgivingList,
   forgivingString,
   identity,
-  isRecord,
   listOf,
   nested,
   pagedOf,
@@ -59,10 +59,8 @@ const Category: z.ZodMiniType<TrendyolCategory, unknown> = z.object({
   subCategories: z.lazy(() => forgivingList(Category)),
 });
 
-const categoriesOf = (body: unknown) => (isRecord(body) ? body.categories : body);
-
 // The documentation shows a bare array, the live API wraps it in `{ categories }`; both are accepted.
-export const TrendyolCategoryTree = z.pipe(z.transform(categoriesOf), listOf(Category));
+export const TrendyolCategoryTree = bareOrWrapped("categories", listOf(Category));
 
 const CategoryAttribute = z.object({
   allowCustom: forgivingBoolean,

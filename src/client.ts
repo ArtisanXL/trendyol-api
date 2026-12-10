@@ -12,6 +12,7 @@ import {
   TrendyolRequestError,
 } from "./errors.ts";
 import { FinanceApi } from "./finance.ts";
+import { reportForgivenValues } from "./forgiven-values.ts";
 import { InvoicesApi } from "./invoices.ts";
 import { LocationApi } from "./location.ts";
 import { OrdersApi } from "./orders.ts";
@@ -91,6 +92,38 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export type QueryValue = string | number | boolean | null | undefined;
 
+/**
+ * One report of `onForgivenField`: where an answer lost data to the leniency rule. It never carries the value
+ * itself, a seller id, a record id or a query value (ADR-0005).
+ *
+ * Semver: the four keys and their types, the `operation` format and the `path` format are promised. A single
+ * `path` string is not: it may change in a minor release when a schema changes or Trendyol renames a key, with
+ * a changelog note.
+ */
+export interface ForgivenField {
+  /**
+   * The HTTP method and the endpoint's unresolved path template, such as
+   * `"GET order/sellers/{sellerId}/orders/stream"`: the same string as the per-endpoint pacing key.
+   */
+  operation: string;
+  /**
+   * Where in the answer, in dot notation with Trendyol's wire key names (before any renaming by the client);
+   * `[]` marks list items, with no index and no value. A paged answer's envelope appears as sent, such as
+   * `content[].lines[].lineUnitPrice`.
+   */
+  path: string;
+  /**
+   * - `"wrong-type"`: a value the client could not read, passed on as `undefined` (a list as `[]`);
+   * - `"dropped-object"`: a nested single object passed on as `undefined`, because it was not an object or its
+   *   own key was broken; nothing inside it is reported;
+   * - `"dropped-entry"`: entries left out of a list, such as unreadable ids or inventory variants without a
+   *   usable barcode.
+   */
+  reason: "wrong-type" | "dropped-object" | "dropped-entry";
+  /** How often this path and reason occurred in this one answer; for `"dropped-entry"`, the entries dropped. */
+  count: number;
+}
+
 export interface TrendyolClientOptions {
   /** Numeric seller (supplier) ID, 1 to 12 digits. */
   sellerId: string | number;
@@ -135,6 +168,19 @@ export interface TrendyolClientOptions {
    * Default 85. Raise it for a one-off historical backfill; the other window rules still apply.
    */
   maxLookbackDays?: number;
+  /**
+   * Called for each forgiven value in an answer: a value in a forgiving field that was neither absent nor
+   * `null` but that the client could not read, and so passed on as absent, or a list entry or nested object it
+   * left out. Absent and `null` values, numeric strings read as numbers, `""` in an id field and opaque values
+   * are not reported. The report names the operation and the field path, never the value (ADR-0013).
+   *
+   * Fires once per distinct `path` and `reason` per successfully parsed answer, with a `count`. Every page of a
+   * paged walk or stream reports on its own, and `waitForBatch` reports on every poll. An answer that throws
+   * `TrendyolMalformedResponseError` reports nothing, and neither do raw `client.request` calls or calls that
+   * read no body. The callback runs synchronously and its return value is ignored (a promise is not awaited);
+   * anything it throws is swallowed, so catch inside it if you care. Without it, no extra work is done.
+   */
+  onForgivenField?: (field: ForgivenField) => void;
 }
 
 export interface RequestOptions {
@@ -217,6 +263,7 @@ export class TrendyolClient {
   readonly #maxRetries: number;
   readonly #pacingConfig: PacingConfig;
   readonly #transport: Transport;
+  readonly #onForgivenField: ((field: ForgivenField) => void) | undefined;
 
   constructor(options: TrendyolClientOptions) {
     const sellerId = String(options.sellerId).trim();
@@ -263,6 +310,9 @@ export class TrendyolClient {
     if (forbidden) {
       throw new TrendyolConfigError(`\`headers\` must not set ${forbidden}`);
     }
+    if (options.onForgivenField !== undefined && typeof options.onForgivenField !== "function") {
+      throw new TrendyolConfigError("`onForgivenField` must be a function");
+    }
     if (options.clock && (options.now !== undefined || options.sleep !== undefined)) {
       throw new TrendyolConfigError("Pass either `clock` or `now`/`sleep`, not both");
     }
@@ -271,6 +321,7 @@ export class TrendyolClient {
     this.maxLookbackDays = maxLookbackDays;
     this.#maxRetries = maxRetries;
     this.#pacingConfig = { rateLimit, pacing: options.pacing };
+    this.#onForgivenField = options.onForgivenField;
     const clock = resolveClock(options);
     registerContext(this, {
       clock,
@@ -369,6 +420,15 @@ export class TrendyolClient {
     if (response.mode === "raw") return response.parse(payload);
     const parsed = response.schema.safeParse(payload);
     if (!parsed.success) throw new TrendyolMalformedResponseError();
+    if (this.#onForgivenField) {
+      // Only declarations parse with a schema, so `declaration.path` is the unresolved template here.
+      reportForgivenValues(
+        response.schema,
+        payload,
+        `${method} ${declaration.path}`,
+        this.#onForgivenField,
+      );
+    }
     return parsed.data;
   }
 
