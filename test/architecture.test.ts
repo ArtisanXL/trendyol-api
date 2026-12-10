@@ -357,6 +357,40 @@ describe("architecture", () => {
     expect(declaring).toEqual([]);
   });
 
+  it("imports the endpoint registry from test files only", () => {
+    // ADR-0010: the registry is test-only. A `.test.ts` file may import it; no source file, fixture or
+    // config file may.
+    const registry = srcPath("endpoint-registry.ts");
+    expect(statSync(registry, { throwIfNoEntry: false })?.isFile()).toBe(true);
+    const testDir = fileURLToPath(TEST);
+    const candidates = [
+      ...sourceFiles.map(srcPath),
+      ...(readdirSync(TEST, { recursive: true }) as string[])
+        .map((name) => join(testDir, name))
+        .filter((file) => /\.m?ts$/.test(file) && !file.endsWith(".test.ts")),
+      ...readdirSync(ROOT)
+        .filter((name) => /\.m?ts$/.test(name))
+        .map((name) => join(ROOT, name)),
+    ];
+    const importers = candidates
+      .filter((file) =>
+        importSpecifiers(readAbsolute(file)).some(
+          (specifier) => resolveImport(file, specifier) === registry,
+        ),
+      )
+      .map((file) => relative(ROOT, file));
+    expect(importers).toEqual([]);
+  });
+
+  it.each(["index.ts", "stage.ts", "testing.ts"])(
+    "keeps the endpoint registry out of everything %s reaches",
+    (entry) => {
+      const reached = reachableFrom(srcPath(entry), readAbsolute);
+      expect(reached.size).toBeGreaterThan(1);
+      expect(reached.has(srcPath("endpoint-registry.ts"))).toBe(false);
+    },
+  );
+
   it.each(["index.ts", "stage.ts"])(
     "keeps the captures and the testing entry out of everything %s reaches",
     (entry) => {
