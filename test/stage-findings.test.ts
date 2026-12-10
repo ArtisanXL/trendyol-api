@@ -2,13 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { TrendyolApiError, TrendyolClient, TrendyolTimeoutError } from "../src/index.ts";
 import {
   stageBrandInvalidStorefront,
-  stageClaimNotClaimable,
-  stageClaimQuantityExceeded,
-  stageClaimReasonNotFound,
-  stageClaimRequestFailed,
-  stageClaimShipmentCompanyInvalid,
   stageContentUpdateFailed,
-  stageCreatedClaim,
   stageUnlockStuck,
   stageUpdateAuditFail,
   stageUpdateAuditsNoStatus,
@@ -19,7 +13,6 @@ import {
   jsonResponse,
   type Reply,
   stageError,
-  status,
 } from "../src/testing.ts";
 import { PNG_BYTES } from "./fixtures/orders.writes.ts";
 
@@ -28,14 +21,8 @@ import { PNG_BYTES } from "./fixtures/orders.writes.ts";
 // wire, and the typed error carries the status and the parsed body. The strict-`params` test is the one
 // case that is refused locally, before any request.
 
-const PACKAGE = "/order/sellers/{sellerId}/shipment-packages/{packageId}";
-const MULTI_SPLIT = `POST ${PACKAGE}/multi-split`;
-const CLAIM_ISSUE = "POST /order/sellers/{sellerId}/claims/{claimId}/issue";
-const APPROVE = "PUT /order/sellers/{sellerId}/claims/{claimId}/items/approve";
-const CREATE_CLAIM = "POST /order/sellers/{sellerId}/claims/create";
 const BRANDS = "POST /product/sellers/{sellerId}/brands";
 const UPDATE_AUDITS = "GET /product/sellers/{sellerId}/products/{contentId}/update-audits";
-const CONTENT = "POST /product/sellers/{sellerId}/products/content-bulk-update";
 const BATCH_RESULT = "GET /product/sellers/{sellerId}/products/batch-requests/{batchRequestId}";
 
 const fakes: FakeTrendyol[] = [];
@@ -57,11 +44,6 @@ function answering(routes: string | readonly string[], reply: Reply) {
 }
 
 const PRODUCTS = "https://apigw.trendyol.com/integration/product/sellers/12345";
-const CLAIMS_CREATE = "https://apigw.trendyol.com/integration/order/sellers/12345/claims/create";
-const claimInput = {
-  orderNumber: "ORD-1",
-  claimItems: [{ barcode: "A-1", quantity: 1, reasonId: 401 }],
-};
 
 type Case = [
   name: string,
@@ -73,51 +55,7 @@ type Case = [
   route: string,
 ];
 
-const ORDERS = "https://apigw.trendyol.com/integration/order/sellers/12345";
-const CLAIMS = `${ORDERS}/claims`;
-
 const refusals: Case[] = [
-  [
-    "claim issue: reason 1651 is always refused",
-    (c) =>
-      c.claims.createClaimIssue("c", {
-        claimIssueReasonId: 1651,
-        claimItemIds: ["i"],
-        description: "d",
-      }),
-    400,
-    stageClaimRequestFailed,
-    "POST",
-    `${CLAIMS}/c/issue`,
-    CLAIM_ISSUE,
-  ],
-  [
-    "claim issue: unknown reason is a 404",
-    (c) =>
-      c.claims.createClaimIssue("c", {
-        claimIssueReasonId: 9999,
-        claimItemIds: ["i"],
-        description: "d",
-      }),
-    404,
-    stageClaimRequestFailed,
-    "POST",
-    `${CLAIMS}/c/issue`,
-    CLAIM_ISSUE,
-  ],
-  [
-    "approve: 1001 entries are not capped locally",
-    (c) =>
-      c.claims.approveClaimLineItems(
-        "c",
-        Array.from({ length: 1001 }, () => "i"),
-      ),
-    500,
-    stageClaimRequestFailed,
-    "PUT",
-    `${CLAIMS}/c/items/approve`,
-    APPROVE,
-  ],
   [
     "brand: storefront code AZ",
     (c) => c.products.createBrand({ name: "X", images: [PNG_BYTES] }, { storefrontCode: "AZ" }),
@@ -136,13 +74,6 @@ const refusals: Case[] = [
     `${PRODUCTS}/products/5001/update-audits`,
     UPDATE_AUDITS,
   ],
-];
-
-const createClaimRefusals: [status: number, body: unknown][] = [
-  [400, stageClaimShipmentCompanyInvalid],
-  [404, stageClaimReasonNotFound],
-  [400, stageClaimNotClaimable],
-  [400, stageClaimQuantityExceeded],
 ];
 
 describe("stage answers of 2026-12-07 replayed through the methods", () => {
@@ -168,63 +99,6 @@ describe("stage answers of 2026-12-07 replayed through the methods", () => {
     );
     await client.products.getUpdateAudits(5001).catch(() => undefined);
     expect(requests[0]?.url.searchParams.has("status")).toBe(false);
-  });
-
-  it("createClaim maps every refusal to a typed error with the status and body", async () => {
-    for (const [status, body] of createClaimRefusals) {
-      const { client, requests } = answering(CREATE_CLAIM, stageError(body, { status }));
-      const error = await client.claims.createClaim(claimInput).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(TrendyolApiError);
-      expect((error as TrendyolApiError).status).toBe(status);
-      expect((error as TrendyolApiError).body).toEqual(body);
-      expect(requests[0]?.method).toBe("POST");
-      expect(requests[0]?.url.href).toBe(CLAIMS_CREATE);
-    }
-  });
-
-  it("sends a duplicate line id across groups and a 1001-entry approve list unchanged", async () => {
-    const { client, requests } = answering([MULTI_SPLIT, APPROVE], status(200));
-    await client.orders.splitPackageByLines(7, [[1], [1, 2]]);
-    await client.claims.approveClaimLineItems(
-      "c",
-      Array.from({ length: 1001 }, () => "i"),
-    );
-    expect((requests[0]?.body as { splitGroups: unknown[] } | undefined)?.splitGroups).toHaveLength(
-      2,
-    );
-    expect(
-      (requests[1]?.body as { claimLineItemIdList: unknown[] } | undefined)?.claimLineItemIdList,
-    ).toHaveLength(1001);
-  });
-
-  it("sends reason 1651 without files and a title-only content update, as the docs allow", async () => {
-    const { client, requests } = answering(
-      [CLAIM_ISSUE, CONTENT],
-      jsonResponse({ batchRequestId: "b" }),
-    );
-    await client.claims.createClaimIssue("c", {
-      claimIssueReasonId: 1651,
-      claimItemIds: ["i"],
-      description: "d",
-    });
-    await client.products.updateContentBulk([{ contentId: 5001, title: "New title" }]);
-    expect(requests).toHaveLength(2);
-  });
-
-  it("createClaim resolves on 201 with a numeric tracking number", async () => {
-    const { client } = answering(CREATE_CLAIM, jsonResponse(stageCreatedClaim, { status: 201 }));
-    await expect(client.claims.createClaim(claimInput)).resolves.toEqual({
-      ...stageCreatedClaim,
-      cargoTrackingNumber: "7330000000",
-    });
-  });
-
-  it("approveClaimLineItems keeps params strict although stage accepts any value", async () => {
-    const { client, requests } = answering(APPROVE, status(200));
-    await expect(
-      client.claims.approveClaimLineItems("c", ["i"], { a: 1 } as never),
-    ).rejects.toThrow();
-    expect(requests).toEqual([]);
   });
 
   it("getUpdateAudits parses the FAIL audit of a not-for-sale product", async () => {

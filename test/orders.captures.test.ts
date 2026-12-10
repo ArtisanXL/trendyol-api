@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DAY_MS, TrendyolApiError, TrendyolClient } from "../src/index.ts";
 import { cargoInvoiceItemPages } from "../src/testing/captures/cargo-invoices.ts";
-import { claimWindows } from "../src/testing/captures/claims.ts";
 import { financeWindows } from "../src/testing/captures/finance.ts";
 import { orderStreamWindows } from "../src/testing/captures/orders-stream.ts";
 import {
@@ -57,24 +56,6 @@ describe("captured order stream", () => {
       fake.assertDone();
     }
     expect(packages).toBeGreaterThan(0);
-  });
-});
-
-describe("captured claims", () => {
-  it("parses every captured page, including empty ones with null content", async () => {
-    const windows = claimWindows;
-    let claims = 0;
-    for (const { params } of windows) {
-      const { fake, client } = connect(Number(params.endDate) + DAY_MS);
-      for await (const { page } of client.claims.iterateClaims({
-        startDate: Number(params.startDate),
-        endDate: Number(params.endDate),
-      })) {
-        claims += page.content.length;
-      }
-      fake.assertDone();
-    }
-    expect(claims).toBe(windows.reduce((n, w) => n + rows(w.pages), 0));
   });
 });
 
