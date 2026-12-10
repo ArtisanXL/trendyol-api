@@ -186,7 +186,10 @@ function idsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.flatMap(idOf) : [];
 }
 
-/** Never throws: a split already happened by the time the body is read, so an odd body must not look like a failure. */
+/**
+ * Never throws: the split answer is not the record of the write (the split methods send the caller to the order
+ * stream for the outcome), so an odd body reads as no ids rather than as a failure (ADR-0003, #101).
+ */
 export function parseSplitResult(payload: unknown): TrendyolSplitResult {
   const parsed = SplitBody.safeParse(payload);
   if (!parsed.success) return { newPackageIds: [] };

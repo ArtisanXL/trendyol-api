@@ -65,6 +65,7 @@ export class StageApi {
    * Creates a test order for the client's seller (the `sellerID` header and `seller.sellerId` are both the
    * client's seller id). Resolves with the order number; read the order's packages from the order stream.
    * Not retried on 5xx or network errors: check `outcomeUnknown` before repeating, or you create a second order.
+   * On `writeAccepted`, do not send it again: the order was created, so find it in the order stream.
    */
   async createTestOrder(
     input: CreateTestOrderInput,

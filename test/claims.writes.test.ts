@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { TrendyolApiError, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import {
+  TrendyolApiError,
+  TrendyolClient,
+  type TrendyolCreatedClaim,
+  TrendyolMalformedResponseError,
+  TrendyolRequestError,
+} from "../src/index.ts";
 import {
   createFakeTrendyol,
   type FakeRequest,
@@ -135,6 +141,32 @@ describe("claims.createClaim", () => {
       jsonResponse({ claimId: 7, claimItemIds: null, extra: true }),
     );
     await expect(lenient.client.claims.createClaim(claimInput)).resolves.toEqual({
+      claimId: "7",
+      cargoTrackingNumber: undefined,
+      claimItemIds: [],
+    });
+  });
+
+  it.each([
+    ["an object claimId", { claimId: {}, claimItemIds: ["1"] }],
+    ["no claimId", { cargoTrackingNumber: "7", claimItemIds: ["1"] }],
+  ])(
+    "rejects %s as an accepted write: claimId is an identity field (#101)",
+    async (_label, body) => {
+      const { client } = answering(CREATE_CLAIM, jsonResponse(body));
+      const error = await client.claims.createClaim(claimInput).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolMalformedResponseError);
+      expect(error).toHaveProperty("writeAccepted", true);
+    },
+  );
+
+  it("types claimId as a plain string, and keeps the other fields forgiving", async () => {
+    expectTypeOf<TrendyolCreatedClaim["claimId"]>().toEqualTypeOf<string>();
+    const { client } = answering(
+      CREATE_CLAIM,
+      jsonResponse({ claimId: 7, cargoTrackingNumber: {}, claimItemIds: null }),
+    );
+    await expect(client.claims.createClaim(claimInput)).resolves.toEqual({
       claimId: "7",
       cargoTrackingNumber: undefined,
       claimItemIds: [],

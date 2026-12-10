@@ -239,11 +239,39 @@ describe("response modes", () => {
     }
   });
 
-  it("json: a malformed 2xx write does not claim an unknown outcome", async () => {
-    const { client } = setup(() => ok({ id: "x" }));
-    const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolMalformedResponseError);
-    expect(error).not.toHaveProperty("outcomeUnknown", true);
+  it.each([
+    ["a broken identity field", () => ok({ id: "x" })],
+    ["an empty object", () => ok({})],
+    ["an array", () => ok([])],
+    ["an empty body", () => new Response(null)],
+    ["a plain-text body", () => new Response("plain text")],
+  ])(
+    "json: a malformed 2xx write is an accepted write, given %s (ADR-0002, #101)",
+    async (_label, body) => {
+      const { client } = setup(body);
+      const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolMalformedResponseError);
+      expect(error).toHaveProperty("code", "malformed_response");
+      expect(error).toHaveProperty("writeAccepted", true);
+      expect(error).not.toHaveProperty("outcomeUnknown");
+      expect((error as Error).message).toContain("do not send it again");
+    },
+  );
+
+  it("json: a malformed answer to a read, a POST read included, is not an accepted write", async () => {
+    const read = setup(() => ok({ id: "x" }));
+    const postRead = setup(() => ok({ id: "x" }));
+    const readError = await callEndpoint(read.client, READ, { params: { itemId: 1 } }).catch(
+      (e: unknown) => e,
+    );
+    const postReadError = await callEndpoint(postRead.client, POST_READ, {}).catch(
+      (e: unknown) => e,
+    );
+    for (const error of [readError, postReadError]) {
+      expect(error).toBeInstanceOf(TrendyolMalformedResponseError);
+      expect(error).toHaveProperty("writeAccepted", false);
+      expect((error as Error).message).not.toContain("do not send it again");
+    }
   });
 
   it("noBody: resolves undefined whatever the body is", async () => {
@@ -315,11 +343,15 @@ describe("kind policy", () => {
   });
 
   describe("response size cap", () => {
-    it("a 200 write response whose declared length is over the cap is outcomeUnknown", async () => {
+    it("a 200 write response whose declared length is over the cap is an accepted write, and still outcomeUnknown", async () => {
       const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
       const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
+      expect(error).toHaveProperty("writeAccepted", true);
       expect(error).toHaveProperty("outcomeUnknown", true);
+      expect((error as Error).message).toBe(
+        "Trendyol accepted the write (2xx) but its answer exceeded the 1000 byte limit; do not send it again, read it back to find it.",
+      );
     });
 
     it("a streamed 200 body over the cap is outcomeUnknown for a write but not for a read", async () => {
@@ -340,13 +372,20 @@ describe("kind policy", () => {
         (e: unknown) => e,
       );
       expect(writeError).toHaveProperty("outcomeUnknown", true);
+      expect(writeError).toHaveProperty("writeAccepted", true);
       expect(readError).toBeInstanceOf(TrendyolResponseTooLargeError);
       expect(readError).toHaveProperty("outcomeUnknown", false);
+      expect(readError).toHaveProperty("writeAccepted", false);
+      expect((readError as Error).message).not.toContain("do not send it again");
     });
 
-    it("raw front door keeps the verb rule: a 2xx POST over the cap is outcomeUnknown", async () => {
-      const { client } = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
-      await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
+    it("raw front door keeps the verb rule: a 2xx POST over the cap is an accepted write", async () => {
+      const post = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
+      const error = await post.client.post("x").catch((e: unknown) => e);
+      expect(error).toHaveProperty("outcomeUnknown", true);
+      expect(error).toHaveProperty("writeAccepted", true);
+      const get = setup(() => declaredOverCap(), { maxResponseBytes: 1000 });
+      await expect(get.client.get("x")).rejects.toHaveProperty("writeAccepted", false);
     });
 
     // An API error never carries outcomeUnknown: a refused write did not apply.
@@ -796,9 +835,13 @@ describe("pagedListing over parsed pages", () => {
     expect(seen).toEqual([[1, 2], [3]]);
 
     const broken = pagedListing(async () => ({ content: [], totalPages: 3, size: 2 }));
-    await expect(broken.iterate({ size: 2 }).next()).rejects.toBeInstanceOf(
-      TrendyolMalformedResponseError,
-    );
+    const error = await broken
+      .iterate({ size: 2 })
+      .next()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrendyolMalformedResponseError);
+    // The pager's own throw is about a read, never an accepted write.
+    expect(error).toHaveProperty("writeAccepted", false);
   });
 });
 

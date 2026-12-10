@@ -60,6 +60,8 @@ export class WebhooksApi {
    * Registers a webhook and resolves with its id. `BASIC_AUTHENTICATION` needs `username` and `password`,
    * `API_KEY` needs `apiKey`. Not retried on 5xx or network errors: check `outcomeUnknown` and `list()`
    * before creating again, or you may register it twice. `retry: false` disables the 429 retry.
+   * On `writeAccepted`, do not send it again: the new webhook is among the ids {@link list} returns that your
+   * store does not know yet.
    * Stage-checked on 2026-12-03: answered 201 `{ id }` and the webhook was listed back (ADR-0008).
    */
   async create(input: WebhookInput, options: CallOptions = {}): Promise<TrendyolWebhookCreated> {

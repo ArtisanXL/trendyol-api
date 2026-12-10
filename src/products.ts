@@ -143,7 +143,8 @@ export const PRODUCT_ENDPOINTS = {
   getBuyboxInformation: defineEndpoint({
     method: "POST",
     path: "product/sellers/{sellerId}/products/buybox-information",
-    // A POST that only reads: a lost response never leaves a change behind, so `outcomeUnknown` stays false.
+    // A POST that only reads: a lost response never leaves a change behind, so `outcomeUnknown` and
+    // `writeAccepted` stay false.
     kind: "read",
     pacing: "product-write",
     response: json(TrendyolBuyboxResponse),
@@ -221,6 +222,8 @@ export class ProductsApi {
    * request repeated within 15 minutes and caps price changes at 30 per minute per barcode (reported as item
    * failures in the batch result). Trendyol does not document a `listPrice` / `salePrice` order, so none is checked here.
    * Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updatePriceAndInventory(
@@ -240,6 +243,8 @@ export class ProductsApi {
    * title <= 100, at most 8 images, plus the documented length caps of the other text fields. Use `extra` per
    * item for fields the typed core does not model. Resolves with the batch id; read the outcome with
    * {@link waitForBatch}. Not retried on 5xx or network errors: check `outcomeUnknown` and reconcile.
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * Stage-checked on 2026-12-07 (ADR-0008): real attribute values on category 4422 (list values as
    * `attributeValueIds`, a free-text attribute as `attributeValue`) gave a COMPLETED batch with every item
    * SUCCESS; the batch echo shows list values as `{ attributeId, attributeValueId, customAttributeValue }`.
@@ -274,6 +279,8 @@ export class ProductsApi {
    * the failure text says they can be deleted (unexplained). Items keep only `barcode`: unknown keys, including
    * `extra`, are dropped on purpose (unlike the create and update writes). Stage-checked on 2026-12-07
    * (ADR-0008).
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    */
   async deleteProducts(
     items: readonly BarcodeItem[],
@@ -292,6 +299,8 @@ export class ProductsApi {
    * observed). Items keep only `barcode` and `archived`:
    * unknown keys, including `extra`, are dropped on purpose (unlike the create and update writes).
    * Archive and un-archive both succeeded on stage (2026-12-03 and 2026-12-07; ADR-0008).
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    */
   async archiveProducts(
     items: readonly ArchiveItem[],
@@ -314,6 +323,8 @@ export class ProductsApi {
    * (`ProductUnlockUpdate`) stayed `IN_PROGRESS` with no items for 12+ minutes and the product stayed locked,
    * so `waitForBatch` times out there. Unknown barcodes complete normally as item failures. The success path
    * is unverified; it needs Trendyol support.
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #37).
    */
   async unlockProducts(
@@ -339,6 +350,8 @@ export class ProductsApi {
    * (400 `brand.images.count.max`). Resolves with the new `brandId` (a string).
    * Not retried on 5xx or network errors (`outcomeUnknown`). A repeated name answers 400 `brandAlreadyExists`,
    * and the brand list can lag behind a creation, so a lookup right after is not proof of absence.
+   * On `writeAccepted`, do not send it again: find the brand with `client.catalog.getBrandsByName`, and
+   * because that list lags (stage observation, 2026-12-07), retry the lookup after a delay.
    * Stage-checked on 2026-12-07 (ADR-0008).
    */
   async createBrand(
@@ -359,6 +372,8 @@ export class ProductsApi {
    * call as a full replace: send the whole product (at least `title`, `productMainId`, `categoryId`, `vatRate`
    * and `attributes`), because an omitted field is not reliably kept. Same limits and batch semantics as
    * {@link createProducts}.
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateUnapprovedProducts(
@@ -382,6 +397,8 @@ export class ProductsApi {
    * {@link getUpdateAudits} shows both updates as `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") and the
    * product did not change; only approved, not-for-sale products were available, so the effect on an on-sale
    * product is unverified.
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * @experimental Effect unverified on an on-sale product as of 2026-12-07 (ADR-0008, #37).
    */
   async updateContentBulk(
@@ -400,6 +417,8 @@ export class ProductsApi {
    * Updates variant-level fields (stock code, VAT rate, addresses, weight, lot number) by barcode.
    * Stage-checked on 2026-12-07 (ADR-0008): a new `stockCode` on an approved product gave batch SUCCESS and
    * showed in the approved listing (only a not-for-sale product was tested).
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    */
   async updateVariantBulk(
     items: readonly UpdateVariantItem[],
@@ -415,6 +434,8 @@ export class ProductsApi {
 
   /**
    * Updates delivery duration and fast-delivery type by barcode. The item key is `deliveryOptions` (plural).
+   * On `writeAccepted`, do not send it again: the batch id is lost, so the batch can no longer be polled; read
+   * the products back by barcode.
    * @experimental Run against stage on 2026-12-03 (docs/endpoints.md); still experimental (ADR-0008).
    */
   async updateDeliveryInfoBulk(

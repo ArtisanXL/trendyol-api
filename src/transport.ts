@@ -74,11 +74,17 @@ export function createTransport(options: TransportOptions): Transport {
     );
   };
 
-  const readBody = async (response: Response, outcomeUnknown: boolean): Promise<unknown> => {
+  /** `acceptedWrite`: a 2xx write, so an oversized answer is an accepted write (and outcomeUnknown until #109). */
+  const readBody = async (response: Response, acceptedWrite: boolean): Promise<unknown> => {
+    const tooLarge = () =>
+      new TrendyolResponseTooLargeError(maxResponseBytes, {
+        outcomeUnknown: acceptedWrite,
+        writeAccepted: acceptedWrite,
+      });
     const declared = Number(response.headers.get("content-length"));
     if (declared > maxResponseBytes) {
       await discard(response);
-      throw new TrendyolResponseTooLargeError(maxResponseBytes, { outcomeUnknown });
+      throw tooLarge();
     }
     const reader = response.body?.getReader();
     if (!reader) return undefined;
@@ -91,7 +97,7 @@ export function createTransport(options: TransportOptions): Transport {
       total += value.byteLength;
       if (total > maxResponseBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new TrendyolResponseTooLargeError(maxResponseBytes, { outcomeUnknown });
+        throw tooLarge();
       }
       chunks.push(value);
     }

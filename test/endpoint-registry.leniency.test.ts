@@ -13,7 +13,10 @@ import { markerOf, opaque } from "../src/schemas.ts";
 // - inside the inventory's drop-and-count list, a broken variant is dropped (the documented exception).
 // The walker throws on any zod type it does not handle, unions included, so no shape slips past.
 
-/** Split writes hand the payload over untouched through `raw(parse)`, outside the rule (ADR-0003). */
+/**
+ * Split writes hand the payload over untouched through `raw(parse)`, outside the rule: their answer is not the
+ * record of the write, the order stream is (ADR-0003, #101).
+ */
 const SKIPPED_RAW = [
   "multiSplitShipmentPackage",
   "splitMultiPackagesByQuantity",
@@ -292,7 +295,7 @@ const CHECKED: Record<string, readonly string[]> = {
   getClaimItemAudits: [],
   getClaimIssueReasons: ["i 0.id"],
   getCompensationTickets: ["s data"],
-  createClaim: [],
+  createClaim: ["i claimId"],
   "getOtherFinancials, getSettlements": [
     "s totalPages",
     "s size",
