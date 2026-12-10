@@ -25,8 +25,8 @@ pnpm add @artisanxl/trendyol-api
 Requires Node.js 22 or newer.
 
 Three entry points: `@artisanxl/trendyol-api` (the client), `@artisanxl/trendyol-api/stage` (test-order
-endpoints, see "Stage test orders") and `@artisanxl/trendyol-api/testing` (sanitized captures and a recording
-`fetch` for your own tests, see "Test captures").
+endpoints, see "Stage test orders") and `@artisanxl/trendyol-api/testing` (a fake Trendyol, a virtual clock and
+sanitized captures for your own tests, see "Testing").
 
 ## Usage
 
@@ -62,7 +62,8 @@ const products = await client.get(`/product/sellers/${client.sellerId}/products`
 | `maxLookbackDays`        | `85`                                     | How far back `startDate` may reach in stream, claim and finance windows.   |
 | `headers`                | none                                     | Default headers; cannot set `Authorization`, `User-Agent`, `Content-Type`. |
 | `fetch`                  | `globalThis.fetch`                       | Custom `fetch` implementation.                                             |
-| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests.                                        |
+| `clock`                  | real clock                               | Time, sleeps, timeouts; `createVirtualClock()` from `./testing`.           |
+| `sleep`, `random`, `now` | real timers                              | Injectable for deterministic tests. `clock` excludes `sleep` and `now`.    |
 
 Redirects are never followed, so credentials cannot be sent to another host.
 
@@ -691,7 +692,119 @@ seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` 
 `createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).
 `scripts/stage-write-smoke.mjs` runs the whole flow by hand against stage; it is never run by tests or CI.
 
-## Test captures (`/testing`)
+## Testing (`/testing`)
+
+`@artisanxl/trendyol-api/testing` holds test doubles for code that uses the client. The main entry never
+imports it, so none of it reaches production bundles.
+
+### Fake Trendyol
+
+`createFakeTrendyol(options?)` is an in-memory Trendyol that the client talks to through its `fetch` option.
+It routes by method and path template, serves the captures below for the reads they cover, plays scripted
+replies, logs every request and runs on a virtual clock, so retries, pacing and timeouts take no real time.
+
+```ts
+import { TrendyolClient, TrendyolTimeoutError } from "@artisanxl/trendyol-api";
+import {
+  createFakeTrendyol,
+  hang,
+  jsonResponse,
+  rateLimited,
+  stageError,
+} from "@artisanxl/trendyol-api/testing";
+import { expect, it } from "vitest";
+
+const BOX_INFO = "PUT /order/sellers/{sellerId}/shipment-packages/{packageId}/box-info";
+
+it("retries a 429 after Retry-After, then times out on a hanging request", async () => {
+  const fake = createFakeTrendyol();
+  const client = new TrendyolClient({ ...fake.clientOptions(), timeoutMs: 5_000 });
+
+  // One-shot replies, served in order before the route's default answer (200 `{}` for writes).
+  fake.script(BOX_INFO, rateLimited({ retryAfter: 7 }), jsonResponse({}));
+  const start = fake.clock.now();
+  await client.orders.updateBoxInfo(7, { deci: 3 });
+
+  // Retried after 7 seconds of virtual time.
+  expect(fake.requests.map((request) => request.at)).toEqual([start, start + 7_000]);
+  expect(fake.requests[1]?.body).toEqual({ deci: 3 });
+
+  fake.script(BOX_INFO, hang());
+  await expect(client.orders.updateBoxInfo(7, { deci: 3 })).rejects.toThrow(TrendyolTimeoutError);
+
+  // A stage-style error body with the status stage answered.
+  fake.script(BOX_INFO, stageError({ errors: [{ key: "x", message: "y" }] }, { status: 400 }));
+  await expect(client.orders.updateBoxInfo(7, { deci: 3 })).rejects.toMatchObject({ status: 400 });
+
+  fake.assertDone();
+});
+```
+
+The fake returns:
+
+- `fetch`: pass it as the client's `fetch`.
+- `clock`: its virtual clock (see below). A hanging reply tells the clock, so the client's timeout fires.
+- `clientOptions()`: `{ sellerId, apiKey, apiSecret, baseUrl, fetch, clock, random: () => 0 }`, to spread
+  into `new TrendyolClient({...})` or the stage client. Add `rateLimit: false` when pacing is not the point.
+- `route("METHOD /path/{template}", answer)`: replaces the route's default answer (or adds a route the fake
+  does not know). `answer` is a handler `(request) => Reply | Response | Promise<...>`, or an array of replies
+  served in order; once the array is empty, further requests are unmatched.
+- `script("METHOD /path/{template}", ...steps)`: one-shot steps served in order before the route's answer. A
+  step is a reply, a raw `Response`, or a `(request) => Reply` function (for example to echo an id).
+- `requests`: one entry per request: `method`, `url` (a `URL`), `route` (the matched `"METHOD /template"`, or
+  `undefined`), `params`, `query`, `headers` (lower-cased), `body` (parsed JSON, `FormData` or `undefined`),
+  `redirect` (the init's redirect mode; the client always sends `"manual"`), `at` (virtual time) and `outcome`
+  (`"answered"`, `"aborted"`, `"unmatched"`, or `"pending"` while in flight).
+- `assertDone()`: throws if any request was unmatched, any scripted step was never used, or a `route(key, [...])`
+  array still holds replies. Call it at the end of a test: the client wraps whatever `fetch` throws in
+  `TrendyolNetworkError`, so an unmatched request can otherwise go unnoticed.
+
+Options: `sellerId` (default `1111`, the captures' seller), `baseUrl` (default production), `strictHost`
+(by default routes match under any host, with or without `/integration`, so stage clients work too; `true`
+matches only under `baseUrl`) and `clock` (virtual clock options such as `start`).
+
+Default answers: a read route that has captures serves them, matched by path parameters, query (a request
+may only add `page`, `size` or `nextCursor`) and the headers a capture was taken with (the category tree
+captured with `storefrontcode: AE` answers only requests that send it), and paged by `page` or `nextCursor`; a
+request no capture covers is unmatched. Batch results answer successive polls with successive captured pages. Every other known route
+answers 200 `{}`. An unknown method and path is unmatched (`no route for POST /...`).
+
+The route table is the fake's own, written from Trendyol's API documentation. It does not import the client's
+endpoint declarations, so it can catch a wrong method or path.
+
+### Reply helpers
+
+All replies are plain data, so one reply can be served any number of times.
+
+| Helper                                      | Answer                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------ |
+| `jsonResponse(body, { status?, headers? })` | JSON `body`, 200 by default.                                       |
+| `status(code, body?)`                       | `code`, with a JSON body when given, else an empty body.           |
+| `rateLimited({ retryAfter? })`              | 429, with `Retry-After` in seconds when given.                     |
+| `stageError(body, { status? })`             | A stage error body (for example a stage capture), 400 by default.  |
+| `networkError()`                            | `fetch` rejects with a `TypeError`.                                |
+| `hang()`                                    | Never answers; `fetch` rejects once the request signal aborts.     |
+| `hangBody({ status?, headers? })`           | Sends status and headers, then a body that never ends until abort. |
+| `delay(ms, reply)`                          | Answers with `reply` after `ms` of virtual time.                   |
+
+Like a real `fetch`, the fake rejects with the signal's reason as soon as the request signal aborts, also while
+a handler or `delay` is still running. `hang()` and `hangBody()` end only through the request signal, so on a
+request without one (the client always sends one) the fake refuses them as unmatched instead of hanging.
+
+For anything else (an opaque redirect, `status: 0`, an oversized or malformed body), return a raw `Response`
+from a handler or a script step.
+
+### Virtual clock
+
+`createVirtualClock({ start?, auto? })` is a clock for the client's `clock` option: `now`, sleeps (retry
+backoff, pacing, `client.wait`) and the per-attempt timeout. Time starts at 2026-01-01T00:00:00Z unless
+`start` says otherwise. Whenever a sleep is pending, the clock moves toward the earliest sleep deadline by
+itself, firing each timer due on the way, so concurrent callers wake in deadline order. A negative or NaN
+duration counts as 0, like real timers. `auto: false` leaves time still until `advance(ms)` is called.
+`hang(signal?)` tells it a request is hanging, which lets pending timeouts fire. The fake Trendyol creates
+and wires one for you; use it directly when a test only needs time.
+
+### Captures
 
 `@artisanxl/trendyol-api/testing` exports the sanitized captures of real responses (order stream, claims,
 finance by transaction type, finance by payment order, cargo invoices, payment orders, claim item audits),
@@ -730,13 +843,17 @@ pnpm install
 pnpm verify   # typecheck, lint, test, build
 ```
 
-Sanitized captures under `test/fixtures/live` are of real responses. To refresh the read-only ones
+Sanitized captures under `src/testing/captures` are of real responses. To refresh the read-only ones
 (`GET`s, run by hand, never in CI):
 
 ```bash
-node scripts/capture-fixtures.mjs --out test/fixtures/live --keys-file /path/to/keys
+node scripts/capture-fixtures.mjs --out src/testing/captures --keys-file /path/to/keys
 pnpm format
 ```
+
+The script writes plain modules; restore each file's typed export (the `Wire<typeof Schema>`
+binding at its end) before committing a refresh, so the captures keep failing typecheck when they
+stop matching their schemas.
 
 The keys file holds `SUPPLIER_ID`, `API_KEY` and `API_SECRET` lines (or use the `TRENDYOL_*`
 environment variables). Credentials are never printed.

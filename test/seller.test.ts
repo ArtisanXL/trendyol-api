@@ -1,31 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { createFakeTrendyol, type FakeTrendyol, jsonResponse, status } from "../src/testing.ts";
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status });
-}
+const ADDRESSES = "GET /sellers/{sellerId}/addresses";
+const WEBHOOKS = "GET /webhook/sellers/{sellerId}/webhooks";
 
-function setup(steps: Response[]) {
-  const queue = [...steps];
-  const requests: { url: URL; headers: Headers; method: string }[] = [];
-  const client = new TrendyolClient({
-    sellerId: 123456,
-    apiKey: "key",
-    apiSecret: "secret",
-    rateLimit: false,
-    fetch: async (input, init) => {
-      requests.push({
-        url: new URL(String(input)),
-        headers: new Headers(init?.headers),
-        method: init?.method ?? "GET",
-      });
-      const step = queue.shift();
-      if (!step) throw new Error("fake fetch ran out of scripted responses");
-      return step;
-    },
-  });
-  return { client, requests };
-}
+let fake: FakeTrendyol;
+let client: TrendyolClient;
+
+beforeEach(() => {
+  fake = createFakeTrendyol({ sellerId: 123456 });
+  client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+});
+
+afterEach(() => fake.assertDone());
 
 const address = (id: number, extra: Record<string, unknown> = {}) => ({
   id,
@@ -55,45 +43,44 @@ const address = (id: number, extra: Record<string, unknown> = {}) => ({
 
 describe("seller addresses", () => {
   it("reads the addresses with a GET and no storefront header by default", async () => {
-    const { client, requests } = setup([json({ supplierAddresses: [address(1)] })]);
+    fake.script(ADDRESSES, jsonResponse({ supplierAddresses: [address(1)] }));
 
     await client.seller.getAddresses();
 
-    const [request] = requests;
+    const [request] = fake.requests;
     expect(request?.method).toBe("GET");
     expect(request?.url.pathname).toBe("/integration/sellers/123456/addresses");
     expect(request?.url.search).toBe("");
-    expect(request?.headers.has("storeFrontCode")).toBe(false);
+    expect(request?.headers).not.toHaveProperty("storefrontcode");
   });
 
   it("sends the storefront code as the storeFrontCode header", async () => {
-    const { client, requests } = setup([json({ supplierAddresses: [] })]);
+    fake.script(ADDRESSES, jsonResponse({ supplierAddresses: [] }));
 
     await client.seller.getAddresses({ storefrontCode: "AZ" });
 
-    expect(requests[0]?.headers.get("storeFrontCode")).toBe("AZ");
+    expect(fake.requests[0]?.headers.storefrontcode).toBe("AZ");
   });
 
   it("rejects a malformed storefront code before any request", async () => {
-    const { client, requests } = setup([]);
-
     for (const storefrontCode of ["", "tr", "TURKEY", "T R", "T/R"]) {
       await expect(client.seller.getAddresses({ storefrontCode })).rejects.toBeInstanceOf(
         TrendyolRequestError,
       );
     }
-    expect(requests).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("keeps only ids and type flags and drops every address, contact and tax field", async () => {
-    const { client } = setup([
-      json({
+    fake.script(
+      ADDRESSES,
+      jsonResponse({
         supplierAddresses: [address(1), address(2, { addressType: "Invoice", isDefault: false })],
         defaultShipmentAddress: address(1),
         defaultInvoiceAddress: address(2, { addressType: "Invoice" }),
         defaultReturningAddress: { present: true },
       }),
-    ]);
+    );
 
     const result = await client.seller.getAddresses();
 
@@ -116,10 +103,11 @@ describe("seller addresses", () => {
   });
 
   it("treats null and missing parts as empty", async () => {
-    const { client } = setup([
-      json({ supplierAddresses: null, defaultShipmentAddress: null }),
-      json({}),
-    ]);
+    fake.script(
+      ADDRESSES,
+      jsonResponse({ supplierAddresses: null, defaultShipmentAddress: null }),
+      jsonResponse({}),
+    );
 
     const first = await client.seller.getAddresses();
     const second = await client.seller.getAddresses();
@@ -129,8 +117,8 @@ describe("seller addresses", () => {
   });
 
   it("reads an empty body, a null body and an empty object as an empty result", async () => {
-    for (const response of [new Response(""), json(null), json({})]) {
-      const { client } = setup([response]);
+    for (const response of [status(200), jsonResponse(null), jsonResponse({})]) {
+      fake.script(ADDRESSES, response);
       await expect(client.seller.getAddresses()).resolves.toEqual({ supplierAddresses: [] });
     }
   });
@@ -155,22 +143,23 @@ const webhook = (id: string, extra: Record<string, unknown> = {}) => ({
 
 describe("seller webhooks", () => {
   it("reads the webhooks from the webhook base path", async () => {
-    const { client, requests } = setup([json([])]);
+    fake.script(WEBHOOKS, jsonResponse([]));
 
     await client.seller.getWebhooks();
 
-    expect(requests[0]?.method).toBe("GET");
-    expect(requests[0]?.url.pathname).toBe("/integration/webhook/sellers/123456/webhooks");
-    expect(requests[0]?.url.search).toBe("");
+    expect(fake.requests[0]?.method).toBe("GET");
+    expect(fake.requests[0]?.url.pathname).toBe("/integration/webhook/sellers/123456/webhooks");
+    expect(fake.requests[0]?.url.search).toBe("");
   });
 
   it("returns only id, dates, status, authentication type and subscribed statuses", async () => {
-    const { client } = setup([
-      json([
+    fake.script(
+      WEBHOOKS,
+      jsonResponse([
         webhook("a"),
         webhook("b", { lastModifiedDate: null, subscribedStatuses: null, status: "PASSIVE" }),
       ]),
-    ]);
+    );
 
     const webhooks = await client.seller.getWebhooks();
 
@@ -196,7 +185,7 @@ describe("seller webhooks", () => {
   });
 
   it("returns an empty list for an empty or null body", async () => {
-    const { client } = setup([json([]), json(null), new Response("")]);
+    fake.script(WEBHOOKS, jsonResponse([]), jsonResponse(null), status(200));
 
     expect(await client.seller.getWebhooks()).toEqual([]);
     expect(await client.seller.getWebhooks()).toEqual([]);

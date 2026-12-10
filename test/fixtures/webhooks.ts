@@ -1,4 +1,4 @@
-import { webhookListCapture } from "./live/webhook-crud.ts";
+import { webhookListCapture } from "../../src/testing/captures/webhook-crud.ts";
 
 // Hand-written from the docs and shaped like the stage captures. Every value is fake: the callback URLs use
 // the reserved `.invalid` TLD and the credentials are obvious placeholders.

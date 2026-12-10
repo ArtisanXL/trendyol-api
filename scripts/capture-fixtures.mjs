@@ -5,7 +5,7 @@
 // timestamps by 104 weeks, refuses to write if an original id or the supplier id survives, and writes one
 // TypeScript fixture module per source. //
 // Run by a human, never in CI:
-//   node scripts/capture-fixtures.mjs --out test/fixtures/live \
+//   node scripts/capture-fixtures.mjs --out src/testing/captures \
 //     [--keys-file /path/to/keys] [--days 85] [--only orders,claims,finance,cargoInvoices]
 //   pnpm format
 //
@@ -587,7 +587,8 @@ for (const source of SOURCES) {
     if (source.static) {
       const params = source.params(undefined, undefined, variant);
       const pages = await fetchPages(source, fill(source.path, variant), params, variant?.headers);
-      return [{ params, pages }];
+      // The headers that selected this answer, so the fake Trendyol serves it only to the same request.
+      return [{ params, ...(variant?.headers && { headers: variant.headers }), pages }];
     }
     const windows = [];
     const count = Math.ceil(days / source.windowDays);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CAPTURE_SOURCES } from "../src/testing/fake-routes.ts";
 import * as testing from "../src/testing.ts";
 
 // Everything exported from `@artisanxl/trendyol-api/testing` ships in the published package, so it is
@@ -50,11 +51,38 @@ function scan(value: unknown, path: string, out: Finding[]): void {
 }
 
 describe("@artisanxl/trendyol-api/testing", () => {
-  const { createRecordingFetch, ...captures } = testing;
+  const {
+    createRecordingFetch,
+    createVirtualClock,
+    createFakeTrendyol,
+    jsonResponse,
+    status,
+    rateLimited,
+    stageError,
+    networkError,
+    hang,
+    hangBody,
+    delay,
+    ...captures
+  } = testing;
   const exported = Object.entries(captures);
 
   it("exports the documented captures, all non-empty", () => {
     expect(typeof createRecordingFetch).toBe("function");
+    expect(typeof createVirtualClock).toBe("function");
+    for (const helper of [
+      createFakeTrendyol,
+      jsonResponse,
+      status,
+      rateLimited,
+      stageError,
+      networkError,
+      hang,
+      hangBody,
+      delay,
+    ]) {
+      expect(typeof helper).toBe("function");
+    }
     expect(Object.keys(captures).sort()).toEqual([
       "batchResultCaptures",
       "buyboxCaptures",
@@ -78,6 +106,20 @@ describe("@artisanxl/trendyol-api/testing", () => {
     scan(capture, name, findings);
     expect(findings).toEqual([]);
   });
+
+  // The fake Trendyol serves (and so ships) every capture it routes, not only the exported ones. A
+  // category's `displayName` is public catalogue text (for example "Saat"), not a person's name.
+  it.each(Object.entries(CAPTURE_SOURCES))(
+    "the fake's %s captures contain no personal data",
+    (route, sources) => {
+      const findings: Finding[] = [];
+      scan(sources, route, findings);
+      const isCategoryName = (f: Finding) =>
+        route === "GET /product/categories/{categoryId}/attributes" &&
+        /^[^.]*\[\d+\]\.pages\[\d+\]\.displayName$/.test(f.path.slice(route.length));
+      expect(findings.filter((f) => !isCategoryName(f))).toEqual([]);
+    },
+  );
 
   it("the guard itself catches personal data", () => {
     const findings: Finding[] = [];

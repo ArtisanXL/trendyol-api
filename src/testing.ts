@@ -6,120 +6,98 @@
 // capture that stops matching the schemas fails typecheck. Run them through `TrendyolClient` (inject a fake
 // `fetch`) to get the parsed `Trendyol*` types. Shapes and values may change whenever the captures are refreshed.
 
-import type * as z from "zod/mini";
+import type { TrendyolBuyboxResponse } from "./product-write-schemas.ts";
 import {
-  batchResultCaptures as batchResultsRaw,
-  buyboxCapture as buyboxRaw,
-} from "../test/fixtures/live/batch-results.ts";
-import { cargoInvoiceItemPages as cargoInvoicesRaw } from "../test/fixtures/live/cargo-invoices.ts";
-import { claimItemAuditCaptures as claimItemAuditsRaw } from "../test/fixtures/live/claim-item-audits.ts";
-import { claimWindows as claimsRaw } from "../test/fixtures/live/claims.ts";
-import { commonLabelCaptures as commonLabelRaw } from "../test/fixtures/live/common-label.ts";
-import { financeWindows as financeRaw } from "../test/fixtures/live/finance.ts";
-import { financeByPaymentOrderPages as financeByPaymentOrderRaw } from "../test/fixtures/live/finance-by-payment-order.ts";
-import { orderStreamWindows as orderStreamRaw } from "../test/fixtures/live/orders-stream.ts";
-import { paymentOrderPages as paymentOrdersRaw } from "../test/fixtures/live/payment-orders.ts";
-import { stageTestOrderCaptures as stageTestOrdersRaw } from "../test/fixtures/live/stage-test-orders.ts";
-import type { TrendyolClaimItemAudit as ClaimItemAuditSchema } from "./claim-extras-schemas.ts";
-import type {
-  TrendyolCargoInvoicePage,
-  TrendyolFinancialPage,
-  TrendyolPaymentOrderPage,
-} from "./finance-schemas.ts";
-import type { TrendyolClaimPage, TrendyolOrderStreamPage } from "./order-schemas.ts";
-import type { TrendyolCommonLabelResponse } from "./order-write-schemas.ts";
-import type { TrendyolBatchResult, TrendyolBuyboxResponse } from "./product-write-schemas.ts";
-import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+  batchResultCaptures as batchResults,
+  buyboxCapture as buybox,
+} from "./testing/captures/batch-results.ts";
+import { cargoInvoiceItemPages } from "./testing/captures/cargo-invoices.ts";
+import { claimItemAuditCaptures as claimItemAudits } from "./testing/captures/claim-item-audits.ts";
+import { claimWindows } from "./testing/captures/claims.ts";
+import { commonLabelCaptures as commonLabels } from "./testing/captures/common-label.ts";
+import { financeWindows } from "./testing/captures/finance.ts";
+import { financeByPaymentOrderPages } from "./testing/captures/finance-by-payment-order.ts";
+import { orderStreamWindows } from "./testing/captures/orders-stream.ts";
+import { paymentOrderPages } from "./testing/captures/payment-orders.ts";
+import { stageTestOrderCaptures as stageTestOrders } from "./testing/captures/stage-test-orders.ts";
+import type { CapturedPages, Wire } from "./testing/captures/types.ts";
 
-/** One captured request: its query parameters and the raw response pages it returned, in order. */
-export interface CapturedPages<Page> {
-  params: Record<string, number | string>;
-  pages: Page[];
-}
-
-/** Like {@link CapturedPages}, for captures keyed by a parent id (a payment order, a cargo invoice, a claim item). */
-export interface CapturedPagesFor<Page> {
-  parentId: number | string;
-  pages: Page[];
-}
-
-type FinancialPageWire = z.input<typeof TrendyolFinancialPage>;
-type PaymentOrderPageWire = z.input<typeof TrendyolPaymentOrderPage>;
-type CargoInvoicePageWire = z.input<typeof TrendyolCargoInvoicePage>;
-type OrderStreamPageWire = z.input<typeof TrendyolOrderStreamPage>;
-type ClaimPageWire = z.input<typeof TrendyolClaimPage>;
-type BatchResultWire = z.input<typeof TrendyolBatchResult>;
-type BuyboxWire = z.input<typeof TrendyolBuyboxResponse>;
-type TestOrderCreatedWire = z.input<typeof TrendyolTestOrderCreated>;
-
-/** A captured stage answer: the status code and the parsed JSON body (`null` for an empty body). */
-export interface StageCapture<Body> {
-  status: number;
-  body: Body;
-}
-interface StageErrorBody {
-  timestamp: number;
-  exception: string;
-  message: string;
-  errors: unknown[];
-}
-export interface StageTestOrderCaptures {
-  createTestOrder: StageCapture<TestOrderCreatedWire>;
-  updateTestOrderStatus: StageCapture<null>;
-  moveTestClaimToWaitingInAction: StageCapture<null>;
-  errors: {
-    missingSellerHeader: StageCapture<StageErrorBody>;
-    unknownPackage: StageCapture<StageErrorBody>;
-    unknownBarcode: StageCapture<StageErrorBody>;
-  };
-}
-type CommonLabelWire = z.input<typeof TrendyolCommonLabelResponse>;
-type TrendyolClaimItemAuditWire = z.input<typeof ClaimItemAuditSchema>;
+export type { StageTestOrderCaptures } from "./testing/captures/stage-test-orders.ts";
+export type { CapturedPages, CapturedPagesFor, StageCapture } from "./testing/captures/types.ts";
+export {
+  createFakeTrendyol,
+  type FakeClientOptions,
+  type FakeHandler,
+  type FakeRequest,
+  type FakeRequestOutcome,
+  type FakeStep,
+  type FakeTrendyol,
+  type FakeTrendyolOptions,
+} from "./testing/fake-trendyol.ts";
+export {
+  type BodyReply,
+  type DelayReply,
+  delay,
+  type HangBodyReply,
+  type HangReply,
+  hang,
+  hangBody,
+  jsonResponse,
+  type NetworkErrorReply,
+  networkError,
+  type Reply,
+  type ReplyInit,
+  rateLimited,
+  stageError,
+  status,
+} from "./testing/replies.ts";
+export {
+  createVirtualClock,
+  type VirtualClock,
+  type VirtualClockOptions,
+} from "./testing/virtual-clock.ts";
 
 /** `settlements` (Sale, Return) and `otherfinancials` (Stoppage, DeductionInvoices, ...) windows, keyed by transaction type. */
-export const financeCaptures: Record<string, CapturedPages<FinancialPageWire>[]> = financeRaw;
+export const financeCaptures = financeWindows;
 
 /** Every financial row of one payment order, per `variant`. `parentId` is the payment order id. */
-export const financeByPaymentOrderCaptures: (CapturedPagesFor<FinancialPageWire> & {
-  variant: string;
-})[] = financeByPaymentOrderRaw;
+export const financeByPaymentOrderCaptures = financeByPaymentOrderPages;
 
 /** Order stream windows (shipment packages). */
-export const orderStreamCaptures: CapturedPages<OrderStreamPageWire>[] = orderStreamRaw;
+export const orderStreamCaptures = orderStreamWindows;
 
 /** Claim windows. Empty windows keep their `content: null`. */
-export const claimCaptures: CapturedPages<ClaimPageWire>[] = claimsRaw;
+export const claimCaptures = claimWindows;
 
 /** Cargo invoice items, one capture per invoice serial number (`parentId`). */
-export const cargoInvoiceCaptures: CapturedPagesFor<CargoInvoicePageWire>[] = cargoInvoicesRaw;
+export const cargoInvoiceCaptures = cargoInvoiceItemPages;
 
 /** The paid payment orders listing. */
-export const paymentOrderCaptures: CapturedPages<PaymentOrderPageWire>[] = paymentOrdersRaw;
+export const paymentOrderCaptures = paymentOrderPages;
 
 /** Claim item audit trails, one capture per claim item (`parentId`); pages are bare arrays. */
-export const claimItemAuditCaptures: CapturedPagesFor<TrendyolClaimItemAuditWire[]>[] =
-  claimItemAuditsRaw;
+export const claimItemAuditCaptures = claimItemAudits;
 
 /**
  * Stage `getBatchRequestResult` polls, one capture per batch (`parentId` is the batch id). `pages` are the
  * successive polls of that batch in order, from "just accepted" (empty `items`) to the final state. Stage
  * sends no top-level `status`, and the result items are not in request order.
  */
-export const batchResultCaptures: CapturedPagesFor<BatchResultWire>[] = batchResultsRaw;
+export const batchResultCaptures = batchResults;
 
 /** Stage `getBuyboxInformation` answer. `params.barcodes` is the comma-joined request. */
-export const buyboxCaptures: CapturedPages<BuyboxWire>[] = [
-  { params: { barcodes: "BC-0001,BC-0002" }, pages: [buyboxRaw] },
+export const buyboxCaptures: CapturedPages<Wire<typeof TrendyolBuyboxResponse>>[] = [
+  { params: { barcodes: "BC-0001,BC-0002" }, pages: [buybox] },
 ];
 
 /**
  * Stage answers of the test-order endpoints (`/stage` entry): status codes and bodies of the happy paths
  * (`createTestOrder`, the two empty-bodied PUTs) and of the errors stage was seen to send.
  */
-export const stageTestOrderCaptures: StageTestOrderCaptures = stageTestOrdersRaw;
+export const stageTestOrderCaptures = stageTestOrders;
 
 /** Stage `getCommonLabel` answer, one capture per cargo tracking number (`parentId`). `label` is a ZPL string on stage (2026-12-07). */
-export const commonLabelCaptures: CapturedPagesFor<CommonLabelWire>[] = commonLabelRaw;
+export const commonLabelCaptures = commonLabels;
 
 /** One request seen by {@link createRecordingFetch}. Header names are lower-cased. */
 export interface RecordedRequest {

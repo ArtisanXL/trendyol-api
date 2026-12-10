@@ -1,7 +1,11 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const SRC = new URL("../src/", import.meta.url);
+const TEST = new URL("./", import.meta.url);
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /**
  * The rule (ADR-0003, #45): a schema is applied in one place, the endpoint executor in `client.ts`, so a
@@ -48,6 +52,66 @@ function stripNonCode(source: string): string {
   return out;
 }
 
+/**
+ * Module specifiers a file imports or re-exports: `import ... from "x"`, `import "x"`, `export ... from "x"`
+ * and `import("x")`, type-only ones included. Comments are ignored, and so is anything that only looks like an
+ * import inside a string: each literal is swapped for an index token before matching.
+ */
+function importSpecifiers(source: string): string[] {
+  const literals: string[] = [];
+  let code = "";
+  let i = 0;
+  while (i < source.length) {
+    const c = source[i] as string;
+    const next = source[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") i++;
+    } else if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? source.length : end + 2;
+    } else if (c === '"' || c === "'" || c === "`") {
+      let literal = "";
+      i++;
+      while (i < source.length && source[i] !== c) {
+        if (source[i] === "\\") literal += source[i++];
+        literal += source[i++];
+      }
+      i++;
+      code += `"${literals.length}"`;
+      literals.push(literal);
+    } else {
+      code += c;
+      i++;
+    }
+  }
+  const IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*"(\d+)"/g;
+  return [...code.matchAll(IMPORT)].map((match) => literals[Number(match[1])] as string);
+}
+
+/** The file a relative specifier points at, as an absolute path; `undefined` for a package import. */
+function resolveImport(fromFile: string, specifier: string): string | undefined {
+  if (!specifier.startsWith(".")) return undefined;
+  const base = resolve(dirname(fromFile), specifier);
+  const candidates = [base, `${base}.ts`, join(base, "index.ts")];
+  return candidates.find((file) => statSync(file, { throwIfNoEntry: false })?.isFile()) ?? base;
+}
+
+/** Every file reachable from `entry` by following relative imports, `entry` included. */
+function reachableFrom(entry: string, readSource: (file: string) => string): Set<string> {
+  const seen = new Set<string>();
+  const pending = [entry];
+  while (pending.length > 0) {
+    const file = pending.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of importSpecifiers(readSource(file))) {
+      const target = resolveImport(file, specifier);
+      if (target !== undefined && !seen.has(target)) pending.push(target);
+    }
+  }
+  return seen;
+}
+
 /** Schema-style parse calls in `source`, with `JSON.parse(` excluded. */
 function schemaCalls(source: string): string[] {
   const code = stripNonCode(source);
@@ -63,6 +127,44 @@ const sourceFiles = (readdirSync(SRC, { recursive: true }) as string[])
   .map((name) => name.replaceAll("\\", "/"))
   .filter((name) => /\.m?ts$/.test(name));
 const read = (name: string) => readFileSync(new URL(name, SRC), "utf8");
+const srcPath = (name: string) => fileURLToPath(new URL(name, SRC));
+const readAbsolute = (file: string) => readFileSync(file, "utf8");
+
+/**
+ * The test hygiene rule (ADR-0011, #71): tests reach Trendyol only through the fake Trendyol and its virtual
+ * clock. No `test/*.test.ts` file may call `setTimeout(` or `AbortSignal.timeout` (a wait on the wall clock),
+ * script a hand-written queue fake (`queue.shift`) or pass an inline `fetch: async` fake. Comments and string
+ * contents are ignored.
+ *
+ * Exempt: the fake's own tests, which exercise the fake and its clock from the outside. Any other exemption
+ * goes on `HYGIENE_ALLOWED` as `file -> reason`; the goal is an empty list.
+ */
+const FAKE_OWN_TESTS = new Set([
+  "fake-trendyol.test.ts",
+  "fake-trendyol-coverage.test.ts",
+  "virtual-clock.test.ts",
+]);
+const HYGIENE_ALLOWED = new Map<string, string>();
+
+const HYGIENE_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  ["setTimeout(", /\bsetTimeout\s*\(/],
+  ["AbortSignal.timeout", /\bAbortSignal\s*\.\s*timeout\b/],
+  ["queue.shift", /\bqueue\s*\.\s*shift\b/],
+  ["fetch: async", /\bfetch\s*:\s*async\b/],
+];
+
+/** The hygiene patterns `source` uses, once each, in pattern order. */
+function hygieneViolations(source: string): string[] {
+  const code = stripNonCode(source);
+  return HYGIENE_PATTERNS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name);
+}
+
+const testFiles = readdirSync(TEST).filter((name) => name.endsWith(".test.ts"));
+
+/** Test-only source: the `./testing` entry and the live captures it serves. Never shipped in the main or stage bundle. */
+const TESTING_ONLY = [srcPath("testing.ts"), srcPath("testing/")];
+const isTestingOnly = (file: string) =>
+  TESTING_ONLY.some((path) => file === path || file.startsWith(path));
 
 describe("detector", () => {
   it("flags a schema parse call and ignores comments, strings and JSON.parse", () => {
@@ -71,6 +173,60 @@ describe("detector", () => {
     expect(schemaCalls("// schema.parse(x)\n/* a.safeParse(y) */")).toEqual([]);
     expect(schemaCalls('const s = "schema.parse(x)"; const t = `a.safeParse(y)`;')).toEqual([]);
     expect(schemaCalls("const v = JSON.parse(text);")).toEqual([]);
+  });
+
+  it("finds imports, re-exports and dynamic imports and ignores comments and strings", () => {
+    const source = [
+      'import { a } from "./a.ts";',
+      "import type { B } from './b.ts';",
+      'import "./side-effect.ts";',
+      'export {\n  c,\n} from "./c.ts";',
+      'export * from "./d.ts";',
+      'const e = await import("./e.ts");',
+      '// import { x } from "./commented.ts";',
+      '/* export * from "./blocked.ts"; */',
+      "const s = \"import { y } from './in-string.ts'\";",
+      'import * as z from "zod/mini";',
+    ].join("\n");
+    expect(importSpecifiers(source)).toEqual([
+      "./a.ts",
+      "./b.ts",
+      "./side-effect.ts",
+      "./c.ts",
+      "./d.ts",
+      "./e.ts",
+      "zod/mini",
+    ]);
+  });
+
+  it("follows imports transitively and skips package imports", () => {
+    const files: Record<string, string> = {
+      "/p/entry.ts": 'import { a } from "./a.ts";\nimport * as z from "zod/mini";',
+      "/p/a.ts": 'export * from "./deep/b.ts";',
+      "/p/deep/b.ts": 'import { c } from "../c.ts";',
+      "/p/c.ts": 'export const c = 1; // from "./not-followed.ts"',
+    };
+    const reached = reachableFrom("/p/entry.ts", (file) => files[file] ?? "");
+    expect([...reached].sort()).toEqual(["/p/a.ts", "/p/c.ts", "/p/deep/b.ts", "/p/entry.ts"]);
+  });
+});
+
+describe("test hygiene detector", () => {
+  it("flags wall-clock waits, queue fakes and inline fetch fakes", () => {
+    expect(hygieneViolations("setTimeout(done, 10);")).toEqual(["setTimeout("]);
+    expect(hygieneViolations("const s = AbortSignal.timeout(5);")).toEqual(["AbortSignal.timeout"]);
+    expect(hygieneViolations("const next = queue.shift();")).toEqual(["queue.shift"]);
+    expect(hygieneViolations("new C({ fetch: async () => r });")).toEqual(["fetch: async"]);
+    expect(hygieneViolations("new C({ fetch:async (i) => r });")).toEqual(["fetch: async"]);
+  });
+
+  it("ignores comments, strings and look-alike names", () => {
+    expect(hygieneViolations("// setTimeout(x)\n/* queue.shift() */")).toEqual([]);
+    expect(
+      hygieneViolations('const s = "AbortSignal.timeout(1)"; const t = `fetch: async`;'),
+    ).toEqual([]);
+    expect(hygieneViolations("realSetTimeout(fn); steps.shift(); clock.timeout(5);")).toEqual([]);
+    expect(hygieneViolations("new C({ ...fake.clientOptions(), fetch: fake.fetch });")).toEqual([]);
   });
 });
 
@@ -107,4 +263,51 @@ describe("architecture", () => {
     const body = block.slice(0, block.indexOf("\n}\n"));
     expect(body).not.toMatch(/pacingKey|minIntervalMs/);
   });
+
+  it("keeps wall-clock waits and hand-written fetch fakes out of the tests", () => {
+    expect(testFiles).toContain("client.test.ts");
+    const offenders = testFiles
+      .filter((name) => !FAKE_OWN_TESTS.has(name) && !HYGIENE_ALLOWED.has(name))
+      .flatMap((name) =>
+        hygieneViolations(readFileSync(new URL(name, TEST), "utf8")).map(
+          (hit) => `${name}: ${hit}`,
+        ),
+      );
+    expect(offenders).toEqual([]);
+  });
+
+  it("never imports the test tree from src", () => {
+    const testDir = join(ROOT, "test") + sep;
+    const offenders = sourceFiles.flatMap((name) =>
+      importSpecifiers(read(name))
+        .filter((specifier) => resolveImport(srcPath(name), specifier)?.startsWith(testDir))
+        .map((specifier) => `${name} -> ${specifier}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("keeps the fake Trendyol's route table independent of the endpoint declarations", () => {
+    // ADR-0011: a route table derived from the declarations would agree with them by construction. The fake
+    // may reach neither `endpoint.ts` nor any module that declares an endpoint (which includes `client.ts`).
+    const reached = [...reachableFrom(srcPath("testing/fake-trendyol.ts"), readAbsolute)];
+    expect(reached).toContain(srcPath("testing/fake-routes.ts"));
+    const declaring = reached
+      .filter(
+        (file) =>
+          file === srcPath("endpoint.ts") ||
+          /\bdefineEndpoint\(/.test(stripNonCode(readAbsolute(file))),
+      )
+      .map((file) => relative(ROOT, file));
+    expect(declaring).toEqual([]);
+  });
+
+  it.each(["index.ts", "stage.ts"])(
+    "keeps the captures and the testing entry out of everything %s reaches",
+    (entry) => {
+      const reached = [...reachableFrom(srcPath(entry), readAbsolute)];
+      expect(reached).toContain(srcPath("client.ts"));
+      const leaks = reached.filter(isTestingOnly).map((file) => relative(ROOT, file));
+      expect(leaks).toEqual([]);
+    },
+  );
 });

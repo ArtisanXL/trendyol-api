@@ -207,14 +207,14 @@ Stage observations for the create and update writes (2026-12-03, one barcode or 
 - `getUpdateAudits`: `page` is 1-based in the answer (a request for page 0 answered `page: 1`), `contentId` is a number, `requestDate` and `completedDate` are ISO-8601 strings, update entries also carry `changedTitle` and `existingTitle` (not modelled). The `status=SUCCESS` filter works (empty `content` when nothing matches). A content update on an approved stage product ended `FAIL` / `LISTING_NOT_SALEABLE` ("Product Not Found") in the audit while the batch itself said `SUCCESS`, so a stage content update cannot be seen to take effect.
 - Not verified on stage: `locationBasedDelivery` values, the `channels` and `cargoProviders` guide fields. The 1000-item cap and real attribute values were checked on 2026-12-07 (see [Stage verification (2026-12-07)](#stage-verification-2026-12-07)).
 
-Stage observations for stock and price, batch results and buybox (2026-12-03, fixtures in `test/fixtures/live/batch-results.ts`, exported as `batchResultCaptures` and `buyboxCaptures`):
+Stage observations for stock and price, batch results and buybox (2026-12-03, captures in `src/testing/captures/batch-results.ts`, exported as `batchResultCaptures` and `buyboxCaptures`):
 
 - `updatePriceAndInventory` answered 200 `{ batchRequestId }`. Polling the batch gave, in order: an answer with `items: []` and every other field null, then `items: []` with `itemCount` and `batchRequestType: ProductInventoryUpdate` set, then the items. These batches carry no top-level `status` at all, so `waitForBatch` treats one as done once it lists `itemCount` items none of which is `IN_PROGRESS`. Items come back in a different order than sent, and `requestItem` echoes `{ updateRequestDate, quantity, salePrice, barcode, listPrice }` with unsent prices as null.
 - An unknown barcode fails its item with a Turkish "product not found" text (`failedItemCount` 1) while the other items succeed; the call itself is a success.
 - The identical-request-within-15-minutes rule and the 30-per-minute price cap were not exercised.
 - `getBuyboxInformation` answered `{ buyboxInfo: [{ barcode, buyboxPrice, buyboxOrder, hasMultipleSeller }] }` for two barcodes of one product.
 
-Stage observations for the housekeeping writes (2026-12-03, STAGE only, fixtures in `test/fixtures/live/product-housekeeping.ts`):
+Stage observations for the housekeeping writes (2026-12-03, STAGE only, captures in `src/testing/captures/product-housekeeping.ts`):
 
 - `archiveProducts` answered 200 `{ batchRequestId }`; the batch (`batchRequestType: ProductArchiveUpdate`) finished within seconds, `requestItem` echoes `{ archived, supplierId, barcode }`. `getBase` and the approved listing showed `archived` flip, but a read right after the batch could still show the old value (a few seconds of lag). An unknown barcode fails the item with a Turkish "product not found" text. Empty `items` answers 400 `batchRequest.items.empty`; a missing `archived` answers 400 `archived must be a boolean value`.
 - `unlockProducts` answered 200 `{ batchRequestId }` (`ProductUnlockUpdate`, echo `{ barcode }`). Unlocking a product that was not locked failed the item with "Kural bulunamadı." (rule not found). The success path is not verified (2026-12-07: a locked product of ours did exist, but its unlock batch never left `IN_PROGRESS`). Empty `items` answers 400.
@@ -282,7 +282,7 @@ Checked on stage on 2026-12-03 through the client (issue #18). Stage is not prod
 
 ## Stage verification (2026-12-07)
 
-Probes of issues #37 (products), #38 (orders) and #39 (claims) against STAGE only, through the client. Stage is not production, and its behaviour moved between 2026-12-03 and 2026-12-07 (invoice 409/400, ZPL labels, unknown-line 404), so read these as dated hints. Error bodies are kept in `test/fixtures/live/stage-findings-2026-12-07.ts`. None of the server rules below is a documented limit, so none is enforced locally (ADR-0003). Which methods still carry `@experimental` after this round is in ADR-0008.
+Probes of issues #37 (products), #38 (orders) and #39 (claims) against STAGE only, through the client. Stage is not production, and its behaviour moved between 2026-12-03 and 2026-12-07 (invoice 409/400, ZPL labels, unknown-line 404), so read these as dated hints. Error bodies are kept in `src/testing/captures/stage-errors.ts`. None of the server rules below is a documented limit, so none is enforced locally (ADR-0003). Which methods still carry `@experimental` after this round is in ADR-0008.
 
 ### Orders (#38)
 

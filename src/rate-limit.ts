@@ -40,15 +40,23 @@ export interface PacingWindow {
 export class Pacer {
   readonly #windows = new Map<string, Window>();
   readonly #now: () => number;
-  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 
-  constructor(now: () => number, sleep: (ms: number) => Promise<void>) {
+  constructor(now: () => number, sleep: (ms: number, signal?: AbortSignal) => Promise<void>) {
     this.#now = now;
     this.#sleep = sleep;
   }
 
-  /** Waits until the key's sliding window has room and `minIntervalMs` has passed since its last call. */
-  async acquire(key: string, rateLimit: RateLimit, minIntervalMs = 0): Promise<void> {
+  /**
+   * Waits until the key's sliding window has room and `minIntervalMs` has passed since its last call.
+   * Rejects with `signal.reason` as soon as `signal` aborts, mid-wait included, without taking a slot.
+   */
+  async acquire(
+    key: string,
+    rateLimit: RateLimit,
+    minIntervalMs = 0,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let window = this.#windows.get(key);
     if (!window) {
       window = new Window();
@@ -61,7 +69,7 @@ export class Pacer {
         window.record(now);
         return;
       }
-      await this.#sleep(wait);
+      await this.#sleep(wait, signal);
     }
   }
 }
