@@ -3,7 +3,7 @@
 // points at the production host before any request can be built (ADR-0001, ADR-0009).
 
 import { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
+import { callEndpoint, type WriteOptions } from "./endpoint.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
   boolean,
@@ -18,8 +18,8 @@ import {
   stringMap,
   text,
 } from "./input.ts";
-import { ENDPOINT_PACING } from "./rate-limit.ts";
-import { TrendyolTestOrderCreated } from "./stage-schemas.ts";
+import { STAGE_ENDPOINTS } from "./stage-endpoints.ts";
+import type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
 export type { TrendyolTestOrderCreated } from "./stage-schemas.ts";
 
@@ -180,36 +180,6 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
   };
 }
 
-// Stage-only endpoints: Trendyol documents no service group, so the per-endpoint window is intentional.
-// Stage wants the seller id again in a `sellerID` header.
-const sellerIdHeader = ({ sellerId }: { sellerId: string }) => ({ sellerID: sellerId });
-
-const CREATE_TEST_ORDER = defineEndpoint({
-  method: "POST",
-  path: "test/order/orders/core",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  headers: sellerIdHeader,
-  response: json(TrendyolTestOrderCreated),
-});
-const UPDATE_TEST_ORDER_STATUS = defineEndpoint({
-  method: "PUT",
-  path: "test/order/sellers/{sellerId}/shipment-packages/{packageId}/status",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  numeric: ["packageId"],
-  headers: sellerIdHeader,
-  response: noBody,
-});
-const MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION = defineEndpoint({
-  method: "PUT",
-  path: "test/order/sellers/{sellerId}/claims/waiting-in-action",
-  kind: "write",
-  pacing: ENDPOINT_PACING,
-  headers: sellerIdHeader,
-  response: noBody,
-});
-
 const statusRule = object({
   status: oneOf(TEST_ORDER_STATUSES),
   lines: list(object({ lineId: looseId, quantity: positiveId }), { min: 1 }),
@@ -224,7 +194,7 @@ function statusBody(input: UpdateTestOrderStatusInput) {
 /**
  * Test-order endpoints of Trendyol's stage environment. Construct it with a client whose `baseUrl` is the
  * stage host (or a forwarder to it); the constructor throws `TrendyolConfigError` for the production host.
- * @experimental Stage-checked on 2026-12-03 (see the README); stays experimental (ADR-0008).
+ * All three calls worked on stage on 2026-12-03 and served as fixtures in every later probe (ADR-0008).
  */
 export class StageApi {
   readonly #client: TrendyolClient;
@@ -247,14 +217,13 @@ export class StageApi {
    * Creates a test order for the client's seller (the `sellerID` header and `seller.sellerId` are both the
    * client's seller id). Resolves with the order number; read the order's packages from the order stream.
    * Not retried on 5xx or network errors: check `outcomeUnknown` before repeating, or you create a second order.
-   * @experimental
    */
   async createTestOrder(
     input: CreateTestOrderInput,
     options: WriteOptions = {},
   ): Promise<TrendyolTestOrderCreated> {
     const body = createTestOrderBody(input, this.#client.sellerId);
-    return callEndpoint(this.#client, CREATE_TEST_ORDER, { body }, options);
+    return callEndpoint(this.#client, STAGE_ENDPOINTS.createTestOrder, { body }, options);
   }
 
   /**
@@ -262,7 +231,6 @@ export class StageApi {
    * Trendyol documents "forward only", but stage accepted skipped, repeated and backward moves too. A package
    * created a moment ago can answer 404 for a few seconds; retry. `Returned` opens a claim that stage accepts
    * on its own within seconds, so it never rests in `WaitingInAction` (see {@link moveTestClaimToWaitingInAction}).
-   * @experimental
    */
   async updateTestOrderStatus(
     packageId: string | number,
@@ -273,7 +241,7 @@ export class StageApi {
     const body = statusBody(input);
     await callEndpoint(
       this.#client,
-      UPDATE_TEST_ORDER_STATUS,
+      STAGE_ENDPOINTS.updateTestOrderStatus,
       { params: { packageId: packageIdNumber }, body },
       options,
     );
@@ -284,7 +252,6 @@ export class StageApi {
    * `orderShipmentPackageId` from `getClaims`; it is NOT the order package's own `shipmentPackageId` (that
    * answers 404). Works on a claim made with `createClaim` on a `Delivered` test package; the claim a `Returned`
    * status opens is already accepted by the time it can be listed.
-   * @experimental
    */
   async moveTestClaimToWaitingInAction(
     shipmentPackageId: string | number,
@@ -293,7 +260,7 @@ export class StageApi {
     const packageNumber = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
     await callEndpoint(
       this.#client,
-      MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION,
+      STAGE_ENDPOINTS.updateTestClaimToWaitingInAction,
       { body: { shipmentPackageId: packageNumber } },
       options,
     );

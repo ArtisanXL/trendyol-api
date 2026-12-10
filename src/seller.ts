@@ -10,20 +10,23 @@ const ADDRESSES_STOREFRONT: HeaderLimit = {
   expectation: "two uppercase letters, like TR",
 };
 
-const GET_ADDRESSES = defineEndpoint({
-  method: "GET",
-  path: "sellers/{sellerId}/addresses",
-  kind: "read",
-  // Trendyol documents no service group for this read: the per-endpoint window is intentional.
-  pacing: ENDPOINT_PACING,
-  // An empty or `null` body (no addresses) reads as an empty result, not as a malformed response.
-  response: json(
-    z.pipe(
-      z.transform((payload) => payload ?? undefined),
-      z.prefault(TrendyolSellerAddresses, {}),
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
+export const SELLER_ENDPOINTS = {
+  getSuppliersAddresses: defineEndpoint({
+    method: "GET",
+    path: "sellers/{sellerId}/addresses",
+    kind: "read",
+    // Trendyol documents no service group for this read: the per-endpoint window is intentional.
+    pacing: ENDPOINT_PACING,
+    // An empty or `null` body (no addresses) reads as an empty result, not as a malformed response.
+    response: json(
+      z.pipe(
+        z.transform((payload) => payload ?? undefined),
+        z.prefault(TrendyolSellerAddresses, {}),
+      ),
     ),
-  ),
-});
+  }),
+} as const;
 
 export interface SellerAddressesOptions {
   /** Two-letter country code of the storefront, for example `TR` (the default) or `AZ`. */
@@ -44,7 +47,7 @@ export class SellerApi {
       { storefrontCode: options.storefrontCode },
       ADDRESSES_STOREFRONT,
     );
-    return callEndpoint(this.#client, GET_ADDRESSES, { headers });
+    return callEndpoint(this.#client, SELLER_ENDPOINTS.getSuppliersAddresses, { headers });
   }
 
   /**

@@ -12,8 +12,7 @@ dependency, ESM only.
 > reads of products, order packages, claims, finance records, customer questions, catalog and seller
 > reference data are in place. Write methods for products, orders, invoices, claims, questions and
 > webhooks exist. They were written from Trendyol's docs and run against stage (2026-12-03 and 2026-12-07);
-> the methods whose success path stage has not shown yet keep `@experimental`, and ADR-0008 lists which ones
-> and why (issues #37, #38, #39). Stage-only test-order endpoints live in a separate `/stage` entry. Anything else can be
+> some are still experimental (see "Writing data"). Stage-only test-order endpoints live in a separate `/stage` entry. Anything else can be
 > called with `client.request()`. Minor versions may contain breaking changes before 1.0.
 
 ## Install
@@ -356,17 +355,18 @@ Trendyol ignores brand sizes below 1000 and answers `brands: null` past the end.
 
 ## Writing data
 
-Write methods carry `@experimental` until a success path was seen on stage (ADR-0008). Each was written from Trendyol's docs
-and run against stage on 2026-12-03 and 2026-12-07 (`docs/endpoints.md`); the tag is gone where stage showed a success.
-Some methods keep it (for example `unlockProducts`, `updateContentBulk`, `getUpdateAudits`, `updateLaborCosts`,
-`processAlternativeDelivery`, `createClaimIssue`, webhooks and the stage test-order helpers); ADR-0008 lists them and
-why (#37 products, #38 orders, #39 claims). Input is validated before anything is sent, errors name the field or index and never
-a value, and every write takes `{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and
-retries".
+Each write method was written from Trendyol's docs and run against stage on 2026-12-03 and 2026-12-07
+(`docs/endpoints.md`). A method carries `@experimental` while an operation it sends has not been seen to succeed on
+stage with every documented parameter set, or its effect was never observed (ADR-0008). The
+[verification state table](docs/endpoints.md#verification-state) is the live list: every operation, its library
+method, its state and, for an experimental one, the reason and the issue that tracks it.
 
-### Stock and price updates, batch results, buybox (`@experimental`)
+Input is validated before anything is sent, errors name the field or index and never a value, and every write takes
+`{ signal, retry }`. The retry and `outcomeUnknown` rules are in "Rate limits and retries".
 
-These methods ran against stage on 2026-12-03 (`docs/endpoints.md`) and are still `@experimental` (ADR-0008).
+### Stock and price updates, batch results, buybox
+
+These methods ran against stage on 2026-12-03 (`docs/endpoints.md`).
 Input is validated before anything is sent: the documented limits, plus one local rule of ours, `quantity` must be
 a whole number. Prices are sent as given; Trendyol states no order between `listPrice` and `salePrice`.
 
@@ -397,9 +397,6 @@ back before sending again. Trendyol rejects an identical stock/price request rep
 15 minutes and caps price changes at 30 per minute per barcode (reported as item failures).
 
 ### Product create and update
-
-`createProducts` and `updateVariantBulk` dropped `@experimental` on 2026-12-07; the other methods here keep it
-(`updateContentBulk` and `getUpdateAudits` have open items, ADR-0008).
 
 Five asynchronous writes and one read, all validated before sending (1000 items per request, `barcode` <= 40,
 `title` <= 100, at most 8 `images`, and the other documented length caps; an error names the item index, never
@@ -478,18 +475,14 @@ const { brandId } = await client.products.createBrand(
 What stage showed (details in `docs/endpoints.md`): archive and delete worked and were read back; an approved
 product is deleted only after it was archived (2026-12-07; on 2026-12-03 a 150 s wait was not enough);
 `unlockProducts` still has no verified success path (2026-12-07: the unlock batch of a real locked product
-stays `IN_PROGRESS`), so it keeps `@experimental`; the other housekeeping writes dropped the tag on
-2026-12-07 (`archiveProducts`, `deleteProducts`, `createBrand`).
+stays `IN_PROGRESS`).
 `createBrand` needs an image part with an image content type and a file extension, which the client sets from
 the bytes. Read-backs of archive state lag by seconds.
 
 ### Order fulfilment writes, invoices and common label
 
 Stage-checked on 2026-12-03 and 2026-12-07 (see `docs/endpoints.md`). `updateLaborCosts` only ever saw refusals
-(#38), so it keeps `@experimental`, as do the status, cancel, box-info, warehouse and delivered-by-service writes
-and `deleteInvoiceLink` / `uploadInvoiceFile`; `sendInvoiceLink`, `changeCargoProvider`, `createCommonLabel` and
-`getCommonLabel` dropped the tag on 2026-12-07 (ADR-0008). Input is
-validated before anything is sent. Every write resolves with nothing on success and is never retried
+(#38). Input is validated before anything is sent. Every write resolves with nothing on success and is never retried
 after a 5xx or a network error (see "Rate limits and retries"), only after a 429.
 
 ```ts
@@ -534,9 +527,8 @@ the documented lists (`CARGO_PROVIDER_CODES`, `UNSUPPLIED_REASON_IDS` are sugges
 
 ### Package splits and alternative delivery
 
-Stage-checked on 2026-12-03 and 2026-12-07 (see `docs/endpoints.md`). The split and manual delivery/return methods
-dropped `@experimental` on 2026-12-07; `processAlternativeDelivery` keeps it because the digital-goods success path
-needs a package of the "Digital Goods" business unit that stage cannot make (ADR-0008). Input is validated before anything is sent; these methods also accept `retry: false`.
+Stage-checked on 2026-12-03 and 2026-12-07 (see `docs/endpoints.md`). The digital-goods path of
+`processAlternativeDelivery` needs a package of the "Digital Goods" business unit that stage cannot make. Input is validated before anything is sent; these methods also accept `retry: false`.
 
 ```ts
 // Splits create NEW packages on every call: never repeat one blindly. Only a 429 is retried. After ANY
@@ -572,8 +564,7 @@ of either path family is unchecked. Pass cargo tracking numbers as strings (digi
 ### Claim writes and customer questions
 
 Written from Trendyol's docs and checked against stage on 2026-12-03 and 2026-12-07 (details in
-`docs/endpoints.md`). `createClaim` and `approveClaimLineItems` dropped `@experimental` on 2026-12-07;
-`createClaimIssue` keeps it (reason 1651 is never accepted) and so do the question writes (ADR-0008). Question and claim text is customer content: the client never puts
+`docs/endpoints.md`). `createClaimIssue` was never accepted with reason 1651. Question and claim text is customer content: the client never puts
 your request text into an error message or URL, and drops `userName` / `customerId` of a question.
 `error.body` is Trendyol's raw response and may echo your input, so do not log it as is. Every write
 method takes `{ signal, retry }`; `retry: false` throws on the first 429 instead of resending.
@@ -624,10 +615,11 @@ answers 400 afterwards); the answer is reviewed before it is published.
 | `questions.getQuestionById`                   | `GET qna/.../questions/{id}`                   | none      | 1000 / min |
 | `questions.answerQuestion`                    | `POST qna/.../questions/{id}/answers`          | none      | 500 / min  |
 
-### Webhooks (`@experimental`)
+### Webhooks
 
-`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. The methods ran
-against stage on 2026-12-03 but stay `@experimental` (ADR-0008). The URL must be `https`: a syntactic
+`client.webhooks` lists, creates, updates, deletes, activates and deactivates webhooks. All six ran against
+stage on 2026-12-03. The effects of `list`, `create` and `update` were seen; `delete`,
+`activate` and `deactivate` answered 200, but their effect was never observed. The URL must be `https`: a syntactic
 convenience check (no whitespace or control characters, a host after `https://`), not a security boundary,
 and a `user:pass@` part passes it, so put credentials in the credential fields. Credentials are secrets:
 the client never puts them in its own error messages, and `list()` drops the callback URL and every
@@ -672,7 +664,7 @@ write methods take `{ signal, retry }`; `retry: false` disables the 429 retry. A
 a 5xx or network error: if the error has `outcomeUnknown`, `list()` before creating again.
 `seller.getWebhooks()` is deprecated: it is an alias of `webhooks.list()` and is removed in 0.5.0.
 
-## Stage test orders (`/stage`, `@experimental`)
+## Stage test orders (`/stage`)
 
 `@artisanxl/trendyol-api/stage` holds the endpoints that only exist on Trendyol's stage environment. They
 are not part of the main entry, and `new StageApi(client)` throws `TrendyolConfigError` when the client's
@@ -706,7 +698,7 @@ await stage.moveTestClaimToWaitingInAction(claim.orderShipmentPackageId);
 ```
 
 Checked against stage on 2026-12-03: all three calls work with the `sellerID` header (the status and
-waiting-in-action calls need it too). The claim a `Returned` status opens is accepted by stage within
+waiting-in-action calls need it too), and test orders made this way were the fixtures of every later probe. The claim a `Returned` status opens is accepted by stage within
 seconds and cannot be moved; make the claim with `createClaim` on a `Delivered` package instead.
 
 `createTestOrder` is not retried after a 5xx or a network error (a retry would create a second order).

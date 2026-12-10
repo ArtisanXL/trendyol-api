@@ -168,95 +168,6 @@ const batchWrite = <const P extends string>(
   pacing: "product-write" | "inventory-price-write",
 ) => defineEndpoint({ method, path, kind: "write", pacing, response: json(TrendyolBatchAccepted) });
 
-const UPDATE_PRICE_AND_INVENTORY = batchWrite(
-  "POST",
-  "inventory/sellers/{sellerId}/products/price-and-inventory",
-  "inventory-price-write",
-);
-const CREATE_PRODUCTS = batchWrite(
-  "POST",
-  "product/sellers/{sellerId}/v2/products",
-  "product-write",
-);
-const DELETE_PRODUCTS = batchWrite(
-  "DELETE",
-  "product/sellers/{sellerId}/products",
-  "product-write",
-);
-const ARCHIVE_PRODUCTS = batchWrite(
-  "PUT",
-  "product/sellers/{sellerId}/products/archive-state",
-  "product-write",
-);
-const UNLOCK_PRODUCTS = batchWrite(
-  "PUT",
-  "product/sellers/{sellerId}/products/unlock",
-  "product-write",
-);
-const UPDATE_UNAPPROVED = batchWrite(
-  "POST",
-  "product/sellers/{sellerId}/products/unapproved-bulk-update",
-  "product-write",
-);
-const UPDATE_CONTENT = batchWrite(
-  "POST",
-  "product/sellers/{sellerId}/products/content-bulk-update",
-  "product-write",
-);
-const UPDATE_VARIANT = batchWrite(
-  "POST",
-  "product/sellers/{sellerId}/products/variant-bulk-update",
-  "product-write",
-);
-const UPDATE_DELIVERY_INFO = batchWrite(
-  "POST",
-  "product/sellers/{sellerId}/products/delivery-info-bulk-update",
-  "product-write",
-);
-
-const CREATE_BRAND = defineEndpoint({
-  method: "POST",
-  path: "product/sellers/{sellerId}/brands",
-  kind: "write",
-  pacing: "product-write",
-  response: json(TrendyolCreatedBrand),
-});
-
-const GET_BASE = defineEndpoint({
-  method: "GET",
-  path: "product/sellers/{sellerId}/product/{barcode}",
-  kind: "read",
-  // Trendyol documents no service group for this read: the per-endpoint window is intentional.
-  pacing: ENDPOINT_PACING,
-  response: json(TrendyolProductBase),
-});
-
-const GET_UPDATE_AUDITS = defineEndpoint({
-  method: "GET",
-  path: "product/sellers/{sellerId}/products/{contentId}/update-audits",
-  kind: "read",
-  pacing: "product-read",
-  numeric: ["contentId"],
-  response: json(TrendyolUpdateAuditPage),
-});
-
-const GET_BATCH_REQUEST_RESULT = defineEndpoint({
-  method: "GET",
-  path: "product/sellers/{sellerId}/products/batch-requests/{batchRequestId}",
-  kind: "read",
-  pacing: "product-read",
-  response: json(TrendyolBatchResult),
-});
-
-const GET_BUYBOX_INFORMATION = defineEndpoint({
-  method: "POST",
-  path: "product/sellers/{sellerId}/products/buybox-information",
-  // A POST that only reads: a lost response never leaves a change behind, so `outcomeUnknown` stays false.
-  kind: "read",
-  pacing: "product-write",
-  response: json(TrendyolBuyboxResponse),
-});
-
 const listing = <const P extends string, Out>(path: P, schema: Parameters<typeof json<Out>>[0]) =>
   defineEndpoint({
     method: "GET",
@@ -268,15 +179,92 @@ const listing = <const P extends string, Out>(path: P, schema: Parameters<typeof
     paging: { maxSize: MAX_PAGE_SIZE, pageTokens: true },
   });
 
-const GET_APPROVED = listing("product/sellers/{sellerId}/products/approved", TrendyolContentPage);
-const GET_UNAPPROVED = listing(
-  "product/sellers/{sellerId}/products/unapproved",
-  TrendyolUnapprovedContentPage,
-);
-const GET_INVENTORY_AND_PRICE = listing(
-  "product/sellers/{sellerId}/products/approved/inventory-and-price",
-  TrendyolInventoryPage,
-);
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
+export const PRODUCT_ENDPOINTS = {
+  createProducts: batchWrite("POST", "product/sellers/{sellerId}/v2/products", "product-write"),
+  updateUnapprovedProducts: batchWrite(
+    "POST",
+    "product/sellers/{sellerId}/products/unapproved-bulk-update",
+    "product-write",
+  ),
+  updateContentBulk: batchWrite(
+    "POST",
+    "product/sellers/{sellerId}/products/content-bulk-update",
+    "product-write",
+  ),
+  updateVariantBulk: batchWrite(
+    "POST",
+    "product/sellers/{sellerId}/products/variant-bulk-update",
+    "product-write",
+  ),
+  updateDeliveryInfoBulk: batchWrite(
+    "POST",
+    "product/sellers/{sellerId}/products/delivery-info-bulk-update",
+    "product-write",
+  ),
+  deleteProducts: batchWrite("DELETE", "product/sellers/{sellerId}/products", "product-write"),
+  archiveProducts: batchWrite(
+    "PUT",
+    "product/sellers/{sellerId}/products/archive-state",
+    "product-write",
+  ),
+  unlockProducts: batchWrite("PUT", "product/sellers/{sellerId}/products/unlock", "product-write"),
+  updatePriceAndInventory: batchWrite(
+    "POST",
+    "inventory/sellers/{sellerId}/products/price-and-inventory",
+    "inventory-price-write",
+  ),
+  createBrand: defineEndpoint({
+    method: "POST",
+    path: "product/sellers/{sellerId}/brands",
+    kind: "write",
+    pacing: "product-write",
+    response: json(TrendyolCreatedBrand),
+  }),
+  getBuyboxInformation: defineEndpoint({
+    method: "POST",
+    path: "product/sellers/{sellerId}/products/buybox-information",
+    // A POST that only reads: a lost response never leaves a change behind, so `outcomeUnknown` stays false.
+    kind: "read",
+    pacing: "product-write",
+    response: json(TrendyolBuyboxResponse),
+  }),
+  getBatchRequestResult: defineEndpoint({
+    method: "GET",
+    path: "product/sellers/{sellerId}/products/batch-requests/{batchRequestId}",
+    kind: "read",
+    pacing: "product-read",
+    response: json(TrendyolBatchResult),
+  }),
+  getUpdateAudits: defineEndpoint({
+    method: "GET",
+    path: "product/sellers/{sellerId}/products/{contentId}/update-audits",
+    kind: "read",
+    pacing: "product-read",
+    numeric: ["contentId"],
+    response: json(TrendyolUpdateAuditPage),
+  }),
+  getProductBase: defineEndpoint({
+    method: "GET",
+    path: "product/sellers/{sellerId}/product/{barcode}",
+    kind: "read",
+    // Trendyol documents no service group for this read: the per-endpoint window is intentional.
+    pacing: ENDPOINT_PACING,
+    response: json(TrendyolProductBase),
+  }),
+  filterApprovedProducts: listing(
+    "product/sellers/{sellerId}/products/approved",
+    TrendyolContentPage,
+  ),
+  filterUnapprovedProducts: listing(
+    "product/sellers/{sellerId}/products/unapproved",
+    TrendyolUnapprovedContentPage,
+  ),
+  filterApprovedProductsInventoryAndPrice: listing(
+    "product/sellers/{sellerId}/products/approved/inventory-and-price",
+    TrendyolInventoryPage,
+  ),
+} as const;
 
 const barcodeRule = text();
 
@@ -322,15 +310,19 @@ export class ProductsApi {
 
   constructor(client: TrendyolClient) {
     this.#client = client;
-    this.#approved = pagedReads(client, GET_APPROVED, {});
-    this.#unapproved = pagedReads(client, GET_UNAPPROVED, {});
-    this.#inventoryAndPrice = pagedReads(client, GET_INVENTORY_AND_PRICE, {});
+    this.#approved = pagedReads(client, PRODUCT_ENDPOINTS.filterApprovedProducts, {});
+    this.#unapproved = pagedReads(client, PRODUCT_ENDPOINTS.filterUnapprovedProducts, {});
+    this.#inventoryAndPrice = pagedReads(
+      client,
+      PRODUCT_ENDPOINTS.filterApprovedProductsInventoryAndPrice,
+      {},
+    );
   }
 
   /** Basic approval state of one product, looked up by barcode. */
   async getBase(barcode: string): Promise<TrendyolProductBase> {
     parseInput(plainBarcode, barcode, "barcode");
-    return callEndpoint(this.#client, GET_BASE, { params: { barcode } });
+    return callEndpoint(this.#client, PRODUCT_ENDPOINTS.getProductBase, { params: { barcode } });
   }
 
   /**
@@ -347,7 +339,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      UPDATE_PRICE_AND_INVENTORY,
+      PRODUCT_ENDPOINTS.updatePriceAndInventory,
       { body: priceAndInventoryBody(items) },
       options,
     );
@@ -371,7 +363,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      CREATE_PRODUCTS,
+      PRODUCT_ENDPOINTS.createProducts,
       { body: createProductsBody(items) },
       options,
     );
@@ -399,7 +391,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      DELETE_PRODUCTS,
+      PRODUCT_ENDPOINTS.deleteProducts,
       { body: barcodeItemsBody(items, DELETE_PRODUCTS_MAX_ITEMS) },
       options,
     );
@@ -415,7 +407,12 @@ export class ProductsApi {
     items: readonly ArchiveItem[],
     options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
-    return callEndpoint(this.#client, ARCHIVE_PRODUCTS, { body: archiveBody(items) }, options);
+    return callEndpoint(
+      this.#client,
+      PRODUCT_ENDPOINTS.archiveProducts,
+      { body: archiveBody(items) },
+      options,
+    );
   }
 
   /**
@@ -435,7 +432,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      UNLOCK_PRODUCTS,
+      PRODUCT_ENDPOINTS.unlockProducts,
       { body: barcodeItemsBody(items, UNLOCK_PRODUCTS_MAX_ITEMS) },
       options,
     );
@@ -473,7 +470,7 @@ export class ProductsApi {
       const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
       form.append("images", blob, `image-${index + 1}.${kind.ext}`);
     }
-    return callEndpoint(this.#client, CREATE_BRAND, { form, headers }, options);
+    return callEndpoint(this.#client, PRODUCT_ENDPOINTS.createBrand, { form, headers }, options);
   }
 
   /**
@@ -489,7 +486,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      UPDATE_UNAPPROVED,
+      PRODUCT_ENDPOINTS.updateUnapprovedProducts,
       { body: updateUnapprovedBody(items) },
       options,
     );
@@ -510,7 +507,12 @@ export class ProductsApi {
     items: readonly UpdateContentItem[],
     options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
-    return callEndpoint(this.#client, UPDATE_CONTENT, { body: updateContentBody(items) }, options);
+    return callEndpoint(
+      this.#client,
+      PRODUCT_ENDPOINTS.updateContentBulk,
+      { body: updateContentBody(items) },
+      options,
+    );
   }
 
   /**
@@ -522,7 +524,12 @@ export class ProductsApi {
     items: readonly UpdateVariantItem[],
     options: WriteOptions = {},
   ): Promise<TrendyolBatchAccepted> {
-    return callEndpoint(this.#client, UPDATE_VARIANT, { body: updateVariantBody(items) }, options);
+    return callEndpoint(
+      this.#client,
+      PRODUCT_ENDPOINTS.updateVariantBulk,
+      { body: updateVariantBody(items) },
+      options,
+    );
   }
 
   /**
@@ -535,7 +542,7 @@ export class ProductsApi {
   ): Promise<TrendyolBatchAccepted> {
     return callEndpoint(
       this.#client,
-      UPDATE_DELIVERY_INFO,
+      PRODUCT_ENDPOINTS.updateDeliveryInfoBulk,
       { body: updateDeliveryInfoBody(items) },
       options,
     );
@@ -566,7 +573,7 @@ export class ProductsApi {
     const headers = storefrontHeaders({ storefrontCode, acceptLanguage });
     return callEndpoint(
       this.#client,
-      GET_UPDATE_AUDITS,
+      PRODUCT_ENDPOINTS.getUpdateAudits,
       { params: { contentId }, query: { page, size, status }, headers },
       signal ? { signal } : {},
     );
@@ -584,7 +591,7 @@ export class ProductsApi {
     const { signal } = options;
     return callEndpoint(
       this.#client,
-      GET_BATCH_REQUEST_RESULT,
+      PRODUCT_ENDPOINTS.getBatchRequestResult,
       { params: { batchRequestId } },
       signal ? { signal } : {},
     );
@@ -637,7 +644,7 @@ export class ProductsApi {
     parseInput(list(barcodeRule, { max: BUYBOX_MAX_BARCODES }), barcodes, "barcodes");
     const { buyboxInfo } = await callEndpoint(
       this.#client,
-      GET_BUYBOX_INFORMATION,
+      PRODUCT_ENDPOINTS.getBuyboxInformation,
       { body: { barcodes } },
       options,
     );

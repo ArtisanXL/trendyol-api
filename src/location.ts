@@ -26,26 +26,29 @@ const read = <const P extends string, Out>(path: P, schema: z.ZodMiniType<Out>) 
     response: json(schema),
   });
 
-const COUNTRIES = read("member/countries", TrendyolCountryList);
-const TR_CITIES = read("member/countries/domestic/TR/cities", TrendyolLocationList);
-const TR_DISTRICTS = read(
-  "member/countries/domestic/TR/cities/{cityCode}/districts",
-  TrendyolLocationList,
-);
-const TR_NEIGHBORHOODS = read(
-  "member/countries/domestic/TR/cities/{cityCode}/districts/{districtCode}/neighborhoods",
-  TrendyolNeighborhoodList,
-);
-const COUNTRY_CITIES = read("member/countries/{countryCode}/cities", TrendyolLocalizedLocationList);
-const COUNTRY_DISTRICTS = read(
-  "member/countries/{countryCode}/cities/{cityId}/districts",
-  TrendyolLocalizedLocationList,
-);
-const AZ_CITIES = read("member/countries/domestic/AZ/cities", TrendyolLocationList);
-const AZ_DISTRICTS = read(
-  "member/countries/domestic/AZ/cities/{cityCode}/districts",
-  TrendyolLocationList,
-);
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
+export const LOCATION_ENDPOINTS = {
+  getCountries: read("member/countries", TrendyolCountryList),
+  getTurkeyCities: read("member/countries/domestic/TR/cities", TrendyolLocationList),
+  getTurkeyDistricts: read(
+    "member/countries/domestic/TR/cities/{cityCode}/districts",
+    TrendyolLocationList,
+  ),
+  getTurkeyNeighborhoods: read(
+    "member/countries/domestic/TR/cities/{cityCode}/districts/{districtCode}/neighborhoods",
+    TrendyolNeighborhoodList,
+  ),
+  getCitiesByCountry: read("member/countries/{countryCode}/cities", TrendyolLocalizedLocationList),
+  getDistrictsByCity: read(
+    "member/countries/{countryCode}/cities/{cityId}/districts",
+    TrendyolLocalizedLocationList,
+  ),
+  getAzerbaijanCities: read("member/countries/domestic/AZ/cities", TrendyolLocationList),
+  getAzerbaijanDistricts: read(
+    "member/countries/domestic/AZ/cities/{cityCode}/districts",
+    TrendyolLocationList,
+  ),
+} as const;
 
 const countryCodeRule = pattern(COUNTRY_CODE_PATTERN, "two uppercase letters, like AE");
 
@@ -58,17 +61,19 @@ export class LocationApi {
   }
 
   async getCountries(): Promise<TrendyolCountry[]> {
-    return callEndpoint(this.#client, COUNTRIES, {});
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getCountries, {});
   }
 
   async getTurkeyCities(): Promise<TrendyolLocation[]> {
-    return callEndpoint(this.#client, TR_CITIES, {});
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyCities, {});
   }
 
   /** `cityCode` is the `id` of an entry from `getTurkeyCities`. */
   async getTurkeyDistricts(cityCode: number): Promise<TrendyolLocation[]> {
     parseInput(positiveId, cityCode, "cityCode");
-    return callEndpoint(this.#client, TR_DISTRICTS, { params: { cityCode } });
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyDistricts, {
+      params: { cityCode },
+    });
   }
 
   /** `cityCode` and `districtCode` are the `id`s of entries from the city and district reads. */
@@ -78,13 +83,17 @@ export class LocationApi {
   ): Promise<TrendyolNeighborhood[]> {
     parseInput(positiveId, cityCode, "cityCode");
     parseInput(positiveId, districtCode, "districtCode");
-    return callEndpoint(this.#client, TR_NEIGHBORHOODS, { params: { cityCode, districtCode } });
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getTurkeyNeighborhoods, {
+      params: { cityCode, districtCode },
+    });
   }
 
   /** Cities of a GULF or CEE country; `countryCode` is the `code` of an entry from `getCountries`. */
   async getCitiesByCountry(countryCode: string): Promise<TrendyolLocalizedLocation[]> {
     parseInput(countryCodeRule, countryCode, "countryCode");
-    return callEndpoint(this.#client, COUNTRY_CITIES, { params: { countryCode } });
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getCitiesByCountry, {
+      params: { countryCode },
+    });
   }
 
   async getDistrictsByCity(
@@ -93,15 +102,19 @@ export class LocationApi {
   ): Promise<TrendyolLocalizedLocation[]> {
     parseInput(countryCodeRule, countryCode, "countryCode");
     parseInput(positiveId, cityId, "cityId");
-    return callEndpoint(this.#client, COUNTRY_DISTRICTS, { params: { countryCode, cityId } });
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getDistrictsByCity, {
+      params: { countryCode, cityId },
+    });
   }
 
   async getAzerbaijanCities(): Promise<TrendyolLocation[]> {
-    return callEndpoint(this.#client, AZ_CITIES, {});
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getAzerbaijanCities, {});
   }
 
   async getAzerbaijanDistricts(cityCode: number): Promise<TrendyolLocation[]> {
     parseInput(positiveId, cityCode, "cityCode");
-    return callEndpoint(this.#client, AZ_DISTRICTS, { params: { cityCode } });
+    return callEndpoint(this.#client, LOCATION_ENDPOINTS.getAzerbaijanDistricts, {
+      params: { cityCode },
+    });
   }
 }

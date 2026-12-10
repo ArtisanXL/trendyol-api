@@ -54,27 +54,34 @@ export type WebhookUpdateInput = WebhookInput & {
   subscribedStatuses: readonly WebhookSubscribedStatus[];
 };
 
-// Our own group (no Trendyol limit is documented), shared by all six webhook calls.
-const LIST = defineEndpoint({
-  method: "GET",
-  path: "webhook/sellers/{sellerId}/webhooks",
-  kind: "read",
-  pacing: "webhooks",
-  response: json(TrendyolWebhookList),
-});
-const CREATE = defineEndpoint({
-  method: "POST",
-  path: "webhook/sellers/{sellerId}/webhooks",
-  kind: "write",
-  pacing: "webhooks",
-  response: json(TrendyolWebhookCreated),
-});
+// Pacing: our own `webhooks` group (no Trendyol limit is documented), shared by all six webhook calls below.
 const write = <const P extends string>(method: "PUT" | "DELETE", path: P) =>
   defineEndpoint({ method, path, kind: "write", pacing: "webhooks", response: noBody });
-const UPDATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}");
-const DELETE = write("DELETE", "webhook/sellers/{sellerId}/webhooks/{id}");
-const ACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/activate");
-const DEACTIVATE = write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/deactivate");
+
+/**
+ * All six share our own `webhooks` pacing group, as Trendyol documents no limit for them.
+ * @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts.
+ */
+export const WEBHOOK_ENDPOINTS = {
+  getWebhooks: defineEndpoint({
+    method: "GET",
+    path: "webhook/sellers/{sellerId}/webhooks",
+    kind: "read",
+    pacing: "webhooks",
+    response: json(TrendyolWebhookList),
+  }),
+  createWebhook: defineEndpoint({
+    method: "POST",
+    path: "webhook/sellers/{sellerId}/webhooks",
+    kind: "write",
+    pacing: "webhooks",
+    response: json(TrendyolWebhookCreated),
+  }),
+  updateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}"),
+  deleteWebhook: write("DELETE", "webhook/sellers/{sellerId}/webhooks/{id}"),
+  activateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/activate"),
+  deactivateWebhook: write("PUT", "webhook/sellers/{sellerId}/webhooks/{id}/deactivate"),
+} as const;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected on purpose
 const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f]/;
 const HTTPS_URL = /^https:\/\/[^/]/;
@@ -130,23 +137,22 @@ export class WebhooksApi {
 
   /**
    * The registered webhooks: id, dates, status, authentication type and subscribed statuses. The callback URL
-   * and every credential are dropped.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * and every credential are dropped. Stage-checked on 2026-12-03: created webhooks were listed back (ADR-0008).
    */
   async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
     const { signal } = options;
-    return callEndpoint(this.#client, LIST, {}, signal ? { signal } : {});
+    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.getWebhooks, {}, signal ? { signal } : {});
   }
 
   /**
    * Registers a webhook and resolves with its id. `BASIC_AUTHENTICATION` needs `username` and `password`,
    * `API_KEY` needs `apiKey`. Not retried on 5xx or network errors: check `outcomeUnknown` and `list()`
    * before creating again, or you may register it twice. `retry: false` disables the 429 retry.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * Stage-checked on 2026-12-03: answered 201 `{ id }` and the webhook was listed back (ADR-0008).
    */
   async create(input: WebhookInput, options: WriteOptions = {}): Promise<TrendyolWebhookCreated> {
     const body = webhookBody(input, "create");
-    return callEndpoint(this.#client, CREATE, { body }, options);
+    return callEndpoint(this.#client, WEBHOOK_ENDPOINTS.createWebhook, { body }, options);
   }
 
   /**
@@ -155,34 +161,49 @@ export class WebhooksApi {
    * ALL statuses, which would silently widen the subscription; pass `[]` to mean all on purpose. Credentials
    * may be left out: stage kept the stored `username`, but whether a stored password or apiKey is kept is
    * unverified (they cannot be read back), so resend them when in doubt.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * Stage-checked on 2026-12-03: the full-replacement effect was observed (ADR-0008).
    */
   async update(id: string, input: WebhookUpdateInput, options: WriteOptions = {}): Promise<void> {
     const body = webhookBody(input, "update");
-    await callEndpoint(this.#client, UPDATE, { params: { id }, body }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.updateWebhook,
+      { params: { id }, body },
+      options,
+    );
   }
 
   /**
    * Deletes a webhook. A webhook that does not exist is a `TrendyolApiError` with status 404.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
   async delete(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, DELETE, { params: { id } }, options);
+    await callEndpoint(this.#client, WEBHOOK_ENDPOINTS.deleteWebhook, { params: { id } }, options);
   }
 
   /**
    * Turns a webhook on (status `ACTIVE`). Activating an active one is a no-op.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
   async activate(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, ACTIVATE, { params: { id } }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.activateWebhook,
+      { params: { id } },
+      options,
+    );
   }
 
   /**
    * Turns a webhook off (status `PASSIVE`) without deleting it. Deactivating a passive one is a no-op.
-   * @experimental Run against stage on 2026-12-03; still experimental per ADR-0008.
+   * @experimental Stage answered 200 on 2026-12-03, but the effect was never observed (ADR-0008).
    */
   async deactivate(id: string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, DEACTIVATE, { params: { id } }, options);
+    await callEndpoint(
+      this.#client,
+      WEBHOOK_ENDPOINTS.deactivateWebhook,
+      { params: { id } },
+      options,
+    );
   }
 }

@@ -161,181 +161,166 @@ const packageLines = list(object({ lineId: looseId, quantity: positiveId }), { m
 // One declaration per endpoint: method, path template, kind, pacing and response live here, once.
 const PACKAGE = "order/sellers/{sellerId}/shipment-packages/{packageId}";
 
-const GET_PACKAGES_STREAM = defineEndpoint({
-  method: "GET",
-  path: "order/sellers/{sellerId}/orders/stream",
-  kind: "read",
-  // Trendyol documents no service group for the stream; it asks for a gap between calls instead.
-  pacing: ENDPOINT_PACING,
-  minIntervalMs: ORDER_STREAM_MIN_INTERVAL_MS,
-  response: json(TrendyolOrderStreamPage),
-});
-
-const UPDATE_PACKAGE_STATUS = defineEndpoint({
-  method: "PUT",
-  path: PACKAGE,
-  kind: "write",
-  pacing: "order-package-status",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const CANCEL_PACKAGE_ITEM = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/items/unsupplied",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const UPDATE_BOX_INFO = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/box-info",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const CHANGE_CARGO_PROVIDER = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/cargo-providers",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const UPDATE_WAREHOUSE = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/warehouse",
-  kind: "write",
-  pacing: "order-package-status",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const UPDATE_LABOR_COSTS = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/labor-costs",
-  kind: "write",
-  // Trendyol documents no service group for it: the per-endpoint window is intentional.
-  pacing: ENDPOINT_PACING,
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const CREATE_COMMON_LABEL = defineEndpoint({
-  method: "POST",
-  path: "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
-  kind: "write",
-  pacing: "common-label",
-  numeric: ["cargoTrackingNumber"],
-  response: noBody,
-});
-
-const GET_COMMON_LABEL = defineEndpoint({
-  method: "GET",
-  path: "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
-  // A plain read: a lost response leaves nothing unknown. It still takes `WriteOptions` (signal, retry),
-  // which are valid for reads too.
-  kind: "read",
-  pacing: "common-label",
-  numeric: ["cargoTrackingNumber"],
-  response: json(TrendyolCommonLabelResponse),
-});
-
-// A malformed split body must not throw: the write already happened, so `parseSplitResult` never throws.
-const SPLIT = defineEndpoint({
-  method: "POST",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/split",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: raw(parseSplitResult),
-});
-
-const MULTI_SPLIT = defineEndpoint({
-  method: "POST",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/multi-split",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: raw(parseSplitResult),
-});
-
-const SPLIT_PACKAGES = defineEndpoint({
-  method: "POST",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/split-packages",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: raw(parseSplitResult),
-});
-
-const QUANTITY_SPLIT = defineEndpoint({
-  method: "POST",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/quantity-split",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: raw(parseSplitResult),
-});
-
-const DELIVERED_BY_SERVICE = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/delivered-by-service",
-  kind: "write",
-  pacing: "order-split",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const ALTERNATIVE_DELIVERY = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/alternative-delivery",
-  kind: "write",
-  pacing: "order-package-status",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const MANUAL_DELIVER_BY_PACKAGE = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/manual-deliver",
-  kind: "write",
-  pacing: "order-alt-delivery-final",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const MANUAL_RETURN_BY_PACKAGE = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/shipment-packages/{packageId}/manual-return",
-  kind: "write",
-  pacing: "order-alt-delivery-final",
-  numeric: ["packageId"],
-  response: noBody,
-});
-
-const MANUAL_DELIVER_BY_TRACKING = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber}",
-  kind: "write",
-  pacing: "order-alt-delivery-final",
-  numeric: ["cargoTrackingNumber"],
-  response: noBody,
-});
-
-const MANUAL_RETURN_BY_TRACKING = defineEndpoint({
-  method: "PUT",
-  path: "order/sellers/{sellerId}/manual-return/{cargoTrackingNumber}",
-  kind: "write",
-  pacing: "order-alt-delivery-final",
-  numeric: ["cargoTrackingNumber"],
-  response: noBody,
-});
+/** @internal See `MODULE_ENDPOINTS` in endpoint-registry.ts. */
+export const ORDER_ENDPOINTS = {
+  getShipmentPackagesStream: defineEndpoint({
+    method: "GET",
+    path: "order/sellers/{sellerId}/orders/stream",
+    kind: "read",
+    // Trendyol documents no service group for the stream; it asks for a gap between calls instead.
+    pacing: ENDPOINT_PACING,
+    minIntervalMs: ORDER_STREAM_MIN_INTERVAL_MS,
+    response: json(TrendyolOrderStreamPage),
+  }),
+  updatePackageStatus: defineEndpoint({
+    method: "PUT",
+    path: PACKAGE,
+    kind: "write",
+    pacing: "order-package-status",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  cancelOrderPackageItem: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/items/unsupplied",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  updateBoxInfo: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/box-info",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  changeCargoProvider: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/cargo-providers",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  updateWarehouse: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/warehouse",
+    kind: "write",
+    pacing: "order-package-status",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  updateLaborCosts: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/labor-costs",
+    kind: "write",
+    // Trendyol documents no service group for it: the per-endpoint window is intentional.
+    pacing: ENDPOINT_PACING,
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  createCommonLabel: defineEndpoint({
+    method: "POST",
+    path: "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
+    kind: "write",
+    pacing: "common-label",
+    numeric: ["cargoTrackingNumber"],
+    response: noBody,
+  }),
+  getCommonLabel: defineEndpoint({
+    method: "GET",
+    path: "sellers/{sellerId}/common-label/{cargoTrackingNumber}",
+    // A plain read: a lost response leaves nothing unknown. It still takes `WriteOptions` (signal, retry),
+    // which are valid for reads too.
+    kind: "read",
+    pacing: "common-label",
+    numeric: ["cargoTrackingNumber"],
+    response: json(TrendyolCommonLabelResponse),
+  }),
+  // A malformed split body must not throw: the write already happened, so `parseSplitResult` never throws.
+  splitShipmentPackage: defineEndpoint({
+    method: "POST",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/split",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: raw(parseSplitResult),
+  }),
+  multiSplitShipmentPackage: defineEndpoint({
+    method: "POST",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/multi-split",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: raw(parseSplitResult),
+  }),
+  splitMultiPackagesByQuantity: defineEndpoint({
+    method: "POST",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/split-packages",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: raw(parseSplitResult),
+  }),
+  splitShipmentPackageByQuantity: defineEndpoint({
+    method: "POST",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/quantity-split",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: raw(parseSplitResult),
+  }),
+  deliveredByService: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/delivered-by-service",
+    kind: "write",
+    pacing: "order-split",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  processAlternativeDelivery: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/alternative-delivery",
+    kind: "write",
+    pacing: "order-package-status",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  manualDeliverByPackageId: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/manual-deliver",
+    kind: "write",
+    pacing: "order-alt-delivery-final",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  manualReturnByPackageId: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/shipment-packages/{packageId}/manual-return",
+    kind: "write",
+    pacing: "order-alt-delivery-final",
+    numeric: ["packageId"],
+    response: noBody,
+  }),
+  manualDeliverByTrackingNumber: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/manual-deliver/{cargoTrackingNumber}",
+    kind: "write",
+    pacing: "order-alt-delivery-final",
+    numeric: ["cargoTrackingNumber"],
+    response: noBody,
+  }),
+  manualReturnByTrackingNumber: defineEndpoint({
+    method: "PUT",
+    path: "order/sellers/{sellerId}/manual-return/{cargoTrackingNumber}",
+    kind: "write",
+    pacing: "order-alt-delivery-final",
+    numeric: ["cargoTrackingNumber"],
+    response: noBody,
+  }),
+} as const;
 
 /**
  * Order packages through the cursor-based stream endpoint. The paged v2 endpoint stops at 10,000
@@ -356,7 +341,7 @@ export class OrdersApi {
       this.#streamQuery(query);
     return callEndpoint(
       this.#client,
-      GET_PACKAGES_STREAM,
+      ORDER_ENDPOINTS.getShipmentPackagesStream,
       {
         query: {
           lastModifiedStartDate,
@@ -444,7 +429,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      UPDATE_PACKAGE_STATUS,
+      ORDER_ENDPOINTS.updatePackageStatus,
       {
         params: { packageId },
         body: { status, lines, params: invoiceNumber === undefined ? {} : { invoiceNumber } },
@@ -471,7 +456,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      CANCEL_PACKAGE_ITEM,
+      ORDER_ENDPOINTS.cancelOrderPackageItem,
       { params: { packageId }, body: { lines, reasonId } },
       options,
     );
@@ -502,7 +487,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      UPDATE_BOX_INFO,
+      ORDER_ENDPOINTS.updateBoxInfo,
       { params: { packageId }, body: { deci, boxQuantity } },
       options,
     );
@@ -528,7 +513,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      CHANGE_CARGO_PROVIDER,
+      ORDER_ENDPOINTS.changeCargoProvider,
       { params: { packageId }, body: { cargoProvider } },
       options,
     );
@@ -546,7 +531,7 @@ export class OrdersApi {
     parseInput(positiveId, warehouseId, "warehouseId");
     await callEndpoint(
       this.#client,
-      UPDATE_WAREHOUSE,
+      ORDER_ENDPOINTS.updateWarehouse,
       { params: { packageId }, body: { warehouseId } },
       options,
     );
@@ -572,7 +557,12 @@ export class OrdersApi {
       costs,
       "costs",
     );
-    await callEndpoint(this.#client, UPDATE_LABOR_COSTS, { params: { packageId }, body }, options);
+    await callEndpoint(
+      this.#client,
+      ORDER_ENDPOINTS.updateLaborCosts,
+      { params: { packageId }, body },
+      options,
+    );
   }
 
   /**
@@ -606,7 +596,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      CREATE_COMMON_LABEL,
+      ORDER_ENDPOINTS.createCommonLabel,
       { params: { cargoTrackingNumber }, body: { format, boxQuantity, volumetricHeight } },
       options,
     );
@@ -629,7 +619,7 @@ export class OrdersApi {
   ): Promise<TrendyolCommonLabel[]> {
     const response = await callEndpoint(
       this.#client,
-      GET_COMMON_LABEL,
+      ORDER_ENDPOINTS.getCommonLabel,
       { params: { cargoTrackingNumber } },
       options,
     );
@@ -666,14 +656,14 @@ export class OrdersApi {
     if (rest.length === 0) {
       return callEndpoint(
         this.#client,
-        SPLIT,
+        ORDER_ENDPOINTS.splitShipmentPackage,
         { params: { packageId }, body: { orderLineIds: only } },
         options,
       );
     }
     return callEndpoint(
       this.#client,
-      MULTI_SPLIT,
+      ORDER_ENDPOINTS.multiSplitShipmentPackage,
       {
         params: { packageId },
         body: { splitGroups: lineIdGroups.map((orderLineIds) => ({ orderLineIds })) },
@@ -730,7 +720,7 @@ export class OrdersApi {
       }));
       return callEndpoint(
         this.#client,
-        SPLIT_PACKAGES,
+        ORDER_ENDPOINTS.splitMultiPackagesByQuantity,
         { params: { packageId }, body: { splitPackages } },
         options,
       );
@@ -741,7 +731,7 @@ export class OrdersApi {
     }));
     return callEndpoint(
       this.#client,
-      QUANTITY_SPLIT,
+      ORDER_ENDPOINTS.splitShipmentPackageByQuantity,
       { params: { packageId }, body: { quantitySplit } },
       options,
     );
@@ -755,7 +745,12 @@ export class OrdersApi {
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async deliveredByService(packageId: number | string, options: WriteOptions = {}): Promise<void> {
-    await callEndpoint(this.#client, DELIVERED_BY_SERVICE, { params: { packageId } }, options);
+    await callEndpoint(
+      this.#client,
+      ORDER_ENDPOINTS.deliveredByService,
+      { params: { packageId } },
+      options,
+    );
   }
 
   /**
@@ -796,7 +791,7 @@ export class OrdersApi {
     );
     await callEndpoint(
       this.#client,
-      ALTERNATIVE_DELIVERY,
+      ORDER_ENDPOINTS.processAlternativeDelivery,
       {
         params: { packageId },
         body: {
@@ -824,7 +819,12 @@ export class OrdersApi {
     packageId: number | string,
     options: WriteOptions = {},
   ): Promise<void> {
-    await callEndpoint(this.#client, MANUAL_DELIVER_BY_PACKAGE, { params: { packageId } }, options);
+    await callEndpoint(
+      this.#client,
+      ORDER_ENDPOINTS.manualDeliverByPackageId,
+      { params: { packageId } },
+      options,
+    );
   }
 
   /**
@@ -840,7 +840,7 @@ export class OrdersApi {
   ): Promise<void> {
     await callEndpoint(
       this.#client,
-      MANUAL_DELIVER_BY_TRACKING,
+      ORDER_ENDPOINTS.manualDeliverByTrackingNumber,
       { params: { cargoTrackingNumber } },
       options,
     );
@@ -854,7 +854,12 @@ export class OrdersApi {
     packageId: number | string,
     options: WriteOptions = {},
   ): Promise<void> {
-    await callEndpoint(this.#client, MANUAL_RETURN_BY_PACKAGE, { params: { packageId } }, options);
+    await callEndpoint(
+      this.#client,
+      ORDER_ENDPOINTS.manualReturnByPackageId,
+      { params: { packageId } },
+      options,
+    );
   }
 
   /**
@@ -869,7 +874,7 @@ export class OrdersApi {
   ): Promise<void> {
     await callEndpoint(
       this.#client,
-      MANUAL_RETURN_BY_TRACKING,
+      ORDER_ENDPOINTS.manualReturnByTrackingNumber,
       { params: { cargoTrackingNumber } },
       options,
     );
