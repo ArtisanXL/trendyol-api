@@ -54,15 +54,17 @@ export type WebhookUpdateInput = WebhookInput & {
   subscribedStatuses: readonly WebhookSubscribedStatus[];
 };
 
+// Pacing: our own `webhooks` group (no Trendyol limit is documented), shared by all six webhook calls below.
 const write = <const P extends string>(method: "PUT" | "DELETE", path: P) =>
   defineEndpoint({ method, path, kind: "write", pacing: "webhooks", response: noBody });
+
 /**
- * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). Internal: read by the
- * endpoint registry, and no entry point exports it.
+ * Every endpoint this module declares, keyed by operation name (docs/endpoints.md). All six share our own
+ * `webhooks` pacing group, as Trendyol documents no limit for them. Internal: read by the endpoint registry,
+ * and no entry point exports it.
  * @internal
  */
 export const WEBHOOK_ENDPOINTS = {
-  // Our own group (no Trendyol limit is documented), shared by all six webhook calls.
   getWebhooks: defineEndpoint({
     method: "GET",
     path: "webhook/sellers/{sellerId}/webhooks",
@@ -137,7 +139,7 @@ export class WebhooksApi {
 
   /**
    * The registered webhooks: id, dates, status, authentication type and subscribed statuses. The callback URL
-   * and every credential are dropped. Stage-verified 2026-12-03: created webhooks were listed back (ADR-0008).
+   * and every credential are dropped. Stage-checked on 2026-12-03: created webhooks were listed back (ADR-0008).
    */
   async list(options: Pick<WriteOptions, "signal"> = {}): Promise<TrendyolWebhook[]> {
     const { signal } = options;
@@ -148,7 +150,7 @@ export class WebhooksApi {
    * Registers a webhook and resolves with its id. `BASIC_AUTHENTICATION` needs `username` and `password`,
    * `API_KEY` needs `apiKey`. Not retried on 5xx or network errors: check `outcomeUnknown` and `list()`
    * before creating again, or you may register it twice. `retry: false` disables the 429 retry.
-   * Stage-verified 2026-12-03: answered 201 `{ id }` and the webhook was listed back (ADR-0008).
+   * Stage-checked on 2026-12-03: answered 201 `{ id }` and the webhook was listed back (ADR-0008).
    */
   async create(input: WebhookInput, options: WriteOptions = {}): Promise<TrendyolWebhookCreated> {
     const body = webhookBody(input, "create");
@@ -161,7 +163,7 @@ export class WebhooksApi {
    * ALL statuses, which would silently widen the subscription; pass `[]` to mean all on purpose. Credentials
    * may be left out: stage kept the stored `username`, but whether a stored password or apiKey is kept is
    * unverified (they cannot be read back), so resend them when in doubt.
-   * Stage-verified 2026-12-03: the full-replacement effect was observed (ADR-0008).
+   * Stage-checked on 2026-12-03: the full-replacement effect was observed (ADR-0008).
    */
   async update(id: string, input: WebhookUpdateInput, options: WriteOptions = {}): Promise<void> {
     const body = webhookBody(input, "update");
