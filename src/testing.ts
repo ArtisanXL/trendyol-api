@@ -29,6 +29,7 @@ export {
   type FakeClientOptions,
   type FakeHandler,
   type FakeRequest,
+  type FakeRequestOutcome,
   type FakeStep,
   type FakeTrendyol,
   type FakeTrendyolOptions,

@@ -27,15 +27,23 @@ export interface FakeRequest {
   readonly headers: Readonly<Record<string, string>>;
   /** The parsed JSON body, the `FormData` of a multipart call, or `undefined` for a bodiless request. */
   readonly body: unknown;
+  /** The `redirect` mode of the request init (the client always sends `"manual"`), if one was given. */
+  readonly redirect: RequestInit["redirect"];
   /** Virtual time (`clock.now()`) when the request arrived. */
   readonly at: number;
   /**
    * `answered` once a response was handed back, `aborted` when the request signal aborted first (or while a
    * `hangBody` body was still open), `unmatched` when no route, reply or capture covered it, and `pending`
-   * while it is still in flight.
+   * while it is still in flight. Read-only to callers, but it changes as the request progresses: the fake
+   * updates it in place.
    */
-  readonly outcome: "pending" | "answered" | "aborted" | "unmatched";
+  readonly outcome: FakeRequestOutcome;
 }
+
+export type FakeRequestOutcome = "pending" | "answered" | "aborted" | "unmatched";
+
+/** The fake's own view of a logged request: the one field it updates in place is writable. */
+type LoggedRequest = Omit<FakeRequest, "outcome"> & { outcome: FakeRequestOutcome };
 
 /** Answers one request: a reply from the helpers, or a raw `Response` for anything they cannot express. */
 export type FakeHandler = (request: FakeRequest) => Reply | Response | Promise<Reply | Response>;
@@ -168,7 +176,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
   const sellerId = String(options.sellerId ?? 1111);
   const baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
   const basePath = splitPath(new URL(baseUrl).pathname);
-  const requests: FakeRequest[] = [];
+  const requests: LoggedRequest[] = [];
   const failures = new Map<FakeRequest, string>();
   /** How many times each `polls` capture was read, to serve its pages in turn. */
   const captureReads = new Map<CaptureSource, number>();
@@ -239,12 +247,12 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     return next;
   };
 
-  const settle = (request: FakeRequest, outcome: FakeRequest["outcome"]): void => {
-    (request as { outcome: FakeRequest["outcome"] }).outcome = outcome;
+  const settle = (request: LoggedRequest, outcome: FakeRequestOutcome): void => {
+    request.outcome = outcome;
   };
 
   const serve = async (
-    request: FakeRequest,
+    request: LoggedRequest,
     reply: Reply | Response,
     signal: AbortSignal | undefined,
   ): Promise<Response> => {
@@ -295,7 +303,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
     const signal =
       init.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
     const matched = findRoute(method, url);
-    const request: FakeRequest = {
+    const request: LoggedRequest = {
       method,
       url,
       route: matched?.route.key,
@@ -305,6 +313,7 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
         new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined)),
       ),
       body: parseBody(init.body),
+      redirect: init.redirect ?? (input instanceof Request ? input.redirect : undefined),
       at: clock.now(),
       outcome: "pending",
     };
