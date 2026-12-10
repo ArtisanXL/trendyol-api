@@ -314,76 +314,78 @@ describe("kind policy", () => {
     await expect(client.get("x")).rejects.toHaveProperty("outcomeUnknown", false);
   });
 
-  it("#43: an oversized 200 write response flags outcomeUnknown (declared length)", async () => {
-    const { client } = setup(
-      () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
-      { maxResponseBytes: 1000 },
-    );
-    const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(error).toHaveProperty("outcomeUnknown", true);
-  });
-
-  it("#43: an oversized streamed 200 write response flags outcomeUnknown", async () => {
-    const big = () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array(2000));
-            controller.close();
-          },
-        }),
-        { status: 200 },
+  describe("response size cap", () => {
+    it("a 200 write response whose declared length is over the cap is outcomeUnknown", async () => {
+      const { client } = setup(
+        () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
+        { maxResponseBytes: 1000 },
       );
-    const write = setup(big, { maxResponseBytes: 1000 });
-    const read = setup(big, { maxResponseBytes: 1000 });
-    const writeError = await callEndpoint(write.client, WRITE, {}).catch((e: unknown) => e);
-    const readError = await callEndpoint(read.client, READ, { params: { itemId: 1 } }).catch(
-      (e: unknown) => e,
-    );
-    expect(writeError).toHaveProperty("outcomeUnknown", true);
-    expect(readError).toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(readError).toHaveProperty("outcomeUnknown", false);
-  });
+      const error = await callEndpoint(client, WRITE, {}).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrendyolResponseTooLargeError);
+      expect(error).toHaveProperty("outcomeUnknown", true);
+    });
 
-  it("#43: an oversized 2xx POST through the raw front door sets the flag (verb rule)", async () => {
-    const { client } = setup(oversized, { maxResponseBytes: 1000 });
-    await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
-  });
+    it("a streamed 200 body over the cap is outcomeUnknown for a write but not for a read", async () => {
+      const big = () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(2000));
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        );
+      const write = setup(big, { maxResponseBytes: 1000 });
+      const read = setup(big, { maxResponseBytes: 1000 });
+      const writeError = await callEndpoint(write.client, WRITE, {}).catch((e: unknown) => e);
+      const readError = await callEndpoint(read.client, READ, { params: { itemId: 1 } }).catch(
+        (e: unknown) => e,
+      );
+      expect(writeError).toHaveProperty("outcomeUnknown", true);
+      expect(readError).toBeInstanceOf(TrendyolResponseTooLargeError);
+      expect(readError).toHaveProperty("outcomeUnknown", false);
+    });
 
-  it("#43: an oversized 429 or 4xx write response surfaces the API error, not outcomeUnknown", async () => {
-    const big = (status: number) => () =>
-      new Response("{}", { status, headers: { "content-length": "5000" } });
+    it("raw front door keeps the verb rule: a 2xx POST over the cap is outcomeUnknown", async () => {
+      const { client } = setup(oversized, { maxResponseBytes: 1000 });
+      await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
+    });
 
-    const limited = setup(big(429), { maxResponseBytes: 1000 });
-    const rateLimit = await callEndpoint(limited.client, WRITE, {}, { retry: false }).catch(
-      (e: unknown) => e,
-    );
-    // The declared length is checked before the status is mapped, so the cap error wins but is not "unknown".
-    expect(rateLimit).toBeInstanceOf(TrendyolResponseTooLargeError);
-    expect(rateLimit).toHaveProperty("outcomeUnknown", false);
+    it("a 429 or 4xx write response over the cap is not outcomeUnknown, and on 429 the cap error wins", async () => {
+      const big = (status: number) => () =>
+        new Response("{}", { status, headers: { "content-length": "5000" } });
 
-    const rejected = setup(big(400), { maxResponseBytes: 1000 });
-    const apiError = await callEndpoint(rejected.client, WRITE, {}).catch((e: unknown) => e);
-    expect(apiError).toHaveProperty("outcomeUnknown", false);
-  });
+      const limited = setup(big(429), { maxResponseBytes: 1000 });
+      const rateLimit = await callEndpoint(limited.client, WRITE, {}, { retry: false }).catch(
+        (e: unknown) => e,
+      );
+      // The declared length is checked before the status is mapped, so the cap error wins but is not "unknown".
+      expect(rateLimit).toBeInstanceOf(TrendyolResponseTooLargeError);
+      expect(rateLimit).toHaveProperty("outcomeUnknown", false);
 
-  it("#43: a 429 with a large body is still retried on a write", async () => {
-    const { fake, client, requests } = setup(() => ok({ id: 1 }), { maxResponseBytes: 1000 });
-    fake.script(
-      WRITE_ROUTE,
-      new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
-    );
-    await expect(callEndpoint(client, WRITE, {})).resolves.toEqual({ id: 1 });
-    expect(requests).toHaveLength(2);
-  });
+      const rejected = setup(big(400), { maxResponseBytes: 1000 });
+      const apiError = await callEndpoint(rejected.client, WRITE, {}).catch((e: unknown) => e);
+      expect(apiError).toHaveProperty("outcomeUnknown", false);
+    });
 
-  it("#43: an oversized GET through the raw front door stays false", async () => {
-    const { client } = setup(
-      () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
-      { maxResponseBytes: 1000 },
-    );
-    await expect(client.get("x")).rejects.toHaveProperty("outcomeUnknown", false);
+    it("a 429 whose declared length is over the cap is still retried on a write", async () => {
+      const { fake, client, requests } = setup(() => ok({ id: 1 }), { maxResponseBytes: 1000 });
+      fake.script(
+        WRITE_ROUTE,
+        new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
+      );
+      await expect(callEndpoint(client, WRITE, {})).resolves.toEqual({ id: 1 });
+      expect(requests).toHaveLength(2);
+    });
+
+    it("raw front door keeps the verb rule: a GET over the cap is not outcomeUnknown", async () => {
+      const { client } = setup(
+        () => new Response("{}", { status: 200, headers: { "content-length": "5000" } }),
+        { maxResponseBytes: 1000 },
+      );
+      await expect(client.get("x")).rejects.toHaveProperty("outcomeUnknown", false);
+    });
   });
 });
 
