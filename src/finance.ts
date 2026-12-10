@@ -1,5 +1,5 @@
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
+import { type CallOptions, defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import {
   TrendyolCargoInvoicePage,
@@ -18,35 +18,10 @@ import {
   string,
   trimmedId,
 } from "./input.ts";
-import {
-  type IterateOptions,
-  type PagedPages,
-  type PageRequest,
-  type PageResult,
-  type PagingRules,
-  pagedListing,
-} from "./pagination.ts";
+import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 
 export const FINANCE_MAX_WINDOW_DAYS = 15;
-
-const FINANCE_PAGING: PagingRules = {
-  maxSize: 1000,
-  allowedSizes: [500, 1000],
-  defaultSize: 500,
-  pageTokens: false,
-};
-const CARGO_INVOICE_PAGING: PagingRules = {
-  maxSize: 1000,
-  defaultSize: 500,
-  pageTokens: false,
-  echoesSize: false, // an empty page reports size 0
-};
-
-const PAYMENT_ORDER_PAGING: PagingRules = {
-  maxSize: 10, // larger sizes are silently clamped to 10, which would break short-page detection
-  pageTokens: false,
-};
 
 /** Trendyol documents no service group for the finance reads: the per-endpoint window is intentional. */
 const FINANCIAL_ENDPOINTS = {
@@ -56,6 +31,7 @@ const FINANCIAL_ENDPOINTS = {
     kind: "read",
     pacing: ENDPOINT_PACING,
     response: json(TrendyolFinancialPage),
+    paging: { maxSize: 1000, allowedSizes: [500, 1000], defaultSize: 500, pageTokens: false },
   }),
   otherfinancials: defineEndpoint({
     method: "GET",
@@ -63,6 +39,7 @@ const FINANCIAL_ENDPOINTS = {
     kind: "read",
     pacing: ENDPOINT_PACING,
     response: json(TrendyolFinancialPage),
+    paging: { maxSize: 1000, allowedSizes: [500, 1000], defaultSize: 500, pageTokens: false },
   }),
 } as const;
 const GET_PAYMENT_ORDERS = defineEndpoint({
@@ -71,6 +48,10 @@ const GET_PAYMENT_ORDERS = defineEndpoint({
   kind: "read",
   pacing: ENDPOINT_PACING,
   response: json(TrendyolPaymentOrderPage),
+  paging: {
+    maxSize: 10, // larger sizes are silently clamped to 10, which would break short-page detection
+    pageTokens: false,
+  },
 });
 const GET_CARGO_INVOICE_ITEMS = defineEndpoint({
   method: "GET",
@@ -78,6 +59,12 @@ const GET_CARGO_INVOICE_ITEMS = defineEndpoint({
   kind: "read",
   pacing: ENDPOINT_PACING,
   response: json(TrendyolCargoInvoicePage),
+  paging: {
+    maxSize: 1000,
+    defaultSize: 500,
+    pageTokens: false,
+    echoesSize: false, // an empty page reports size 0
+  },
 });
 
 export type SettlementTransactionType =
@@ -152,8 +139,9 @@ export class FinanceApi {
   async getSettlements(
     query: FinancialQuery<SettlementTransactionType>,
     request: PageRequest,
+    options?: CallOptions,
   ): Promise<TrendyolFinancialPage> {
-    return this.#financial("settlements", query).get(request);
+    return this.#financial("settlements", query).get(request, options);
   }
 
   async *iterateSettlements(
@@ -166,8 +154,9 @@ export class FinanceApi {
   async getOtherFinancials(
     query: OtherFinancialQuery,
     request: PageRequest,
+    options?: CallOptions,
   ): Promise<TrendyolFinancialPage> {
-    return this.#financial("otherfinancials", query).get(request);
+    return this.#financial("otherfinancials", query).get(request, options);
   }
 
   async *iterateOtherFinancials(
@@ -178,8 +167,11 @@ export class FinanceApi {
   }
 
   /** Paid payment orders, newest first. `id` is the `paymentOrderId` accepted by the finance reads. */
-  async getPaymentOrders(request: PageRequest): Promise<TrendyolPaymentOrderPage> {
-    return this.#paymentOrders().get(request);
+  async getPaymentOrders(
+    request: PageRequest,
+    options?: CallOptions,
+  ): Promise<TrendyolPaymentOrderPage> {
+    return this.#paymentOrders().get(request, options);
   }
 
   async *iteratePaymentOrders(
@@ -196,8 +188,9 @@ export class FinanceApi {
   async getCargoInvoiceItems(
     invoiceId: string | number,
     request: PageRequest,
+    options?: CallOptions,
   ): Promise<TrendyolCargoInvoicePage> {
-    return this.#cargoInvoice(invoiceId).get(request);
+    return this.#cargoInvoice(invoiceId).get(request, options);
   }
 
   async *iterateCargoInvoiceItems(
@@ -208,10 +201,7 @@ export class FinanceApi {
   }
 
   #paymentOrders(): PagedPages<TrendyolPaymentOrderPage> {
-    return pagedListing(
-      ({ page, size }) => callEndpoint(this.#client, GET_PAYMENT_ORDERS, { query: { page, size } }),
-      PAYMENT_ORDER_PAGING,
-    );
+    return pagedReads(this.#client, GET_PAYMENT_ORDERS, {});
   }
 
   #financial(
@@ -246,34 +236,21 @@ export class FinanceApi {
         throw new TrendyolRequestError('`transactionSubType` must be "PlatformServiceFee"');
       }
     }
-    return pagedListing(
-      ({ page, size }) =>
-        callEndpoint(this.#client, FINANCIAL_ENDPOINTS[endpoint], {
-          query: {
-            transactionType,
-            transactionSubType,
-            startDate,
-            endDate,
-            paymentDate,
-            paymentOrderId,
-            page,
-            size,
-          },
-        }),
-      FINANCE_PAGING,
-    );
+    return pagedReads(this.#client, FINANCIAL_ENDPOINTS[endpoint], {
+      query: {
+        transactionType,
+        transactionSubType,
+        startDate,
+        endDate,
+        paymentDate,
+        paymentOrderId,
+      },
+    });
   }
 
   #cargoInvoice(invoiceId: string | number): PagedPages<TrendyolCargoInvoicePage> {
     const id = parseInput(trimmedId, invoiceId, "invoiceId");
-    return pagedListing(
-      ({ page, size }) =>
-        callEndpoint(this.#client, GET_CARGO_INVOICE_ITEMS, {
-          params: { invoiceId: id },
-          query: { page, size },
-        }),
-      CARGO_INVOICE_PAGING,
-    );
+    return pagedReads(this.#client, GET_CARGO_INVOICE_ITEMS, { params: { invoiceId: id } });
   }
 }
 

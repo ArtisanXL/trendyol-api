@@ -1,26 +1,21 @@
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
-import { dateWindow, object, optional, parseInput, string, text as textRule } from "./input.ts";
 import {
-  type IterateOptions,
-  type PagedPages,
-  type PageRequest,
-  type PageResult,
-  type PagingRules,
-  pagedListing,
-} from "./pagination.ts";
+  type CallOptions,
+  callEndpoint,
+  defineEndpoint,
+  json,
+  noBody,
+  pagedReads,
+  type WriteOptions,
+} from "./endpoint.ts";
+import { dateWindow, object, optional, parseInput, string, text as textRule } from "./input.ts";
+import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { TrendyolQuestion, TrendyolQuestionPage } from "./question-schemas.ts";
 
 export const QUESTIONS_MAX_SIZE = 200;
 /** Documented bounds of an answer, in characters. */
 export const ANSWER_MIN_LENGTH = 10;
 export const ANSWER_MAX_LENGTH = 2000;
-
-const QUESTIONS_PAGING: PagingRules = {
-  maxSize: QUESTIONS_MAX_SIZE,
-  pageTokens: false,
-  echoesSize: true, // stage echoes the requested size even when the page holds fewer items
-};
 
 export interface QuestionsQuery {
   /** Only questions about this product. */
@@ -42,6 +37,11 @@ const GET_QUESTIONS = defineEndpoint({
   kind: "read",
   pacing: "qna-read",
   response: json(TrendyolQuestionPage),
+  paging: {
+    maxSize: QUESTIONS_MAX_SIZE,
+    pageTokens: false,
+    echoesSize: true, // stage echoes the requested size even when the page holds fewer items
+  },
 });
 const GET_QUESTION = defineEndpoint({
   method: "GET",
@@ -83,8 +83,12 @@ export class QuestionsApi {
    * integer (it used to have to be non-negative too). The docs state no span or look-back limit, so none is
    * checked.
    */
-  async getQuestions(query: QuestionsQuery, request: PageRequest): Promise<TrendyolQuestionPage> {
-    return this.#listing(query).get(request);
+  async getQuestions(
+    query: QuestionsQuery,
+    request: PageRequest,
+    options?: CallOptions,
+  ): Promise<TrendyolQuestionPage> {
+    return this.#listing(query).get(request, options);
   }
 
   async *iterateQuestions(
@@ -125,21 +129,8 @@ export class QuestionsApi {
       query,
       "query",
     );
-    return pagedListing(
-      ({ page, size }) =>
-        callEndpoint(this.#client, GET_QUESTIONS, {
-          query: {
-            barcode,
-            startDate,
-            endDate,
-            status,
-            orderByField,
-            orderByDirection,
-            page,
-            size,
-          },
-        }),
-      QUESTIONS_PAGING,
-    );
+    return pagedReads(this.#client, GET_QUESTIONS, {
+      query: { barcode, startDate, endDate, status, orderByField, orderByDirection },
+    });
   }
 }

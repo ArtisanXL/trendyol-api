@@ -1,6 +1,15 @@
 import type * as z from "zod/mini";
+import type { CallOptions } from "./call-options.ts";
 import type { HttpMethod, QueryValue, TrendyolClient } from "./client.ts";
 import { TrendyolConfigError } from "./errors.ts";
+import {
+  type PagedContent,
+  type PagedPages,
+  type PagingRules,
+  pagedListing,
+  type ResolvedPagingRules,
+  resolvePagingRules,
+} from "./pagination.ts";
 import {
   assertPacingGroup,
   ENDPOINT_PACING,
@@ -14,15 +23,7 @@ import {
  */
 export type EndpointKind = "read" | "write";
 
-/**
- * Per-call controls every endpoint accepts, reads and writes alike. Exported as `WriteOptions` for the
- * methods that have always taken it (a few of them are read-kind endpoints, where the options still apply).
- */
-export interface CallOptions {
-  signal?: AbortSignal;
-  /** `false` throws on the first 429 instead of waiting and resending (ADR-0002). Only exactly `false` disables. */
-  retry?: boolean;
-}
+export type { CallOptions };
 
 /** Options every write method accepts. Same type as {@link CallOptions}. */
 export type WriteOptions = CallOptions;
@@ -64,12 +65,11 @@ type ParamsOf<P extends string> = { [K in CallerParamNames<P>]: string | number 
 
 // --- declaration ------------------------------------------------------------
 
-export interface EndpointSpec<P extends string, Out> {
+/** Everything a declaration states except its kind and paging, which constrain each other. */
+interface EndpointBase<P extends string, Out> {
   method: HttpMethod;
   /** Template with `{name}` placeholders. Also the pacing key (`${method} ${path}`). */
   path: P;
-  /** Decides `outcomeUnknown` and nothing else today (retry stays 429-only for both kinds, ADR-0002). */
-  kind: EndpointKind;
   /** A service group, several groups, or `ENDPOINT_PACING` to choose the per-endpoint window on purpose. */
   pacing: PacingGroup | readonly [PacingGroup, ...PacingGroup[]] | EndpointPacing;
   response: ResponseMode<Out>;
@@ -81,6 +81,25 @@ export interface EndpointSpec<P extends string, Out> {
   headers?: (context: { sellerId: string }) => Record<string, string>;
 }
 
+export interface EndpointSpec<P extends string, Out> extends EndpointBase<P, Out> {
+  /** Decides `outcomeUnknown` and nothing else today (retry stays 429-only for both kinds, ADR-0002). */
+  kind: EndpointKind;
+  /**
+   * The paging rules of a paged read; only a `read` may have them, since walking the pages of a write would
+   * resend it (ADR-0002). Checked and stored resolved when the endpoint is declared.
+   */
+  paging?: PagingRules;
+}
+
+/**
+ * What {@link defineEndpoint} accepts: a spec whose `paging`, when present, forces `kind: "read"`. `G` is
+ * inferred from `paging` alone, so a declaration without it stays a plain endpoint.
+ */
+type DefineSpec<P extends string, Out, G extends PagingRules | undefined> = EndpointBase<P, Out> & {
+  kind: [G] extends [undefined] ? EndpointKind : "read";
+  paging?: G;
+};
+
 declare const brand: unique symbol;
 
 /** A frozen, validated endpoint declaration. Only {@link defineEndpoint} creates one. */
@@ -88,10 +107,21 @@ export interface Endpoint<P extends string, Out> extends Readonly<EndpointSpec<P
   readonly [brand]: true;
 }
 
-/** Validates the pacing group names at module load (throws `TrendyolConfigError`), then freezes the spec. */
-export function defineEndpoint<const P extends string, Out>(
-  spec: EndpointSpec<P, Out>,
-): Endpoint<P, Out> {
+/** A declaration of a paged read: its paging rules are resolved and frozen. Internal. */
+export interface PagedEndpoint<P extends string, Out> extends Endpoint<P, Out> {
+  readonly kind: "read";
+  readonly paging: ResolvedPagingRules;
+}
+
+/**
+ * Validates the pacing group names and the paging rules at module load (throws `TrendyolConfigError`), then
+ * freezes the spec. A spec with `paging` yields a {@link PagedEndpoint}.
+ */
+export function defineEndpoint<
+  const P extends string,
+  Out,
+  G extends PagingRules | undefined = undefined,
+>(spec: DefineSpec<P, Out, G>): [G] extends [undefined] ? Endpoint<P, Out> : PagedEndpoint<P, Out> {
   let pacing = spec.pacing;
   if (pacing !== ENDPOINT_PACING) {
     const groups: readonly unknown[] = Array.isArray(pacing) ? pacing : [pacing];
@@ -104,20 +134,42 @@ export function defineEndpoint<const P extends string, Out>(
     // The cast is needed because the non-empty tuple type is erased at runtime.
     if (Array.isArray(pacing)) pacing = Object.freeze([...pacing]) as typeof pacing;
   }
-  return Object.freeze({ ...spec, pacing }) as Endpoint<P, Out>;
+  if (spec.paging === undefined) {
+    const { paging: _none, ...plain } = spec;
+    return Object.freeze({ ...plain, pacing }) as never;
+  }
+  if (spec.kind !== "read") {
+    throw new TrendyolConfigError("`paging` is only allowed on a `read` endpoint");
+  }
+  return Object.freeze({ ...spec, pacing, paging: resolvePagingRules(spec.paging) }) as never;
 }
 
 // --- call -------------------------------------------------------------------
 
-export type CallInput<P extends string> = (keyof ParamsOf<P> extends never
+type ParamsInput<P extends string> = keyof ParamsOf<P> extends never
   ? { params?: undefined }
-  : { params: ParamsOf<P> }) & {
+  : { params: ParamsOf<P> };
+
+export type CallInput<P extends string> = ParamsInput<P> & {
   query?: Record<string, QueryValue>;
   /** JSON-serialized. Mutually exclusive with `form`. */
   body?: unknown;
   /** Multipart body, sent as is. */
   form?: FormData;
   /** Per-call headers, such as the catalog storefront header. Must not set protected headers. */
+  headers?: Record<string, string>;
+};
+
+/** Filters of a paged read. The paging helper owns `page`, `size` and `nextPageToken`. */
+type PagedQuery = Record<string, QueryValue> & {
+  page?: never;
+  size?: never;
+  nextPageToken?: never;
+};
+
+/** {@link CallInput} of a paged read: no body, and a query without the paging keys. */
+export type PagedInput<P extends string> = ParamsInput<P> & {
+  query?: PagedQuery;
   headers?: Record<string, string>;
 };
 
@@ -135,4 +187,25 @@ export function callEndpoint<P extends string, Out>(
   options?: CallOptions,
 ): Promise<Out> {
   return client[EXECUTE](endpoint, input, options);
+}
+
+/**
+ * The pages of one paged read, bound to `input`: validate the filters once, then call this, because a page
+ * token is only valid with the same filters. The helper adds `page` and `size` (and `nextPageToken` when the
+ * endpoint uses page tokens) after the filters, and hands each page fetch the per-call `signal` and `retry`.
+ */
+export function pagedReads<P extends string, Out extends PagedContent>(
+  client: TrendyolClient,
+  endpoint: PagedEndpoint<P, Out>,
+  input: PagedInput<P>,
+): PagedPages<Out> {
+  return pagedListing(({ page, size, nextPageToken }, options) => {
+    const query = {
+      ...input.query,
+      page,
+      size,
+      ...(endpoint.paging.pageTokens && nextPageToken !== undefined && { nextPageToken }),
+    };
+    return callEndpoint(client, endpoint, { ...input, query } as CallInput<P>, options);
+  }, endpoint.paging);
 }

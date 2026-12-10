@@ -1,5 +1,12 @@
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json, type WriteOptions } from "./endpoint.ts";
+import {
+  type CallOptions,
+  callEndpoint,
+  defineEndpoint,
+  json,
+  pagedReads,
+  type WriteOptions,
+} from "./endpoint.ts";
 import { TrendyolTimeoutError } from "./errors.ts";
 import {
   bytes,
@@ -18,10 +25,10 @@ import {
 } from "./input.ts";
 import {
   type IterateOptions,
+  MAX_PAGE_SIZE,
   type PagedPages,
   type PageRequest,
   type PageResult,
-  pagedListing,
 } from "./pagination.ts";
 import {
   type CreateProductItem,
@@ -258,6 +265,7 @@ const listing = <const P extends string, Out>(path: P, schema: Parameters<typeof
     // Trendyol documents no service group for the product listings: the per-endpoint window is intentional.
     pacing: ENDPOINT_PACING,
     response: json(schema),
+    paging: { maxSize: MAX_PAGE_SIZE, pageTokens: true },
   });
 
 const GET_APPROVED = listing("product/sellers/{sellerId}/products/approved", TrendyolContentPage);
@@ -314,15 +322,9 @@ export class ProductsApi {
 
   constructor(client: TrendyolClient) {
     this.#client = client;
-    this.#approved = pagedListing(({ page, size, nextPageToken }: PageRequest) =>
-      callEndpoint(client, GET_APPROVED, { query: { page, size, nextPageToken } }),
-    );
-    this.#unapproved = pagedListing(({ page, size, nextPageToken }: PageRequest) =>
-      callEndpoint(client, GET_UNAPPROVED, { query: { page, size, nextPageToken } }),
-    );
-    this.#inventoryAndPrice = pagedListing(({ page, size, nextPageToken }: PageRequest) =>
-      callEndpoint(client, GET_INVENTORY_AND_PRICE, { query: { page, size, nextPageToken } }),
-    );
+    this.#approved = pagedReads(client, GET_APPROVED, {});
+    this.#unapproved = pagedReads(client, GET_UNAPPROVED, {});
+    this.#inventoryAndPrice = pagedReads(client, GET_INVENTORY_AND_PRICE, {});
   }
 
   /** Basic approval state of one product, looked up by barcode. */
@@ -642,16 +644,22 @@ export class ProductsApi {
     return buyboxInfo;
   }
 
-  getApproved(request: PageRequest): Promise<TrendyolContentPage> {
-    return this.#approved.get(request);
+  getApproved(request: PageRequest, options?: CallOptions): Promise<TrendyolContentPage> {
+    return this.#approved.get(request, options);
   }
 
-  getUnapproved(request: PageRequest): Promise<TrendyolUnapprovedContentPage> {
-    return this.#unapproved.get(request);
+  getUnapproved(
+    request: PageRequest,
+    options?: CallOptions,
+  ): Promise<TrendyolUnapprovedContentPage> {
+    return this.#unapproved.get(request, options);
   }
 
-  getApprovedInventoryAndPrice(request: PageRequest): Promise<TrendyolInventoryPage> {
-    return this.#inventoryAndPrice.get(request);
+  getApprovedInventoryAndPrice(
+    request: PageRequest,
+    options?: CallOptions,
+  ): Promise<TrendyolInventoryPage> {
+    return this.#inventoryAndPrice.get(request, options);
   }
 
   iterateApproved(options?: IterateOptions): AsyncGenerator<PageResult<TrendyolContentPage>> {

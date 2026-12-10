@@ -6,6 +6,7 @@ import {
   defineEndpoint,
   json,
   noBody,
+  pagedReads,
   raw,
 } from "../src/endpoint.ts";
 import {
@@ -101,6 +102,8 @@ const ROUTES = [
   "POST /things/{sellerId}/split",
   "GET /things/raw-throws",
   "GET /things/{sellerId}/headers",
+  "GET /things/{sellerId}/pages/{listId}",
+  "GET /things/token-pages",
   "GET /things/spaced",
   "POST /things/a",
   "POST /things/b",
@@ -614,6 +617,159 @@ describe("pacing key", () => {
     await callEndpoint(client, b, {});
 
     expect(sleeps(fake)).toHaveLength(1);
+  });
+});
+
+const Page = z.object({
+  content: z.array(z.number()),
+  totalPages: z.optional(z.number()),
+  size: z.optional(z.number()),
+  nextPageToken: z.optional(z.string()),
+});
+const PAGED = defineEndpoint({
+  method: "GET",
+  path: "things/{sellerId}/pages/{listId}",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(Page),
+  paging: { maxSize: 50, pageTokens: false },
+});
+const TOKEN_PAGED = defineEndpoint({
+  method: "GET",
+  path: "things/token-pages",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(Page),
+  paging: { maxSize: 100, pageTokens: true },
+});
+
+describe("paged declarations", () => {
+  const pagingSpec = (paging: object, kind: "read" | "write" = "read") =>
+    ({
+      method: "GET",
+      path: "p",
+      kind,
+      pacing: ENDPOINT_PACING,
+      response: noBody,
+      paging,
+    }) as never;
+
+  it("refuses paging on a write, at the type level and when declared", () => {
+    expect(() => defineEndpoint(pagingSpec({}, "write"))).toThrow(TrendyolConfigError);
+    // Never invoked: it only has to compile.
+    const typeCheck = () =>
+      defineEndpoint({
+        method: "POST",
+        path: "w",
+        // @ts-expect-error a paged write would be resent page after page (ADR-0002)
+        kind: "write",
+        pacing: ENDPOINT_PACING,
+        response: noBody,
+        paging: {},
+      });
+    expect(typeCheck).toBeTypeOf("function");
+  });
+
+  it("refuses inconsistent rules when declared", () => {
+    expect(() => defineEndpoint(pagingSpec({ maxSize: 0 }))).toThrow(TrendyolConfigError);
+    expect(() => defineEndpoint(pagingSpec({ maxSize: 10, defaultSize: 20 }))).toThrow(
+      TrendyolConfigError,
+    );
+    expect(() => defineEndpoint(pagingSpec({ allowedSizes: [5], defaultSize: 10 }))).toThrow(
+      TrendyolConfigError,
+    );
+  });
+
+  it("stores the rules resolved, frozen and copied", () => {
+    const allowedSizes = [10, 20];
+    const endpoint = defineEndpoint({
+      method: "GET",
+      path: "frozen",
+      kind: "read",
+      pacing: ENDPOINT_PACING,
+      response: json(Page),
+      paging: { maxSize: 20, allowedSizes, defaultSize: 10 },
+    });
+    allowedSizes.push(30);
+
+    expect(endpoint.paging).toEqual({
+      maxSize: 20,
+      allowedSizes: [10, 20],
+      defaultSize: 10,
+      pageTokens: true,
+      echoesSize: true,
+    });
+    expect(Object.isFrozen(endpoint.paging)).toBe(true);
+    expect(Object.isFrozen(endpoint.paging.allowedSizes)).toBe(true);
+    expect(READ).not.toHaveProperty("paging");
+  });
+
+  it("only pages a declaration with paging rules and a paged response", () => {
+    // Never invoked: it only has to compile.
+    const typeChecks = (client: TrendyolClient) => {
+      // @ts-expect-error READ declares no paging rules
+      pagedReads(client, READ, { params: { itemId: 1 } });
+      const notAPage = defineEndpoint({
+        method: "GET",
+        path: "not-a-page",
+        kind: "read",
+        pacing: ENDPOINT_PACING,
+        response: json(Item),
+        paging: {},
+      });
+      // @ts-expect-error the response has no `content` list
+      pagedReads(client, notAPage, {});
+      // @ts-expect-error the helper owns `page`, `size` and `nextPageToken`
+      pagedReads(client, PAGED, { params: { listId: 1 }, query: { page: 2 } });
+    };
+    expect(typeChecks).toBeTypeOf("function");
+  });
+
+  it("sends filters, params and headers with the helper's page and size", async () => {
+    const { client, requests } = setup(() => ok({ content: [1], totalPages: 1 }));
+    const pages = pagedReads(client, PAGED, {
+      params: { listId: 7 },
+      query: { status: "open" },
+      headers: { storefrontcode: "DE" },
+    });
+
+    await pages.get({ page: 3, size: 50 });
+
+    expect(requests[0]?.url.pathname).toBe("/integration/things/123456/pages/7");
+    expect(requests[0]?.query).toEqual({ status: "open", page: "3", size: "50" });
+    expect(requests[0]?.headers.storefrontcode).toBe("DE");
+  });
+
+  it("sends a page token only to an endpoint with page tokens", async () => {
+    const { client, requests } = setup(() => ok({ content: [] }));
+
+    await pagedReads(client, TOKEN_PAGED, {}).get({ page: 100, size: 100, nextPageToken: "t" });
+    await expect(
+      pagedReads(client, PAGED, { params: { listId: 1 } }).get({
+        page: 1,
+        size: 10,
+        nextPageToken: "t",
+      }),
+    ).rejects.toBeInstanceOf(TrendyolRequestError);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.query).toEqual({ page: "100", size: "100", nextPageToken: "t" });
+  });
+
+  it("passes the call options to every page", async () => {
+    const { client, fake } = setup(() => ok({ content: [1], totalPages: 3 }));
+    fake.script(
+      "GET /things/{sellerId}/pages/{listId}",
+      ok({ content: [1], totalPages: 3 }),
+      rateLimited(),
+    );
+    const pages = pagedReads(client, PAGED, { params: { listId: 1 } });
+
+    const iterator = pages.iterate({ size: 1, retry: false });
+    await iterator.next();
+
+    await expect(iterator.next()).rejects.toBeInstanceOf(TrendyolRateLimitError);
+    expect(fake.requests).toHaveLength(2);
   });
 });
 

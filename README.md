@@ -151,6 +151,25 @@ The maximum page size is 100. Iterators fail rather than silently lose data when
 an empty page that `totalPages` contradicts, a smaller page size than requested, a missing or
 repeated page token, or more than `maxPages` (default 5000) pages.
 
+Every paged `get*` takes `{ signal, retry }` as its last argument, and every `iterate*` (the order stream
+included) accepts them next to `size`, `maxPages` and `start`. Both reach every page fetch: aborting the
+signal rejects with its reason before the next page (and cancels a fetch, pacing wait or 429 backoff in
+flight), and `retry: false` throws `TrendyolRateLimitError` on the first 429 of any page. Pages already
+yielded stay valid, so resume from the last `nextCursor`.
+
+```ts
+const controller = new AbortController();
+for await (const { page, nextCursor } of client.products.iterateApproved({
+  signal: controller.signal,
+  retry: false,
+})) {
+  await saveCheckpoint(nextCursor);
+}
+```
+
+A `nextPageToken` is only accepted by the reads that use page tokens (the product listings); any other paged
+read refuses one with `TrendyolRequestError`.
+
 ### Orders, claims and finance
 
 Every read below is a `GET`, validated, and drops customer personal data (names, e-mail, phone,

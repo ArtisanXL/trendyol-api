@@ -8,16 +8,9 @@ import {
   TrendyolCategoryTree,
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
+import { type CallOptions, callEndpoint, defineEndpoint, json, pagedReads } from "./endpoint.ts";
 import { optional, parseInput, positiveId, storefrontHeaders, text } from "./input.ts";
-import {
-  type IterateOptions,
-  type PagedPages,
-  type PageRequest,
-  type PageResult,
-  type PagingRules,
-  pagedListing,
-} from "./pagination.ts";
+import type { IterateOptions, PagedPages, PageRequest, PageResult } from "./pagination.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 
 /** Trendyol answers HTTP 400 above this size on `product/brands`. */
@@ -25,17 +18,6 @@ export const BRANDS_MAX_SIZE = 2_000;
 export const BRANDS_DEFAULT_SIZE = 1_000;
 /** The documented maximum; the live API was seen to accept more, but that is not guaranteed. */
 export const ATTRIBUTE_VALUES_MAX_SIZE = 1_000;
-
-const BRAND_PAGING: PagingRules = {
-  maxSize: BRANDS_MAX_SIZE,
-  defaultSize: BRANDS_DEFAULT_SIZE,
-  pageTokens: false,
-  echoesSize: false, // the page carries no size, and sizes below 1000 still return 1000 brands
-};
-const ATTRIBUTE_VALUE_PAGING: PagingRules = {
-  maxSize: ATTRIBUTE_VALUES_MAX_SIZE,
-  pageTokens: false,
-};
 
 /**
  * Storefront and language of the response. Sent as the `storefrontcode` and `Accept-Language` headers; any
@@ -68,7 +50,19 @@ const read = <const P extends string, Out>(path: P, schema: Parameters<typeof js
     response: json(schema),
   });
 
-const GET_BRANDS = read("product/brands", TrendyolBrandPage);
+const GET_BRANDS = defineEndpoint({
+  method: "GET",
+  path: "product/brands",
+  kind: "read",
+  pacing: ENDPOINT_PACING,
+  response: json(TrendyolBrandPage),
+  paging: {
+    maxSize: BRANDS_MAX_SIZE,
+    defaultSize: BRANDS_DEFAULT_SIZE,
+    pageTokens: false,
+    echoesSize: false, // the page carries no size, and sizes below 1000 still return 1000 brands
+  },
+});
 const GET_BRANDS_BY_NAME = read("product/brands/by-name", TrendyolBrandList);
 const GET_CATEGORY_TREE = read("product/product-categories", TrendyolCategoryTree);
 const GET_CATEGORY_ATTRIBUTES = defineEndpoint({
@@ -86,6 +80,7 @@ const GET_ATTRIBUTE_VALUES = defineEndpoint({
   pacing: ENDPOINT_PACING,
   numeric: ["categoryId", "attributeId"],
   response: json(TrendyolAttributeValuePage),
+  paging: { maxSize: ATTRIBUTE_VALUES_MAX_SIZE, pageTokens: false },
 });
 const GET_CARGO_PROVIDERS = read("product/lookup/cargo-providers", TrendyolCargoProviderList);
 
@@ -96,18 +91,15 @@ export class CatalogApi {
 
   constructor(client: TrendyolClient) {
     this.#client = client;
-    this.#brands = pagedListing(
-      ({ page, size }: PageRequest) => callEndpoint(client, GET_BRANDS, { query: { page, size } }),
-      BRAND_PAGING,
-    );
+    this.#brands = pagedReads(client, GET_BRANDS, {});
   }
 
   /**
    * One page of the brand list, alphabetical, up to 2000 per page. Trendyol reports no total: a short
    * or empty page (`brands: null`) is the end. Sizes below 1000 are not honoured by Trendyol.
    */
-  getBrands(request: PageRequest): Promise<TrendyolBrandPage> {
-    return this.#brands.get(request);
+  getBrands(request: PageRequest, options?: CallOptions): Promise<TrendyolBrandPage> {
+    return this.#brands.get(request, options);
   }
 
   /**
@@ -151,9 +143,10 @@ export class CatalogApi {
     categoryId: number,
     attributeId: number,
     request: PageRequest,
-    options?: CatalogOptions,
+    options: CatalogOptions & CallOptions = {},
   ): Promise<TrendyolAttributeValuePage> {
-    return this.#attributeValues(categoryId, attributeId, options).get(request);
+    // Only `signal` and `retry` reach the request; the storefront options become headers.
+    return this.#attributeValues(categoryId, attributeId, options).get(request, options);
   }
 
   async *iterateCategoryAttributeValues(
@@ -161,12 +154,8 @@ export class CatalogApi {
     attributeId: number,
     options: IterateOptions & CatalogOptions = {},
   ): AsyncGenerator<PageResult<TrendyolAttributeValuePage>> {
-    const { storefrontCode, acceptLanguage, ...iterate } = options;
-    const listing = this.#attributeValues(categoryId, attributeId, {
-      ...(storefrontCode !== undefined && { storefrontCode }),
-      ...(acceptLanguage !== undefined && { acceptLanguage }),
-    });
-    yield* listing.iterate(iterate);
+    // The storefront options become headers; the paging core reads only its own keys from the rest.
+    yield* this.#attributeValues(categoryId, attributeId, options).iterate(options);
   }
 
   async getCargoProviders(options: CatalogOptions = {}): Promise<TrendyolCargoProvider[]> {
@@ -182,14 +171,9 @@ export class CatalogApi {
     parseInput(positiveId, categoryId, "categoryId");
     parseInput(positiveId, attributeId, "attributeId");
     const headers = storefrontHeaders(options);
-    return pagedListing(
-      ({ page, size }: PageRequest) =>
-        callEndpoint(this.#client, GET_ATTRIBUTE_VALUES, {
-          params: { categoryId, attributeId },
-          query: { page, size },
-          headers,
-        }),
-      ATTRIBUTE_VALUE_PAGING,
-    );
+    return pagedReads(this.#client, GET_ATTRIBUTE_VALUES, {
+      params: { categoryId, attributeId },
+      headers,
+    });
   }
 }

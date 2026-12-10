@@ -1,15 +1,20 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { CallOptions } from "../src/endpoint.ts";
 import {
   ENDPOINT_PACING,
   GROUP_WINDOW_MS,
+  type IterateOptions,
   ORDER_STREAM_MIN_INTERVAL_MS,
   PACING_GROUPS,
   type PacingGroup,
+  type PageRequest,
   STAGE_BASE_URL,
   TrendyolClient,
   type TrendyolClientOptions,
+  TrendyolMalformedResponseError,
   TrendyolRateLimitError,
+  TrendyolRequestError,
   type WriteOptions,
 } from "../src/index.ts";
 import { StageApi } from "../src/stage.ts";
@@ -23,6 +28,7 @@ import {
 import { createItem } from "./fixtures/products.create.ts";
 import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
 
+const DAY_MS = 86_400_000;
 const PDF = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const LINES = [{ lineId: 11, quantity: 2 }];
@@ -154,7 +160,7 @@ const CALLS: readonly (readonly [string, Call])[] = [
     "uploadInvoiceFile",
     (c, _s, o) => c.invoices.uploadInvoiceFile({ shipmentPackageId: 777, file: PDF }, o),
   ],
-  ["getQuestions", (c) => c.questions.getQuestions({}, { page: 0, size: 10 })],
+  ["getQuestions", (c, _s, o) => c.questions.getQuestions({}, { page: 0, size: 10 }, o)],
   ["getQuestionById", (c) => c.questions.getQuestionById(1002)],
   ["answerQuestion", (c, _s, o) => c.questions.answerQuestion(1, "x".repeat(10), o)],
   ["listWebhooks", (c, _s, o) => c.webhooks.list(o)],
@@ -175,39 +181,57 @@ const CALLS: readonly (readonly [string, Call])[] = [
     (c, _s, o) => c.webhooks.deactivate("11111111-1111-4111-8111-111111111111", o),
   ],
   ["getBase", (c) => c.products.getBase("B-1")],
-  ["getApproved", (c) => c.products.getApproved({ page: 0, size: 10 })],
-  ["getUnapproved", (c) => c.products.getUnapproved({ page: 0, size: 10 })],
+  ["getApproved", (c, _s, o) => c.products.getApproved({ page: 0, size: 10 }, o)],
+  ["getUnapproved", (c, _s, o) => c.products.getUnapproved({ page: 0, size: 10 }, o)],
   [
     "getApprovedInventoryAndPrice",
-    (c) => c.products.getApprovedInventoryAndPrice({ page: 0, size: 10 }),
+    (c, _s, o) => c.products.getApprovedInventoryAndPrice({ page: 0, size: 10 }, o),
   ],
-  ["getBrands", (c) => c.catalog.getBrands({ page: 0, size: 10 })],
+  ["getBrands", (c, _s, o) => c.catalog.getBrands({ page: 0, size: 10 }, o)],
   ["getBrandsByName", (c) => c.catalog.getBrandsByName("Nike")],
   ["getCategoryTree", (c) => c.catalog.getCategoryTree()],
   ["getCategoryAttributes", (c) => c.catalog.getCategoryAttributes(411)],
   [
     "getCategoryAttributeValues",
-    (c) => c.catalog.getCategoryAttributeValues(411, 47, { page: 0, size: 10 }),
+    (c, _s, o) => c.catalog.getCategoryAttributeValues(411, 47, { page: 0, size: 10 }, o),
   ],
   ["getCargoProviders", (c) => c.catalog.getCargoProviders()],
   [
     "getSettlements",
-    (c) =>
+    (c, _s, o) =>
       c.finance.getSettlements(
         { transactionType: "Sale", paymentOrderId: 1 },
         { page: 0, size: 500 },
+        o,
       ),
   ],
   [
     "getOtherFinancials",
-    (c) =>
+    (c, _s, o) =>
       c.finance.getOtherFinancials(
         { transactionType: "Stoppage", paymentOrderId: 1 },
         { page: 0, size: 500 },
+        o,
       ),
   ],
-  ["getPaymentOrders", (c) => c.finance.getPaymentOrders({ page: 0, size: 10 })],
-  ["getCargoInvoiceItems", (c) => c.finance.getCargoInvoiceItems(55, { page: 0, size: 10 })],
+  ["getPaymentOrders", (c, _s, o) => c.finance.getPaymentOrders({ page: 0, size: 10 }, o)],
+  [
+    "getCargoInvoiceItems",
+    (c, _s, o) => c.finance.getCargoInvoiceItems(55, { page: 0, size: 10 }, o),
+  ],
+  ["getClaims", (c, _s, o) => c.claims.getClaims({}, { page: 0, size: 10 }, o)],
+  [
+    "getCompensationTickets",
+    (c, _s, o) => c.claims.getCompensationTickets({}, { page: 0, size: 10 }, o),
+  ],
+  [
+    "getPackagesStream",
+    (c, _s, o) =>
+      c.orders.getPackagesStream(
+        { lastModifiedStartDate: c.now() - DAY_MS, lastModifiedEndDate: c.now() },
+        o,
+      ),
+  ],
   ["createTestOrder", (_c, s, o) => s.createTestOrder(createTestOrderInput() as never, o)],
   ["updateTestOrderStatus", (_c, s, o) => s.updateTestOrderStatus(1, statusInput, o)],
   ["updateTestClaimToWaitingInAction", (_c, s, o) => s.moveTestClaimToWaitingInAction(1, o)],
@@ -248,6 +272,9 @@ const DEFAULT_WINDOW_OPS = new Set([
   "getOtherFinancials",
   "getPaymentOrders",
   "getCargoInvoiceItems",
+  "getClaims",
+  "getCompensationTickets",
+  "getPackagesStream",
 ]);
 /** Group column of every docs/endpoints.md table row that has one: operation name -> raw cell. */
 function docGroups(): Map<string, string> {
@@ -432,6 +459,10 @@ const DECLARATIONS: Record<string, string> = {
   getOtherFinancials: `GET ${FIN}/otherfinancials read`,
   getPaymentOrders: `GET ${FIN}/payment-order read`,
   getCargoInvoiceItems: `GET ${FIN}/cargo-invoice/{invoiceId}/items read`,
+  // paged reads of claims and the order stream
+  getClaims: "GET /order/sellers/{sellerId}/claims read",
+  getCompensationTickets: "GET /tex/compensation/sellers/{sellerId}/tickets read",
+  getPackagesStream: "GET /order/sellers/{sellerId}/orders/stream read",
   // webhooks
   listWebhooks: `GET ${WH} read`,
   createWebhook: `POST ${WH} write`,
@@ -497,22 +528,12 @@ describe("method, path template and kind on the wire", () => {
 const NO_OPTIONS = new Set([
   "getBatchRequestResult",
   "getUpdateAudits",
-  "getQuestions",
   "getQuestionById",
   "getBase",
-  "getApproved",
-  "getUnapproved",
-  "getApprovedInventoryAndPrice",
-  "getBrands",
   "getBrandsByName",
   "getCategoryTree",
   "getCategoryAttributes",
-  "getCategoryAttributeValues",
   "getCargoProviders",
-  "getSettlements",
-  "getOtherFinancials",
-  "getPaymentOrders",
-  "getCargoInvoiceItems",
 ]);
 /** `webhooks.list` takes only a `signal`. */
 const SIGNAL_ONLY = new Set(["listWebhooks"]);
@@ -605,3 +626,310 @@ describe("pacing group of every paced method", () => {
     expect(GROUP_WINDOW_MS.webhooks).toBe(10_000);
   });
 });
+
+/** The paging rules a paged read must show on the wire, written out so a declaration cannot drift silently. */
+interface WireRules {
+  maxSize: number;
+  allowedSizes?: readonly number[];
+  defaultSize: number;
+  pageTokens: boolean;
+  echoesSize: boolean;
+}
+
+type PageCall = (
+  client: TrendyolClient,
+  request: PageRequest,
+  options?: CallOptions,
+) => Promise<unknown>;
+type IterateCall = (client: TrendyolClient, options: IterateOptions) => AsyncGenerator<unknown>;
+
+interface PagedOp {
+  route: string;
+  rules: WireRules;
+  get: PageCall;
+  iterate: IterateCall;
+  /** The list key of the page body, and one item the page schema accepts. */
+  list: "content" | "brands" | "data";
+  item: unknown;
+}
+
+const NO_TOKENS = { pageTokens: false, echoesSize: true } as const;
+const product = (route: string, item: unknown) => ({
+  route: `GET ${PR}/products/${route}`,
+  rules: { maxSize: 100, defaultSize: 100, pageTokens: true, echoesSize: true },
+  list: "content" as const,
+  item,
+});
+const FINANCE_RULES = {
+  maxSize: 1000,
+  allowedSizes: [500, 1000],
+  defaultSize: 500,
+  ...NO_TOKENS,
+};
+const SALE = { transactionType: "Sale", paymentOrderId: 1 } as const;
+const STOPPAGE = { transactionType: "Stoppage", paymentOrderId: 1 } as const;
+const VARIANTS = { contentId: 1, productMainId: "m", variants: [] };
+
+const PAGED_OPS: Record<string, PagedOp> = {
+  getApproved: {
+    ...product("approved", {
+      ...VARIANTS,
+      title: "t",
+      brand: { id: 1, name: "b" },
+      category: { id: 1, name: "c" },
+      images: [],
+    }),
+    get: (c, r, o) => c.products.getApproved(r, o),
+    iterate: (c, o) => c.products.iterateApproved(o),
+  },
+  getUnapproved: {
+    ...product("unapproved", {}),
+    get: (c, r, o) => c.products.getUnapproved(r, o),
+    iterate: (c, o) => c.products.iterateUnapproved(o),
+  },
+  getApprovedInventoryAndPrice: {
+    ...product("approved/inventory-and-price", VARIANTS),
+    get: (c, r, o) => c.products.getApprovedInventoryAndPrice(r, o),
+    iterate: (c, o) => c.products.iterateApprovedInventoryAndPrice(o),
+  },
+  getBrands: {
+    route: "GET /product/brands",
+    rules: { maxSize: 2000, defaultSize: 1000, pageTokens: false, echoesSize: false },
+    get: (c, r, o) => c.catalog.getBrands(r, o),
+    iterate: (c, o) => c.catalog.iterateBrands(o),
+    list: "brands",
+    item: { id: 1, name: "b" },
+  },
+  getCategoryAttributeValues: {
+    route: "GET /product/categories/{categoryId}/attributes/{attributeId}/values",
+    rules: { maxSize: 1000, defaultSize: 1000, ...NO_TOKENS },
+    get: (c, r, o) => c.catalog.getCategoryAttributeValues(411, 47, r, o),
+    iterate: (c, o) => c.catalog.iterateCategoryAttributeValues(411, 47, o),
+    list: "content",
+    item: { attributeValueId: 1, attributeValue: "v" },
+  },
+  getSettlements: {
+    route: `GET ${FIN}/settlements`,
+    rules: FINANCE_RULES,
+    get: (c, r, o) => c.finance.getSettlements(SALE, r, o),
+    iterate: (c, o) => c.finance.iterateSettlements(SALE, o),
+    list: "content",
+    item: { id: "1", transactionType: "Sale" },
+  },
+  getOtherFinancials: {
+    route: `GET ${FIN}/otherfinancials`,
+    rules: FINANCE_RULES,
+    get: (c, r, o) => c.finance.getOtherFinancials(STOPPAGE, r, o),
+    iterate: (c, o) => c.finance.iterateOtherFinancials(STOPPAGE, o),
+    list: "content",
+    item: { id: "1", transactionType: "Stoppage" },
+  },
+  getPaymentOrders: {
+    route: `GET ${FIN}/payment-order`,
+    rules: { maxSize: 10, defaultSize: 10, ...NO_TOKENS },
+    get: (c, r, o) => c.finance.getPaymentOrders(r, o),
+    iterate: (c, o) => c.finance.iteratePaymentOrders(o),
+    list: "content",
+    item: { id: 1 },
+  },
+  getCargoInvoiceItems: {
+    route: `GET ${FIN}/cargo-invoice/{invoiceId}/items`,
+    rules: { maxSize: 1000, defaultSize: 500, pageTokens: false, echoesSize: false },
+    get: (c, r, o) => c.finance.getCargoInvoiceItems(55, r, o),
+    iterate: (c, o) => c.finance.iterateCargoInvoiceItems(55, o),
+    list: "content",
+    item: {},
+  },
+  getClaims: {
+    route: "GET /order/sellers/{sellerId}/claims",
+    rules: { maxSize: 200, defaultSize: 200, pageTokens: false, echoesSize: false },
+    get: (c, r, o) => c.claims.getClaims({}, r, o),
+    iterate: (c, o) => c.claims.iterateClaims({}, o),
+    list: "content",
+    item: { claimId: "c" },
+  },
+  getCompensationTickets: {
+    route: "GET /tex/compensation/sellers/{sellerId}/tickets",
+    rules: { maxSize: 200, defaultSize: 200, pageTokens: false, echoesSize: false },
+    get: (c, r, o) => c.claims.getCompensationTickets({}, r, o),
+    iterate: (c, o) => c.claims.iterateCompensationTickets({}, o),
+    list: "data",
+    item: {},
+  },
+  getQuestions: {
+    route: "GET /qna/sellers/{sellerId}/questions/filter",
+    rules: { maxSize: 200, defaultSize: 200, ...NO_TOKENS },
+    get: (c, r, o) => c.questions.getQuestions({}, r, o),
+    iterate: (c, o) => c.questions.iterateQuestions({}, o),
+    list: "content",
+    item: { id: 1 },
+  },
+};
+
+/** A page body of `op` with `count` items and the envelope fields (ignored where the schema has none). */
+function pageOf(op: PagedOp, count: number, envelope: { totalPages?: number; size?: number } = {}) {
+  return { ...envelope, [op.list]: Array.from({ length: count }, () => op.item) };
+}
+
+/** A client on a fake whose route for `op` answers every request with `body`. */
+function pagedFake(route: string, body: unknown) {
+  const fake = createFakeTrendyol();
+  fake.route(route, () => jsonResponse(body));
+  const client = new TrendyolClient({ ...fake.clientOptions(), rateLimit: false });
+  return { fake, client };
+}
+
+describe("paging rules of every paged read on the wire", () => {
+  it("covers every paged read in the call table", () => {
+    const names = new Set(CALLS.map(([name]) => name));
+    for (const op of Object.keys(PAGED_OPS)) expect(names, op).toContain(op);
+    expect(Object.keys(PAGED_OPS)).toHaveLength(12);
+  });
+
+  it.each(Object.entries(PAGED_OPS))("%s", async (_name, op) => {
+    const { rules } = op;
+    const { fake, client } = pagedFake(op.route, pageOf(op, 0));
+    const sent = () => fake.requests.at(-1)?.query;
+    const refused = async (request: PageRequest) => {
+      const before = fake.requests.length;
+      await expect(op.get(client, request)).rejects.toBeInstanceOf(TrendyolRequestError);
+      expect(fake.requests, JSON.stringify(request)).toHaveLength(before);
+    };
+
+    // The largest size is sent; one more is refused before any request.
+    await op.get(client, { page: 0, size: rules.maxSize });
+    expect(sent()?.size).toBe(String(rules.maxSize));
+    await refused({ page: 0, size: rules.maxSize + 1 });
+
+    // Sizes outside the allowed ones are refused where the endpoint has them.
+    const below = (rules.allowedSizes?.[0] ?? 2) - 1;
+    if (rules.allowedSizes) {
+      await refused({ page: 0, size: below });
+    } else {
+      await op.get(client, { page: 0, size: below });
+      expect(sent()?.size).toBe(String(below));
+    }
+
+    // A deep page needs a token iff the endpoint uses page tokens, and a token is sent iff it does.
+    const deep = { page: Math.ceil(10_000 / rules.maxSize), size: rules.maxSize };
+    if (rules.pageTokens) {
+      await refused(deep);
+      await op.get(client, { ...deep, nextPageToken: "tok" });
+      expect(sent()?.nextPageToken).toBe("tok");
+    } else {
+      await op.get(client, deep);
+      expect(sent()).not.toHaveProperty("nextPageToken");
+      expect(sent()?.page).toBe(String(deep.page));
+      await refused({ ...deep, nextPageToken: "tok" });
+    }
+
+    // The first request of an iteration carries the default size.
+    const before = fake.requests.length;
+    await collect(op.iterate(client, {}));
+    expect(fake.requests.slice(before).map((request) => request.query.size)).toEqual([
+      String(rules.defaultSize),
+    ]);
+    fake.assertDone();
+  });
+
+  it.each(Object.entries(PAGED_OPS))(
+    "%s: a short page reporting a smaller size fails iff the endpoint echoes size",
+    async (_name, op) => {
+      const size = op.rules.defaultSize;
+      const { fake, client } = pagedFake(op.route, pageOf(op, 0, { size: size - 1 }));
+
+      const iteration = collect(op.iterate(client, {}));
+
+      if (op.rules.echoesSize) {
+        await expect(iteration).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
+      } else {
+        await expect(iteration).resolves.toHaveLength(1);
+      }
+      fake.assertDone();
+    },
+  );
+});
+
+const STREAM_ITEM = { shipmentPackageId: 1, orderNumber: "o" };
+
+/** Every iteration, with a fake answering its first page with one that promises more. */
+const ITERATIONS: readonly (readonly [
+  string,
+  {
+    route: string;
+    body: unknown;
+    iterate: (client: TrendyolClient, signal: AbortSignal) => AsyncGenerator<unknown>;
+  },
+])[] = [
+  ...Object.values(PAGED_OPS).map((op) => {
+    const size = op.rules.allowedSizes?.[0] ?? 1;
+    const name = String(op.iterate).match(/\.(iterate\w+)\(/)?.[1] ?? op.route;
+    return [
+      name,
+      {
+        route: op.route,
+        body: pageOf(op, size, { totalPages: 2, size }),
+        iterate: (client: TrendyolClient, signal: AbortSignal) =>
+          op.iterate(client, { size, signal }),
+      },
+    ] as const;
+  }),
+  [
+    "iteratePackagesStream",
+    {
+      route: "GET /order/sellers/{sellerId}/orders/stream",
+      body: { content: [STREAM_ITEM], hasMore: true, nextCursor: "next-1" },
+      iterate: (client, signal) =>
+        client.orders.iteratePackagesStream(
+          { lastModifiedStartDate: client.now() - DAY_MS, lastModifiedEndDate: client.now() },
+          { signal },
+        ),
+    },
+  ],
+];
+
+describe("an abort in the middle of an iteration", () => {
+  it("covers every iteration method", () => {
+    expect(ITERATIONS.map(([name]) => name).sort()).toEqual(
+      [
+        "iterateApproved",
+        "iterateUnapproved",
+        "iterateApprovedInventoryAndPrice",
+        "iterateBrands",
+        "iterateCategoryAttributeValues",
+        "iterateSettlements",
+        "iterateOtherFinancials",
+        "iteratePaymentOrders",
+        "iterateCargoInvoiceItems",
+        "iterateClaims",
+        "iterateCompensationTickets",
+        "iterateQuestions",
+        "iteratePackagesStream",
+      ].sort(),
+    );
+  });
+
+  it.each(ITERATIONS)(
+    "%s fetches nothing after the abort",
+    async (_name, { route, body, iterate }) => {
+      const { fake, client } = pagedFake(route, body);
+      const controller = new AbortController();
+      const reason = new Error("caller gave up");
+      const iterator = iterate(client, controller.signal);
+
+      const first = await iterator.next();
+      controller.abort(reason);
+
+      expect(first.done).toBe(false);
+      await expect(iterator.next()).rejects.toBe(reason);
+      expect(fake.requests).toHaveLength(1);
+      fake.assertDone();
+    },
+  );
+});
+
+async function collect<T>(generator: AsyncGenerator<T>): Promise<T[]> {
+  const results: T[] = [];
+  for await (const result of generator) results.push(result);
+  return results;
+}
