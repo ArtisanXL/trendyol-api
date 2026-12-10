@@ -14,8 +14,17 @@ export function pathSegment(value: string | number, name = "id"): string {
   return encodeURIComponent(text);
 }
 
-/** Like {@link pathSegment}, but the value must be a digits-only id. */
+/**
+ * Like {@link pathSegment}, but the value must be a digits-only id. A `number` must also be a safe integer:
+ * above 2^53 it has already lost digits, and its string form would send a different id. Larger ids (up to
+ * 19 digits) are passed as a string.
+ */
 export function numericPathId(value: string | number, name = "id"): string {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new TrendyolRequestError(
+      `\`${name}\` must be a whole number within the safe range; pass larger values as a string`,
+    );
+  }
   const text = String(value);
   if (!NUMERIC_ID_PATTERN.test(text)) {
     throw new TrendyolRequestError(`\`${name}\` must be a numeric id`);

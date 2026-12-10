@@ -102,12 +102,18 @@ export const positiveId: Rule<number> = (value, path) => {
   return value as number;
 };
 
-/** A `positiveId` that may also be given as a digit string of up to 16 digits; always returns the number. */
-export const looseId: Rule<number> = (value, path) =>
-  positiveId(
-    typeof value === "string" && /^[0-9]{1,16}$/.test(value) ? Number(value) : value,
-    path,
-  );
+/**
+ * A Trendyol id as the client returns it: a positive safe integer, or the same id as a digits-only string
+ * (responses parse ids into strings, so `lineId: "123"` can be passed back as read). Always returns the
+ * number, so the request body carries a JSON number. Strings outside the safe integer range are refused.
+ */
+export const looseId: Rule<number> = (value, path) => {
+  const id = typeof value === "string" && /^[0-9]+$/.test(value) ? Number(value) : value;
+  if (!Number.isSafeInteger(id) || (id as number) < 1) {
+    fail(path, "must be a positive whole number or a digit string within the safe integer range");
+  }
+  return id as number;
+};
 
 /** A finite number; `positive` demands > 0, `min` demands >= `min`, `max` demands <= `max`. */
 export const finite =

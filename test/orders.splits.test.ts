@@ -126,7 +126,6 @@ describe("orders.splitPackageByLines", () => {
       [777, [[]]],
       [777, [[0]]],
       [777, [[1.5]]],
-      [777, [["11"]]],
       [777, [[11], []]],
       [777, "11"],
       [777, null],
@@ -199,7 +198,6 @@ describe("orders.splitPackageByQuantity", () => {
       { lineQuantities: [{ lineId: 11, quantities: [0, 2] }] },
       { lineQuantities: [{ lineId: 11, quantities: [1.5] }] },
       { lineQuantities: [{ lineId: 11, quantities: 2 }] },
-      { lineQuantities: [{ lineId: "11", quantities: [1] }] },
     ];
     for (const input of bad) {
       await rejectsLocally((c) => c.orders.splitPackageByQuantity(777, input as never));
@@ -315,9 +313,7 @@ describe("manual delivery and return", () => {
     expect(requests.every((r) => r.body === undefined)).toBe(true);
   });
 
-  it("refuses a tracking number given as an unsafe number and accepts the string form", async () => {
-    await rejectsLocally((c) => c.orders.manualDeliverByTrackingNumber(2 ** 53));
-    await rejectsLocally((c) => c.orders.manualReturnByTrackingNumber(2 ** 60));
+  it("accepts a tracking number above the safe range as a string", async () => {
     const { client, requests } = answering(MANUAL_DELIVER_TRACKING, status(200));
     await client.orders.manualDeliverByTrackingNumber("7320000000000001999");
     expect(requests[0]?.url.href).toBe(`${SELLER}/manual-deliver/7320000000000001999`);

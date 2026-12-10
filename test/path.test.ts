@@ -38,6 +38,29 @@ describe("path safety", () => {
     expect(() => buildPath("/x/{id}", {}, [])).toThrow(TrendyolRequestError);
   });
 
+  it("refuses a numeric parameter given as an unsafe-integer number, and accepts its string form", () => {
+    const template = "/x/{trackingNumber}";
+    for (const unsafe of [
+      2 ** 53,
+      Number("9007199254740993"),
+      Number("7330000000000000123"),
+      1.5,
+      Number.NaN,
+    ]) {
+      expect(() => buildPath(template, { trackingNumber: unsafe }, ["trackingNumber"])).toThrow(
+        new TrendyolRequestError(
+          "`trackingNumber` must be a whole number within the safe range; pass larger values as a string",
+        ),
+      );
+    }
+    expect(buildPath(template, { trackingNumber: "7330000000000000123" }, ["trackingNumber"])).toBe(
+      "/x/7330000000000000123",
+    );
+    expect(
+      buildPath(template, { trackingNumber: Number.MAX_SAFE_INTEGER }, ["trackingNumber"]),
+    ).toBe("/x/9007199254740991");
+  });
+
   it("refuses traversal, query and fragment in the final path before sending", async () => {
     const { client, requests } = make();
     for (const path of [

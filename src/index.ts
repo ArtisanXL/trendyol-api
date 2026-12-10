@@ -119,6 +119,7 @@ export type {
   CargoProviderCode,
   CreateCommonLabelInput,
   LaborCost,
+  LineId,
   OrderStreamQuery,
   PackageLineQuantity,
   SplitByQuantityInput,

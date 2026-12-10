@@ -297,7 +297,7 @@ describe("domain modules use the input module for lists and items", () => {
       ),
     ).toBe("`input.claimItems[0].reasonId` must be a whole number");
     expect(await messageFrom(client.orders.splitPackageByLines(1, [[1], [2, 0]]))).toBe(
-      "`groups[1][1]` must be a positive whole number",
+      "`groups[1][1]` must be a positive whole number or a digit string within the safe integer range",
     );
     expect(
       await messageFrom(
@@ -324,9 +324,6 @@ describe("domain modules use the input module for lists and items", () => {
       client.claims.getClaims({ claimItemStatus: null as never }, { page: 0, size: 10 }),
     ).resolves.toBeDefined();
 
-    expect(await messageFrom(client.orders.manualDeliverByTrackingNumber(2 ** 60))).toBe(
-      "`cargoTrackingNumber` must be a whole number within the safe range; pass larger values as a string",
-    );
     const description = "x".repeat(501);
     expect(
       await messageFrom(
