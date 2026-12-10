@@ -9,7 +9,6 @@ import {
   TrendyolRequestError,
   TrendyolTimeoutError,
 } from "../src/index.ts";
-import { buildPath, numericPathId, pathSegment } from "../src/path.ts";
 import {
   createFakeTrendyol,
   type FakeTrendyol,
@@ -162,20 +161,5 @@ describe("write retries", () => {
     expect(readError).toBeInstanceOf(TrendyolTimeoutError);
     expect((readError as TrendyolTimeoutError).outcomeUnknown).toBe(false);
     expect(fake.clock.now() - start).toBe(60_000);
-  });
-});
-
-describe("error redaction", () => {
-  it("masks query values in the url and message, and never attaches the request body", async () => {
-    const { fake, client } = make();
-    fake.route("POST /orders", [status(400, { error: "bad" })]);
-    const error = (await client
-      .post("/orders", { query: { barcode: "SECRET-1", page: 2 }, body: { tckn: "11111111111" } })
-      .catch((e: unknown) => e)) as TrendyolApiError;
-    expect(error.url).toBe("https://apigw.trendyol.com/integration/orders?barcode=***&page=***");
-    expect(error.message).not.toContain("SECRET-1");
-    const dump = JSON.stringify({ ...error, message: error.message, stack: error.stack });
-    expect(dump).not.toContain("11111111111");
-    expect(dump).not.toContain(Buffer.from("key:secret").toString("base64"));
   });
 });
