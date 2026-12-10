@@ -6,13 +6,14 @@ import {
 } from "./claim-extras-schemas.ts";
 import { TrendyolCreatedClaim } from "./claim-write-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
-import { assertWindow } from "./dates.ts";
 import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
 import {
   blob,
   boolean,
+  dateWindow,
   integer,
   list,
+  lookbackOf,
   nonEmptyString,
   nullish,
   object,
@@ -149,30 +150,9 @@ const plainIdRule = refine(trimmedId, (value) =>
   value === "." || value === ".." ? "must be a plain id" : undefined,
 );
 
-/** Epoch milliseconds, given both or neither, the end not before the start. */
-const datePair = {
-  startDate: optional(integer()),
-  endDate: optional(integer()),
-};
-const checkDatePair = ({
-  startDate,
-  endDate,
-}: {
-  startDate: number | undefined;
-  endDate: number | undefined;
-}) => {
-  if ((startDate === undefined) !== (endDate === undefined)) {
-    return "needs `startDate` and `endDate` together";
-  }
-  return startDate !== undefined && endDate !== undefined && endDate < startDate
-    ? "has an `endDate` before its `startDate`"
-    : undefined;
-};
-const compensationQueryRule = refine(object(datePair), checkDatePair);
-const claimsQueryRule = refine(
-  object({ ...datePair, claimItemStatus: nullish(nonEmptyString()) }),
-  checkDatePair,
-);
+/** Compensation tickets document no span or look-back limit. */
+const compensationWindow = dateWindow();
+const claimsQueryRule = object({ claimItemStatus: nullish(nonEmptyString()) });
 
 const claimBodyRule = object({
   orderNumber: string(),
@@ -214,7 +194,7 @@ const claimIssueRule = object({
 });
 
 export interface CompensationTicketsQuery {
-  /** Epoch milliseconds; give both or neither. */
+  /** Epoch milliseconds; give both or neither. No span or look-back limit is documented, so none is checked. */
   startDate?: number;
   endDate?: number;
 }
@@ -379,7 +359,7 @@ export class ClaimsApi {
   #compensationListing(
     query: CompensationTicketsQuery,
   ): PagedPages<TrendyolCompensationTicketPage> {
-    const { startDate, endDate } = parseInput(compensationQueryRule, query, "query");
+    const { startDate, endDate } = parseInput(compensationWindow, query, "query");
     return pagedListing(
       ({ page, size }) =>
         callEndpoint(this.#client, GET_COMPENSATION_TICKETS, {
@@ -390,13 +370,12 @@ export class ClaimsApi {
   }
 
   #listing(query: ClaimsQuery): PagedPages<TrendyolClaimPage> {
-    const { startDate, endDate, claimItemStatus } = parseInput(claimsQueryRule, query, "query");
-    if (startDate !== undefined && endDate !== undefined) {
-      assertWindow(
-        { startDate, endDate },
-        { maxLookbackDays: this.#client.maxLookbackDays, now: this.#client.now() },
-      );
-    }
+    const { startDate, endDate } = parseInput(
+      dateWindow({ lookback: lookbackOf(this.#client) }),
+      query,
+      "query",
+    );
+    const { claimItemStatus } = parseInput(claimsQueryRule, query, "query");
     return pagedListing(
       ({ page, size }) =>
         callEndpoint(this.#client, GET_CLAIMS, {

@@ -23,6 +23,19 @@ All request input is checked by one module, `src/input.ts` (ADR-0003): combinato
 - `updateBoxInfo`: `deci` and `boxQuantity` must be positive, and at least one is required (stage's refusals; the docs mark neither required). `deci` of `createCommonLabel` and `processAlternativeDelivery` only needs to be non-negative.
 - `updatePriceAndInventory`: no local price check (`listPrice` below `salePrice` is sent as is, #43). The documented cap of 1000 items applies; an empty list is accepted (no documented minimum).
 - `getBuyboxInformation`: at most 10 barcodes (documented); an empty list is not refused (no documented minimum).
+- `getQuestions`: `startDate` and `endDate` must be given together, our own rule since a lone end has no documented meaning (it used to be sent). Each end must be a safe integer; it no longer has to be non-negative, a rule the docs do not state. No span or look-back limit, as the Q&A docs state none.
+- `getUpdateAudits`: `storefrontCode` and `acceptLanguage` must be plain header values, our own rule (as for the catalog reads) so a value cannot break or inject a header; they used to be sent unchecked.
+
+**Date windows.** One rule, `dateWindow`, checks every `startDate`/`endDate` pair: both or neither (both for the order stream's `lastModifiedStartDate`/`lastModifiedEndDate`), safe-integer epoch milliseconds, the end not before the start, plus the endpoint's own limits as options. Errors name the field (`` `query.endDate` must be at most 15 days after `startDate` ``).
+
+| Method                                   | Span limit | Look-back limit (`maxLookbackDays`) |
+| ---------------------------------------- | ---------- | ----------------------------------- |
+| `getPackagesStream` (required)           | 14 days    | yes                                 |
+| `getClaims`                              | none       | yes                                 |
+| `getSettlements`, `getOtherFinancials`   | 15 days    | yes                                 |
+| `getCompensationTickets`, `getQuestions` | none       | none                                |
+
+**Storefront and language headers.** One rule checks `storefrontCode` and `acceptLanguage`: a non-blank value of plain characters (letters, digits, space and `,;=.*_-`), sent as `storefrontcode` and `Accept-Language` (`getAddresses` and `createBrand` used to spell the first `storeFrontCode`; header names are case-insensitive). Endpoint limits on top: `getAddresses` takes two uppercase letters, `createBrand` 2 to 8 ASCII letters (default `TR`). The catalog reads and `getUpdateAudits` take any plain value; Trendyol answers 400 for a storefront it does not serve.
 
 ## Rate-limit groups
 

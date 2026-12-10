@@ -9,7 +9,7 @@ import {
 } from "./catalog-schemas.ts";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
-import { optional, parseInput, positiveId, refine, text } from "./input.ts";
+import { optional, parseInput, positiveId, storefrontHeaders, text } from "./input.ts";
 import {
   type IterateOptions,
   type PagedPages,
@@ -37,11 +37,10 @@ const ATTRIBUTE_VALUE_PAGING: PagingRules = {
   pageTokens: false,
 };
 
-const headerValue = refine(text(), (value) =>
-  /^[A-Za-z0-9 ,;=.*_-]+$/.test(value) ? undefined : "must be a plain header value",
-);
-
-/** Storefront and language of the response. Sent as the `storefrontcode` and `Accept-Language` headers. */
+/**
+ * Storefront and language of the response. Sent as the `storefrontcode` and `Accept-Language` headers; any
+ * plain header value is accepted, and Trendyol answers 400 for a storefront it does not serve.
+ */
 export interface CatalogOptions {
   /** Country code of the storefront; Turkey when omitted. */
   storefrontCode?: string;
@@ -57,19 +56,6 @@ export interface CategoryTreeOptions extends CatalogOptions {
 export interface CategoryAttributesOptions extends CatalogOptions {
   /** `true` keeps only required attributes, `false` only optional ones. */
   required?: boolean;
-}
-
-function headersOf(options: CatalogOptions = {}): Record<string, string> {
-  const headers: Record<string, string> = {};
-  const entries = [
-    ["storefrontcode", "storefrontCode", options.storefrontCode],
-    ["Accept-Language", "acceptLanguage", options.acceptLanguage],
-  ] as const;
-  for (const [header, option, value] of entries) {
-    if (value === undefined) continue;
-    headers[header] = parseInput(headerValue, value, option);
-  }
-  return headers;
 }
 
 /** Reference data has no documented service group: the per-endpoint window is intentional. */
@@ -141,7 +127,7 @@ export class CatalogApi {
   /** The category tree. The unfiltered tree is about 275 KB. */
   async getCategoryTree(options: CategoryTreeOptions = {}): Promise<TrendyolCategory[]> {
     parseInput(optional(text()), options.name, "name");
-    const headers = headersOf(options);
+    const headers = storefrontHeaders(options);
     return callEndpoint(this.#client, GET_CATEGORY_TREE, {
       query: { name: options.name },
       headers,
@@ -153,7 +139,7 @@ export class CatalogApi {
     options: CategoryAttributesOptions = {},
   ): Promise<TrendyolCategoryAttributes> {
     parseInput(positiveId, categoryId, "categoryId");
-    const headers = headersOf(options);
+    const headers = storefrontHeaders(options);
     return callEndpoint(this.#client, GET_CATEGORY_ATTRIBUTES, {
       params: { categoryId },
       query: { required: options.required },
@@ -184,7 +170,7 @@ export class CatalogApi {
   }
 
   async getCargoProviders(options: CatalogOptions = {}): Promise<TrendyolCargoProvider[]> {
-    const headers = headersOf(options);
+    const headers = storefrontHeaders(options);
     return callEndpoint(this.#client, GET_CARGO_PROVIDERS, { headers });
   }
 
@@ -195,7 +181,7 @@ export class CatalogApi {
   ): PagedPages<TrendyolAttributeValuePage> {
     parseInput(positiveId, categoryId, "categoryId");
     parseInput(positiveId, attributeId, "attributeId");
-    const headers = headersOf(options);
+    const headers = storefrontHeaders(options);
     return pagedListing(
       ({ page, size }: PageRequest) =>
         callEndpoint(this.#client, GET_ATTRIBUTE_VALUES, {

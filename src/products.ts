@@ -5,14 +5,15 @@ import {
   bytes,
   fail,
   finite,
+  type HeaderLimit,
   integer,
   list,
   object,
   optional,
   parseInput,
-  pattern,
   positiveId,
   refine,
+  storefrontHeaders,
   text,
 } from "./input.ts";
 import {
@@ -81,7 +82,7 @@ export interface UpdateAuditsOptions {
   size?: number;
   /** `SUCCESS`, `FAIL` or `RUNNING`. */
   status?: string;
-  /** Header `storefrontcode`; Trendyol defaults to `TR`. */
+  /** Header `storefrontcode`, a plain header value (checked before any request); Trendyol defaults to `TR`. */
   storefrontCode?: string;
   /** `tr`, `en`, `ro`, `ar` or `el`; Trendyol defaults to `en`. */
   acceptLanguage?: string;
@@ -98,7 +99,7 @@ export interface CreateBrandInput {
 }
 
 export interface CreateBrandOptions extends WriteOptions {
-  /** Header `storeFrontCode`; default `TR`. */
+  /** Header `storefrontcode`, 2 to 8 ASCII letters; default `TR`. */
   storefrontCode?: string;
 }
 
@@ -110,7 +111,11 @@ export interface WaitForBatchOptions {
   signal?: AbortSignal;
 }
 
-const STOREFRONT_CODE_PATTERN = /^[A-Za-z]{2,8}$/;
+/** The storefront format `createBrand` accepts; see its JSDoc for what stage answered. */
+const BRAND_STOREFRONT: HeaderLimit = {
+  pattern: /^[A-Za-z]{2,8}$/,
+  expectation: "2 to 8 ASCII letters",
+};
 
 const IMAGE_TYPES: readonly { magic: readonly number[]; type: string; ext: string }[] = [
   { magic: [0x89, 0x50, 0x4e, 0x47], type: "image/png", ext: "png" },
@@ -440,7 +445,7 @@ export class ProductsApi {
    * content type and a file extension, which are derived from those bytes. Empty files are refused. The docs
    * state no size limit and none is checked here (stage, 2026-12-07: images from 69 B to 11 MB gave 201; a
    * 31 MB upload hit the 30 s client timeout, outcome unknown). Sent as multipart form data with the
-   * `storeFrontCode` header (default `TR`, 2 to 8 ASCII letters; stage accepts `TR`, `RO`, `DE`, in any case,
+   * `storefrontcode` header (default `TR`, 2 to 8 ASCII letters; stage accepts `TR`, `RO`, `DE`, in any case,
    * and answers 400 `invalid.storefrontcode` for `AZ`, `INTL`, `GB`). Stage also enforces the 3-image maximum
    * (400 `brand.images.count.max`). Resolves with the new `brandId` (a string).
    * Not retried on 5xx or network errors (`outcomeUnknown`). A repeated name answers 400 `brandAlreadyExists`,
@@ -452,10 +457,9 @@ export class ProductsApi {
     options: CreateBrandOptions = {},
   ): Promise<TrendyolCreatedBrand> {
     const { name, images } = parseInput(brandRule, input, "input");
-    const storefrontCode = parseInput(
-      pattern(STOREFRONT_CODE_PATTERN, "2 to 8 ASCII letters"),
-      options.storefrontCode ?? "TR",
-      "storefrontCode",
+    const headers = storefrontHeaders(
+      { storefrontCode: options.storefrontCode ?? "TR" },
+      BRAND_STOREFRONT,
     );
     const form = new FormData();
     form.append("name", name);
@@ -467,12 +471,7 @@ export class ProductsApi {
       const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
       form.append("images", blob, `image-${index + 1}.${kind.ext}`);
     }
-    return callEndpoint(
-      this.#client,
-      CREATE_BRAND,
-      { form, headers: { storeFrontCode: storefrontCode } },
-      options,
-    );
+    return callEndpoint(this.#client, CREATE_BRAND, { form, headers }, options);
   }
 
   /**
@@ -546,6 +545,9 @@ export class ProductsApi {
    * `page` from 1 and sends ISO-8601 date strings, which are returned as received. Stage (2026-12-07)
    * answers 500 `internal.error` when `status` is left out (seen for one content id); with `status`
    * `SUCCESS`, `FAIL` or `RUNNING` it answers 200, so pass `status` until Trendyol clarifies.
+   * `storefrontCode` and `acceptLanguage` must be plain header values, our own rule (as for the catalog reads)
+   * so a value cannot break or inject a header; a blank or unsafe one is refused before any request (they
+   * used to be sent unchecked).
    * @experimental `status`-less call fails on stage as of 2026-12-07 (ADR-0008, #37).
    */
   async getUpdateAudits(
@@ -559,9 +561,7 @@ export class ProductsApi {
       { page, size },
       "options",
     );
-    const headers: Record<string, string> = {};
-    if (storefrontCode !== undefined) headers.storefrontcode = storefrontCode;
-    if (acceptLanguage !== undefined) headers["Accept-Language"] = acceptLanguage;
+    const headers = storefrontHeaders({ storefrontCode, acceptLanguage });
     return callEndpoint(
       this.#client,
       GET_UPDATE_AUDITS,

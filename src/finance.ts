@@ -1,5 +1,4 @@
 import type { TrendyolClient } from "./client.ts";
-import { assertWindow } from "./dates.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
 import { TrendyolRequestError } from "./errors.ts";
 import {
@@ -8,6 +7,8 @@ import {
   TrendyolPaymentOrderPage,
 } from "./finance-schemas.ts";
 import {
+  dateWindow,
+  lookbackOf,
   nonEmptyString,
   optional,
   parseInput,
@@ -217,7 +218,7 @@ export class FinanceApi {
     endpoint: "settlements" | "otherfinancials",
     query: FinancialQuery<string> & { transactionSubType?: string },
   ): PagedPages<TrendyolFinancialPage> {
-    const { transactionType, startDate, endDate, paymentDate, transactionSubType } = query;
+    const { transactionType, paymentDate, transactionSubType } = query;
     parseInput(nonEmptyString(), transactionType, "transactionType");
     const paymentOrderId = parseInput(
       optional(paymentOrderIdRule),
@@ -225,23 +226,14 @@ export class FinanceApi {
       "paymentOrderId",
     );
     parseInput(optional(isoDate), paymentDate, "paymentDate");
-    if (startDate === undefined && endDate === undefined) {
-      if (paymentDate === undefined && paymentOrderId === undefined) {
-        throw new TrendyolRequestError(
-          "give `startDate` and `endDate`, or `paymentDate`, or `paymentOrderId`",
-        );
-      }
-    } else {
-      if (startDate === undefined || endDate === undefined) {
-        throw new TrendyolRequestError("`startDate` and `endDate` must be given together");
-      }
-      assertWindow(
-        { startDate, endDate },
-        {
-          maxDays: FINANCE_MAX_WINDOW_DAYS,
-          maxLookbackDays: this.#client.maxLookbackDays,
-          now: this.#client.now(),
-        },
+    const { startDate, endDate } = parseInput(
+      dateWindow({ maxDays: FINANCE_MAX_WINDOW_DAYS, lookback: lookbackOf(this.#client) }),
+      query,
+      "query",
+    );
+    if (startDate === undefined && paymentDate === undefined && paymentOrderId === undefined) {
+      throw new TrendyolRequestError(
+        "give `startDate` and `endDate`, or `paymentDate`, or `paymentOrderId`",
       );
     }
     if (transactionSubType !== undefined) {

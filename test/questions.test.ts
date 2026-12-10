@@ -155,6 +155,29 @@ describe("questions.getQuestions", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("refuses a window with only one end, naming the missing field", async () => {
+    const { client, requests } = make();
+    await expect(
+      client.questions.getQuestions({ startDate: 5 }, { page: 0, size: 10 }),
+    ).rejects.toThrow("`query.endDate` must be given together with `startDate`");
+    await expect(
+      client.questions.getQuestions({ endDate: 5 }, { page: 0, size: 10 }),
+    ).rejects.toThrow("`query.startDate` must be given together with `endDate`");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("has no look-back limit and no window cap", async () => {
+    const { client, requests } = answering(QUESTIONS, jsonResponse({ content: [] }));
+    await client.questions.getQuestions(
+      { startDate: 0, endDate: Date.UTC(2030, 0, 1) },
+      {
+        page: 0,
+        size: 10,
+      },
+    );
+    expect(requests).toHaveLength(1);
+  });
+
   it("iterates every page", async () => {
     const pages = [
       questionPage([question({ id: 1 }), question({ id: 2 })], { page: 0, size: 2, totalPages: 2 }),

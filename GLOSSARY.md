@@ -30,6 +30,18 @@ _Avoid_: Verb, method type
 Trendyol's test environment, where test orders can be created without touching real customers.
 _Avoid_: Sandbox, staging, test environment
 
+**Date window**:
+A start and an end in epoch milliseconds that a read filters by, given both or neither, with an endpoint's own span and look-back limits.
+_Avoid_: Date range, period
+
+**Look-back**:
+How far into the past a date window may start; the client's `maxLookbackDays`, 85 by default.
+_Avoid_: Retention, history limit
+
+**Storefront**:
+The country site of Trendyol a call is made for, sent as the `storefrontcode` header; Turkey (`TR`) by default.
+_Avoid_: Market, region, locale
+
 ### Catalogue
 
 **Product**:
