@@ -32,7 +32,7 @@ export const MODULE_ENDPOINTS: Readonly<Record<string, Readonly<Record<string, A
     products: PRODUCT_ENDPOINTS,
     questions: QUESTION_ENDPOINTS,
     seller: SELLER_ENDPOINTS,
-    "stage-endpoints": STAGE_ENDPOINTS,
+    stage: STAGE_ENDPOINTS,
     webhooks: WEBHOOK_ENDPOINTS,
   });
 

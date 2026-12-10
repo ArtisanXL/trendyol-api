@@ -180,13 +180,6 @@ function createTestOrderBody(input: CreateTestOrderInput, sellerId: string) {
   };
 }
 
-// The declarations live in a non-entry module, so this entry exports none of them.
-const {
-  createTestOrder: CREATE_TEST_ORDER,
-  updateTestOrderStatus: UPDATE_TEST_ORDER_STATUS,
-  updateTestClaimToWaitingInAction: MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION,
-} = STAGE_ENDPOINTS;
-
 const statusRule = object({
   status: oneOf(TEST_ORDER_STATUSES),
   lines: list(object({ lineId: looseId, quantity: positiveId }), { min: 1 }),
@@ -230,7 +223,7 @@ export class StageApi {
     options: WriteOptions = {},
   ): Promise<TrendyolTestOrderCreated> {
     const body = createTestOrderBody(input, this.#client.sellerId);
-    return callEndpoint(this.#client, CREATE_TEST_ORDER, { body }, options);
+    return callEndpoint(this.#client, STAGE_ENDPOINTS.createTestOrder, { body }, options);
   }
 
   /**
@@ -248,7 +241,7 @@ export class StageApi {
     const body = statusBody(input);
     await callEndpoint(
       this.#client,
-      UPDATE_TEST_ORDER_STATUS,
+      STAGE_ENDPOINTS.updateTestOrderStatus,
       { params: { packageId: packageIdNumber }, body },
       options,
     );
@@ -267,7 +260,7 @@ export class StageApi {
     const packageNumber = parseInput(looseId, shipmentPackageId, "shipmentPackageId");
     await callEndpoint(
       this.#client,
-      MOVE_TEST_CLAIM_TO_WAITING_IN_ACTION,
+      STAGE_ENDPOINTS.updateTestClaimToWaitingInAction,
       { body: { shipmentPackageId: packageNumber } },
       options,
     );

@@ -284,17 +284,21 @@ describe("README", () => {
   });
 });
 
-/** Basenames of the `src/*.ts` files that call `defineEndpoint(`. */
+/**
+ * The domain names of the `src/*.ts` files that call `defineEndpoint(`: the basename, with an `-endpoints`
+ * suffix dropped (`stage-endpoints.ts` declares the `stage` domain's endpoints).
+ */
 const declaringModules = readdirSync(new URL("../src/", import.meta.url))
   .filter((name) => name.endsWith(".ts"))
   .filter((name) =>
     /\bdefineEndpoint\(/.test(readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")),
   )
-  .map((name) => name.slice(0, -".ts".length));
+  .map((name) => name.slice(0, -".ts".length).replace(/-endpoints$/, ""));
 
 describe("the endpoint registry", () => {
   it("takes the keyed declarations of every module that declares an endpoint", () => {
     expect(declaringModules).toContain("orders");
+    expect(declaringModules).toContain("stage");
     expect(Object.keys(MODULE_ENDPOINTS).sort()).toEqual([...declaringModules].sort());
   });
 
