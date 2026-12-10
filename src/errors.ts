@@ -150,9 +150,8 @@ export class TrendyolRedirectError extends TrendyolError {
 export class TrendyolResponseTooLargeError extends TrendyolError {
   override name = "TrendyolResponseTooLargeError";
   /**
-   * True for a write (for the raw `client.get/post/...`, any verb but `GET`): the 2xx says the server may
-   * already have applied it. Always false for reads. Set together with `writeAccepted` until #109, and
-   * `writeAccepted` takes precedence: do not send the write again.
+   * Never set by the client: a 2xx write answer is an accepted write, not an unknown outcome, so check
+   * `writeAccepted` (or use {@link writeOutcome}). The constructor keeps it false whenever `writeAccepted` is true.
    */
   readonly outcomeUnknown: boolean;
   /**
@@ -173,7 +172,7 @@ export class TrendyolResponseTooLargeError extends TrendyolError {
         ? `Trendyol accepted the write (2xx) but its answer exceeded the ${maxBytes} byte limit; do not send it again, read it back to find it.`
         : `Trendyol API response exceeded the ${maxBytes} byte limit`,
     );
-    this.outcomeUnknown = options.outcomeUnknown ?? false;
+    this.outcomeUnknown = !writeAccepted && (options.outcomeUnknown ?? false);
     this.writeAccepted = writeAccepted;
   }
 }
@@ -211,7 +210,6 @@ export class TrendyolMalformedResponseError extends TrendyolError {
  *
  * 1. `"accepted"`: a `TrendyolError` with `writeAccepted: true`. Trendyol answered 2xx, so the write took effect
  *    (an accepted write, GLOSSARY). Never send it again; read it back, allowing for it not being visible yet.
- *    This wins over `outcomeUnknown`, which an oversized 2xx write answer still sets until #109.
  * 2. `"rejected"`: a `TrendyolApiError` (its 401, 403 and 429 subclasses included, a 429 after its retries)
  *    with a 4xx status, a `TrendyolRequestError` or a `TrendyolConfigError`. Trendyol refused the request, or
  *    it was never sent. That proves no more than a refusal; it is safe to fix the input and send it again.

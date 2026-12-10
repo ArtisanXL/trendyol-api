@@ -31,14 +31,7 @@ const apiError = (status: number) => new TrendyolApiError({ ...init, status });
 describe("writeOutcome", () => {
   it.each<[string, unknown]>([
     ["a malformed write answer", new TrendyolMalformedResponseError({ writeAccepted: true })],
-    [
-      "an oversized write answer with both flags",
-      new TrendyolResponseTooLargeError(1000, { writeAccepted: true, outcomeUnknown: true }),
-    ],
-    [
-      "an oversized write answer with only writeAccepted (after #109)",
-      new TrendyolResponseTooLargeError(1000, { writeAccepted: true }),
-    ],
+    ["an oversized write answer", new TrendyolResponseTooLargeError(1000, { writeAccepted: true })],
   ])("is accepted for %s", (_label, error) => {
     expect(writeOutcome(error)).toBe("accepted");
   });
