@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolApiError, TrendyolClient } from "../src/index.ts";
-import { claimWriteResults } from "./fixtures/live/claim-write-results.ts";
+import { claimWriteResults } from "../src/testing/captures/claim-write-results.ts";
 
-// Observed stage answers (test/fixtures/live/claim-write-results.ts) replayed through the real methods.
+// Observed stage answers (src/testing/captures/claim-write-results.ts) replayed through the real methods.
 
 function clientAnswering(status: number, body: unknown) {
   return new TrendyolClient({

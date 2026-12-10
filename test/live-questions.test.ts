@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
-import { createClaimCapture } from "./fixtures/live/claim-create.ts";
-import { questionByIdCapture, questionPageCaptures } from "./fixtures/live/questions.ts";
+import { createClaimCapture } from "../src/testing/captures/claim-create.ts";
+import { questionByIdCapture, questionPageCaptures } from "../src/testing/captures/questions.ts";
 
 // Sanitized stage captures (see the header of the fixture), replayed through the real methods.
 

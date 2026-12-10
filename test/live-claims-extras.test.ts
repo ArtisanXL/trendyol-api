@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { TrendyolClient } from "../src/index.ts";
-import { claimIssueReasonCaptures } from "./fixtures/live/claim-issue-reasons.ts";
-import { claimItemAuditCaptures } from "./fixtures/live/claim-item-audits.ts";
-import { compensationTicketWindows } from "./fixtures/live/compensation-tickets.ts";
+import { claimIssueReasonCaptures } from "../src/testing/captures/claim-issue-reasons.ts";
+import { claimItemAuditCaptures } from "../src/testing/captures/claim-item-audits.ts";
+import { compensationTicketWindows } from "../src/testing/captures/compensation-tickets.ts";
 
 // Sanitized captures of real responses (scripts/capture-fixtures.mjs), replayed through the real methods.
 
@@ -23,9 +23,10 @@ function clientServing(pages: unknown[]) {
 
 describe("captured claim issue reasons", () => {
   it("parses the reference list", async () => {
-    const [{ pages }] = claimIssueReasonCaptures as unknown as [{ pages: unknown[][] }];
+    const [capture] = claimIssueReasonCaptures;
+    const pages = capture?.pages ?? [];
     const reasons = await clientServing(pages).claims.getClaimIssueReasons();
-    expect(reasons).toHaveLength((pages[0] as unknown[]).length);
+    expect(reasons).toHaveLength(pages[0]?.length ?? 0);
     expect(reasons.length).toBeGreaterThan(0);
     for (const reason of reasons) {
       expect(reason.id).toMatch(/^\d+$/);
@@ -35,15 +36,15 @@ describe("captured claim issue reasons", () => {
 });
 
 describe("captured claim item audits", () => {
-  const captures = claimItemAuditCaptures as unknown as { parentId: string; pages: unknown[][] }[];
+  const captures = claimItemAuditCaptures;
 
   it("parses every captured trail without actor data", async () => {
     expect(captures.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captures) {
-      const audits = await clientServing(pages).claims.getClaimItemAudits(parentId);
-      expect(audits).toHaveLength((pages[0] as unknown[]).length);
+      const audits = await clientServing(pages).claims.getClaimItemAudits(String(parentId));
+      expect(audits).toHaveLength(pages[0]?.length ?? 0);
       for (const audit of audits) {
-        expect(audit.claimItemId).toBe(parentId);
+        expect(audit.claimItemId).toBe(String(parentId));
         expect(audit.newStatus).toEqual(expect.any(String));
       }
       expect(JSON.stringify(audits)).not.toContain("executor");
@@ -53,10 +54,7 @@ describe("captured claim item audits", () => {
 
 describe("captured compensation tickets", () => {
   it("parses every captured page, including empty ones", async () => {
-    const windows = compensationTicketWindows as unknown as {
-      params: { startDate: number; endDate: number };
-      pages: { data: unknown[] | null }[];
-    }[];
+    const windows = compensationTicketWindows;
     expect(windows.length).toBeGreaterThan(0);
     for (const { params, pages } of windows) {
       let count = 0;

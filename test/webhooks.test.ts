@@ -6,12 +6,12 @@ import {
   TrendyolRateLimitError,
   TrendyolRequestError,
 } from "../src/index.ts";
-import { createRecordingFetch } from "../src/testing.ts";
 import {
   webhookErrorCaptures,
   webhookListCapture,
   webhookWriteOutcomes,
-} from "./fixtures/live/webhook-crud.ts";
+} from "../src/testing/captures/webhook-crud.ts";
+import { createRecordingFetch } from "../src/testing.ts";
 import {
   createdAnswer,
   FAKE_API_KEY,

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { type TrendyolCategory, TrendyolClient } from "../src/index.ts";
-import { brandPages } from "./fixtures/live/brands.ts";
-import { brandsByNameReads } from "./fixtures/live/brands-by-name.ts";
-import { cargoProviderReads } from "./fixtures/live/cargo-providers.ts";
-import { categoryAttributeValueReads } from "./fixtures/live/category-attribute-values.ts";
-import { categoryAttributeReads } from "./fixtures/live/category-attributes.ts";
-import { categoryTreeReads } from "./fixtures/live/category-tree.ts";
-import { productBaseReads } from "./fixtures/live/product-base.ts";
+import { brandPages } from "../src/testing/captures/brands.ts";
+import { brandsByNameReads } from "../src/testing/captures/brands-by-name.ts";
+import { cargoProviderReads } from "../src/testing/captures/cargo-providers.ts";
+import { categoryAttributeValueReads } from "../src/testing/captures/category-attribute-values.ts";
+import { categoryAttributeReads } from "../src/testing/captures/category-attributes.ts";
+import { categoryTreeReads } from "../src/testing/captures/category-tree.ts";
+import { productBaseReads } from "../src/testing/captures/product-base.ts";
 
 // Sanitized captures of real reference-data responses (scripts/capture-fixtures.mjs): they prove the schemas
 // accept what Trendyol really sends. Reference lists are trimmed, so counts are those of the capture.
@@ -44,11 +44,11 @@ function countNodes(nodes: TrendyolCategory[]): number {
 
 describe("captured product base reads", () => {
   it("parses every captured barcode lookup", async () => {
-    const captured = productBaseReads as unknown as { parentId: string; pages: unknown[] }[];
+    const captured = productBaseReads;
     expect(captured.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captured) {
-      const result = await clientServing(pages).products.getBase(parentId);
-      expect(result.barcode).toBe(parentId);
+      const result = await clientServing(pages).products.getBase(String(parentId));
+      expect(result.barcode).toBe(String(parentId));
     }
   });
 });
@@ -91,11 +91,11 @@ describe("captured categories", () => {
   });
 
   it("parses every captured attribute list", async () => {
-    const captured = categoryAttributeReads as unknown as { parentId: number; pages: unknown[] }[];
+    const captured = categoryAttributeReads;
     expect(captured.length).toBeGreaterThan(0);
     for (const { parentId, pages } of captured) {
-      const result = await clientServing(pages).catalog.getCategoryAttributes(parentId);
-      const raw = (pages[0] as { categoryAttributes: unknown[] }).categoryAttributes;
+      const result = await clientServing(pages).catalog.getCategoryAttributes(Number(parentId));
+      const raw = pages[0]?.categoryAttributes ?? [];
       expect(result.categoryAttributes).toHaveLength(raw.length);
       for (const attribute of result.categoryAttributes) {
         expect(attribute.attribute.id).toEqual(expect.any(Number));
@@ -104,18 +104,14 @@ describe("captured categories", () => {
   });
 
   it("parses every captured attribute value page", async () => {
-    const captured = categoryAttributeValueReads as unknown as {
-      categoryId: number;
-      attributeId: number;
-      pages: { content: unknown[] | null; page: number; size: number }[];
-    }[];
+    const captured = categoryAttributeValueReads;
     expect(captured.length).toBeGreaterThan(0);
     for (const { categoryId, attributeId, pages } of captured) {
       const client = clientServing(pages);
       for (const raw of pages) {
         const result = await client.catalog.getCategoryAttributeValues(categoryId, attributeId, {
-          page: raw.page,
-          size: raw.size,
+          page: raw.page ?? 0,
+          size: raw.size ?? 0,
         });
         expect(result.content).toHaveLength(raw.content?.length ?? 0);
       }
