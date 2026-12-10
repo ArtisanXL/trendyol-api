@@ -11,7 +11,12 @@ import {
   type TrendyolClientOptions,
 } from "../src/index.ts";
 import { StageApi } from "../src/stage.ts";
-import { createFakeTrendyol, type FakeTrendyol, networkError } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  jsonResponse,
+  networkError,
+} from "../src/testing.ts";
 import { createItem } from "./fixtures/product-create-writes.ts";
 import { createTestOrderInput, statusInput } from "./fixtures/stage.ts";
 
@@ -245,6 +250,18 @@ function expectedFromDoc(cell: string): string {
 
 const docs = docGroups();
 
+/**
+ * A fake whose probed routes all answer 200 `{}`, so no call depends on a capture covering its arguments and
+ * `assertDone()` can hold every test to "matched a known route". Only the wire is read here, not the body.
+ */
+function probeFake(): FakeTrendyol {
+  const fake = createFakeTrendyol({ baseUrl: STAGE_BASE_URL });
+  for (const expected of Object.values(DECLARATIONS)) {
+    fake.route(expected.replace(/ (read|write)$/, ""), () => jsonResponse({}));
+  }
+  return fake;
+}
+
 type Connection = { client: TrendyolClient; stage: StageApi };
 
 function connect(fake: FakeTrendyol, options: Partial<TrendyolClientOptions>): Connection {
@@ -276,7 +293,7 @@ const WINDOW_NAMES = new Map<number, string>([
 
 /** Virtual time between the requests of two back-to-back calls, with the groups in `off` switched off. */
 async function gapOf(call: Call, off: ReadonlySet<PacingGroup>): Promise<number> {
-  const fake = createFakeTrendyol({ baseUrl: STAGE_BASE_URL });
+  const fake = probeFake();
   const groups = Object.fromEntries(
     GROUPS.map((group) => [
       group,
@@ -291,6 +308,7 @@ async function gapOf(call: Call, off: ReadonlySet<PacingGroup>): Promise<number>
   await settle(call, connection);
   const [first, second] = fake.requests;
   expect(fake.requests, "one request per call").toHaveLength(2);
+  fake.assertDone();
   return (second?.at as number) - (first?.at as number);
 }
 
@@ -318,7 +336,7 @@ async function pacingsOf(call: Call): Promise<string[]> {
  * kind from a lost response: only a write leaves its outcome unknown.
  */
 async function wireShapeOf(call: Call): Promise<string[]> {
-  const fake = createFakeTrendyol({ baseUrl: STAGE_BASE_URL });
+  const fake = probeFake();
   const connection = connect(fake, { rateLimit: false });
   await settle(call, connection);
   const routes = fake.requests.map((request) => String(request.route));
@@ -328,9 +346,8 @@ async function wireShapeOf(call: Call): Promise<string[]> {
   const error = await settle(call, connection);
   const outcomeUnknown = (error as { outcomeUnknown?: unknown } | undefined)?.outcomeUnknown;
   if (typeof outcomeUnknown !== "boolean") throw new Error(`no outcomeUnknown on ${String(error)}`);
-  // The lost response reached the same route. (No `assertDone`: a read whose arguments no capture covers is
-  // unmatched, but its route, the only thing read here, still matched.)
   expect(fake.requests.map((request) => request.route)).toEqual([route, route]);
+  fake.assertDone();
   return [`${route} ${outcomeUnknown ? "write" : "read"}`];
 }
 
