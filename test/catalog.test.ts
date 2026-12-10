@@ -394,6 +394,11 @@ describe("catalog category attribute values", () => {
     ).rejects.toBeInstanceOf(TrendyolMalformedResponseError);
     expect(fake.requests[0]?.url.search).toBe("?page=0&size=1000");
   });
+
+  it("defers iterateCategoryAttributeValues validation to the first read", async () => {
+    const iterator = client.catalog.iterateCategoryAttributeValues(0, 1);
+    await expect(iterator.next()).rejects.toBeInstanceOf(TrendyolRequestError);
+  });
 });
 
 describe("catalog cargo providers", () => {
@@ -433,5 +438,12 @@ describe("catalog cargo providers", () => {
       TrendyolRequestError,
     );
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it("refuses blank storefront and language options", async () => {
+    await expect(client.catalog.getCargoProviders({ storefrontCode: "  " })).rejects.toBeInstanceOf(
+      TrendyolRequestError,
+    );
+    expect(fake.requests).toEqual([]);
   });
 });

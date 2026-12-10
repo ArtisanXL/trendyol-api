@@ -12,18 +12,6 @@ beforeEach(() => {
 afterEach(() => fake.assertDone());
 
 describe("integration review fixes", () => {
-  it("refuses blank storefront and language options", async () => {
-    await expect(
-      instance.catalog.getCargoProviders({ storefrontCode: "  " }),
-    ).rejects.toBeInstanceOf(TrendyolRequestError);
-    expect(fake.requests).toEqual([]);
-  });
-
-  it("defers iterateCategoryAttributeValues validation to the first read", async () => {
-    const iterator = instance.catalog.iterateCategoryAttributeValues(0, 1);
-    await expect(iterator.next()).rejects.toBeInstanceOf(TrendyolRequestError);
-  });
-
   it("keeps the address list when a default address is malformed", async () => {
     fake.route("GET /sellers/{sellerId}/addresses", () =>
       jsonResponse({
