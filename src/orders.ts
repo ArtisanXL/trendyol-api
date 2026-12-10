@@ -393,8 +393,7 @@ export class OrdersApi {
    * Moves a package to `Picking` or `Invoiced`; the new status shows in the order stream a moment later.
    * Resolves when Trendyol answers 200 (no body). Never retried after a 5xx or network error
    * (`outcomeUnknown`): read the package back before sending again. `invoiceNumber` is any non-empty string.
-   * Line ids may be given as read (a string, as `TrendyolOrderLine.lineId` returns them) or as
-   * numbers; they are sent as numbers.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async updatePackageStatus(
@@ -431,8 +430,7 @@ export class OrdersApi {
   /**
    * Reports lines the seller cannot supply ("unable to supply"). The package is cancelled and Trendyol
    * creates a new one under the same order number, with a new package id. Irreversible.
-   * Line ids may be given as read (a string, as `TrendyolOrderLine.lineId` returns them) or as
-   * numbers; they are sent as numbers.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    * @experimental Stage-checked on 2026-12-03 (ADR-0008).
    */
   async cancelOrderPackageItem(
@@ -535,8 +533,7 @@ export class OrdersApi {
    * for labor cost"), whatever the package status (Created, Picking, Invoiced, Shipped), the number of
    * lines or the cost. Every stage test-order line comes back in category 626, so no eligible package could
    * be made and the success path is unverified. An unknown line is a 404 (2026-12-03).
-   * `orderLineId` may be given as read (a string, as `TrendyolOrderLine.lineId` returns it) or as a number;
-   * it is sent as a number.
+   * `orderLineId` may be given as read, as a string or a number ({@link LineId}).
    * @experimental Success path unverified on stage as of 2026-12-07 (ADR-0008, #38).
    */
   async updateLaborCosts(
@@ -560,7 +557,8 @@ export class OrdersApi {
    * in Created and Invoiced; the condition is not identified. PTT packages always answered 400
    * `PACKAGE_STATUS_NOT_VALID` (error body `{ error: { status, errors: [{ code, type, title }] } }`),
    * and so does a Shipped Aras package. TEX is not reachable on stage (`changeCargoProvider` to `TEXMP`
-   * answers 409 `CPE007`).
+   * answers 409 `CPE007`). Pass a tracking number above 2^53 as a string: such a number has lost digits and
+   * is refused.
    */
   async createCommonLabel(
     cargoTrackingNumber: number | string,
@@ -597,6 +595,7 @@ export class OrdersApi {
    * 2026-12-03 stage seemed to send a PDF link; that was not reproduced. Stage answers 200 for any numeric
    * tracking number, also one that belongs to no package, always with one canned label, so it never showed
    * an empty or "not ready" answer; a non-numeric number is a 500. Stage-checked on 2026-12-07 (ADR-0008).
+   * Pass a tracking number above 2^53 as a string: such a number has lost digits and is refused.
    */
   async getCommonLabel(
     cargoTrackingNumber: number | string,
@@ -615,8 +614,7 @@ export class OrdersApi {
    * Splits lines off a package. One group sends `/split`, several groups send `/multi-split` (one new
    * package per group); both leave the original `UnPacked`, and lines left out of every group move
    * together into a package of their own. Only Created, Picking and Invoiced packages can be split.
-   * Line ids may be given as read (a string, as `TrendyolOrderLine.lineId` returns them) or as
-   * numbers; they are sent as numbers.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    *
    * Every call creates new packages, so it is NOT safe to repeat: it is retried only after a 429 (pass
    * `retry: false` to turn that off). After ANY 5xx (502 and 504 included; stage even answered 500 to
@@ -664,8 +662,7 @@ export class OrdersApi {
    * (`/quantity-split`). Same safety rules as {@link splitPackageByLines}: not safe to repeat, only a 429
    * is retried, and after ANY 5xx or `outcomeUnknown` read the order stream (`originPackageIds`) before
    * resending. Stage returns no new package ids.
-   * Line ids may be given as read (a string, as `TrendyolOrderLine.lineId` returns them) or as
-   * numbers; they are sent as numbers.
+   * Line ids may be given as read, as a string or a number ({@link LineId}).
    *
    * Server rules seen on stage on 2026-12-07 (not enforced here): a quantity above the line quantity
    * is a 400 `fulfillment.api.split.is.not.valid.request.generated.the.same.package` (2026-12-03: 500, not

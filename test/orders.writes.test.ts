@@ -348,13 +348,13 @@ describe("line ids as read", () => {
     const { client, requests } = make();
     const expected = (path: string) =>
       `\`${path}\` must be a positive whole number or a digit string within the safe integer range`;
-    const messageOf = (call: Promise<unknown>) =>
+    const messageFrom = (call: Promise<unknown>) =>
       call.then(
         () => "resolved",
         (error: Error) => error.message,
       );
     expect(
-      await messageOf(
+      await messageFrom(
         client.orders.updatePackageStatus(777, {
           status: "Picking",
           lines: [{ lineId, quantity: 1 }],
@@ -362,32 +362,32 @@ describe("line ids as read", () => {
       ),
     ).toBe(expected("input.lines[0].lineId"));
     expect(
-      await messageOf(
+      await messageFrom(
         client.orders.cancelOrderPackageItem(777, {
           lines: [{ lineId, quantity: 1 }],
           reasonId: 500,
         }),
       ),
     ).toBe(expected("input.lines[0].lineId"));
-    expect(await messageOf(client.orders.splitPackageByLines(777, [["1", lineId]]))).toBe(
+    expect(await messageFrom(client.orders.splitPackageByLines(777, [["1", lineId]]))).toBe(
       expected("groups[0][1]"),
     );
     expect(
-      await messageOf(
+      await messageFrom(
         client.orders.splitPackageByQuantity(777, {
           packages: [{ lines: [{ lineId, quantity: 1 }] }],
         }),
       ),
     ).toBe(expected("input.packages[0].lines[0].lineId"));
     expect(
-      await messageOf(
+      await messageFrom(
         client.orders.splitPackageByQuantity(777, {
           lineQuantities: [{ lineId, quantities: [1] }],
         }),
       ),
     ).toBe(expected("input.lineQuantities[0].lineId"));
     expect(
-      await messageOf(
+      await messageFrom(
         client.orders.updateLaborCosts(777, [{ orderLineId: lineId, laborCostPerItem: 1 }]),
       ),
     ).toBe(expected("costs[0].orderLineId"));
