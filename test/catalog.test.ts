@@ -4,9 +4,16 @@ import {
   TrendyolApiError,
   TrendyolClient,
   TrendyolMalformedResponseError,
+  TrendyolRateLimitError,
   TrendyolRequestError,
 } from "../src/index.ts";
-import { createFakeTrendyol, type FakeTrendyol, jsonResponse, status } from "../src/testing.ts";
+import {
+  createFakeTrendyol,
+  type FakeTrendyol,
+  jsonResponse,
+  rateLimited,
+  status,
+} from "../src/testing.ts";
 
 const BRANDS = "GET /product/brands";
 const BRANDS_BY_NAME = "GET /product/brands/by-name";
@@ -223,6 +230,18 @@ describe("catalog category tree", () => {
     expect(fake.requests[0]?.url.search).toBe("?name=Saat");
     expect(fake.requests[0]?.headers.storefrontcode).toBe("AE");
     expect(fake.requests[0]?.headers["accept-language"]).toBe("en");
+  });
+
+  it("takes retry in the same options object, next to the filter and storefront options", async () => {
+    fake.script(CATEGORY_TREE, rateLimited());
+
+    await expect(
+      client.catalog.getCategoryTree({ name: "Saat", storefrontCode: "AE", retry: false }),
+    ).rejects.toBeInstanceOf(TrendyolRateLimitError);
+
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]?.url.search).toBe("?name=Saat");
+    expect(fake.requests[0]?.headers.storefrontcode).toBe("AE");
   });
 
   it("rejects an empty name or bad storefront options before any request", async () => {

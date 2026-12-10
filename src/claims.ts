@@ -122,16 +122,22 @@ export class ClaimsApi {
   }
 
   /** The status history of one claim item: the `id` of an entry in a claim's `claimItems`. */
-  async getClaimItemAudits(claimItemId: string | number): Promise<TrendyolClaimItemAudit[]> {
+  async getClaimItemAudits(
+    claimItemId: string | number,
+    options: CallOptions = {},
+  ): Promise<TrendyolClaimItemAudit[]> {
     const segment = parseInput(plainIdRule, claimItemId, "claimItemId");
-    return callEndpoint(this.#client, CLAIM_ENDPOINTS.getClaimItemAudits, {
-      params: { claimItemId: segment },
-    });
+    return callEndpoint(
+      this.#client,
+      CLAIM_ENDPOINTS.getClaimItemAudits,
+      { params: { claimItemId: segment } },
+      options,
+    );
   }
 
   /** Reasons a seller can give when disputing a claim. */
-  async getClaimIssueReasons(): Promise<TrendyolClaimIssueReason[]> {
-    return callEndpoint(this.#client, CLAIM_ENDPOINTS.getClaimIssueReasons, {});
+  async getClaimIssueReasons(options: CallOptions = {}): Promise<TrendyolClaimIssueReason[]> {
+    return callEndpoint(this.#client, CLAIM_ENDPOINTS.getClaimIssueReasons, {}, options);
   }
 
   /** Trendyol Express compensation tickets. Dates are optional; no window limit was found live. */

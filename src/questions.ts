@@ -76,10 +76,16 @@ export class QuestionsApi {
     yield* this.#listing(query).iterate(options);
   }
 
-  async getQuestionById(questionId: string | number): Promise<TrendyolQuestion> {
-    return callEndpoint(this.#client, QUESTION_ENDPOINTS.getQuestion, {
-      params: { id: questionId },
-    });
+  async getQuestionById(
+    questionId: string | number,
+    options: CallOptions = {},
+  ): Promise<TrendyolQuestion> {
+    return callEndpoint(
+      this.#client,
+      QUESTION_ENDPOINTS.getQuestion,
+      { params: { id: questionId } },
+      options,
+    );
   }
 
   /**

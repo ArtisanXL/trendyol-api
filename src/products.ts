@@ -1,6 +1,6 @@
 import { pollBatch } from "./batch-completion.ts";
 import { pollDurationRule, TrendyolBatchAccepted, TrendyolBatchResult } from "./batch-schemas.ts";
-import type { CallOptions } from "./call-options.ts";
+import { type CallOptions, callOptionsOf } from "./call-options.ts";
 import {
   BRAND_STOREFRONT,
   brandForm,
@@ -54,7 +54,7 @@ import { ENDPOINT_PACING } from "./rate-limit.ts";
 const DEFAULT_WAIT_INTERVAL_MS = 2000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 
-export interface UpdateAuditsOptions {
+export interface UpdateAuditsOptions extends CallOptions {
   page?: number;
   size?: number;
   /** `SUCCESS`, `FAIL` or `RUNNING`. */
@@ -63,7 +63,6 @@ export interface UpdateAuditsOptions {
   storefrontCode?: string;
   /** `tr`, `en`, `ro`, `ar` or `el`; Trendyol defaults to `en`. */
   acceptLanguage?: string;
-  signal?: AbortSignal;
 }
 
 export interface CreateBrandOptions extends CallOptions {
@@ -206,9 +205,14 @@ export class ProductsApi {
   }
 
   /** Basic approval state of one product, looked up by barcode. */
-  async getBase(barcode: string): Promise<TrendyolProductBase> {
+  async getBase(barcode: string, options: CallOptions = {}): Promise<TrendyolProductBase> {
     parseInput(plainBarcode, barcode, "barcode");
-    return callEndpoint(this.#client, PRODUCT_ENDPOINTS.getProductBase, { params: { barcode } });
+    return callEndpoint(
+      this.#client,
+      PRODUCT_ENDPOINTS.getProductBase,
+      { params: { barcode } },
+      options,
+    );
   }
 
   /**
@@ -440,7 +444,7 @@ export class ProductsApi {
     contentId: number,
     options: UpdateAuditsOptions = {},
   ): Promise<TrendyolUpdateAuditPage> {
-    const { page, size, status, storefrontCode, acceptLanguage, signal } = options;
+    const { page, size, status, storefrontCode, acceptLanguage } = options;
     parseInput(positiveId, contentId, "contentId");
     parseInput(updateAuditsPagingRule, { page, size }, "options");
     const headers = storefrontHeaders({ storefrontCode, acceptLanguage });
@@ -448,7 +452,7 @@ export class ProductsApi {
       this.#client,
       PRODUCT_ENDPOINTS.getUpdateAudits,
       { params: { contentId }, query: { page, size, status }, headers },
-      signal ? { signal } : {},
+      callOptionsOf(options),
     );
   }
 
@@ -459,14 +463,13 @@ export class ProductsApi {
    */
   async getBatchRequestResult(
     batchRequestId: string,
-    options: { signal?: AbortSignal } = {},
+    options: CallOptions = {},
   ): Promise<TrendyolBatchResult> {
-    const { signal } = options;
     return callEndpoint(
       this.#client,
       PRODUCT_ENDPOINTS.getBatchRequestResult,
       { params: { batchRequestId } },
-      signal ? { signal } : {},
+      options,
     );
   }
 

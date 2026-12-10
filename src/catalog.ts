@@ -1,4 +1,4 @@
-import type { CallOptions } from "./call-options.ts";
+import { type CallOptions, callOptionsOf } from "./call-options.ts";
 import type { TrendyolBrand, TrendyolCargoProvider, TrendyolCategory } from "./catalog-schemas.ts";
 import {
   brandNameRule,
@@ -33,12 +33,12 @@ export interface CatalogOptions {
   acceptLanguage?: string;
 }
 
-export interface CategoryTreeOptions extends CatalogOptions {
+export interface CategoryTreeOptions extends CatalogOptions, CallOptions {
   /** Returns the categories at any level whose name contains this text. */
   name?: string;
 }
 
-export interface CategoryAttributesOptions extends CatalogOptions {
+export interface CategoryAttributesOptions extends CatalogOptions, CallOptions {
   /** `true` keeps only required attributes, `false` only optional ones. */
   required?: boolean;
 }
@@ -118,19 +118,27 @@ export class CatalogApi {
   }
 
   /** Brands matching a name (observed: case-insensitive, contains, at most 20 results). */
-  async getBrandsByName(name: string): Promise<TrendyolBrand[]> {
+  async getBrandsByName(name: string, options: CallOptions = {}): Promise<TrendyolBrand[]> {
     parseInput(brandNameRule, name, "name");
-    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getBrandsByName, { query: { name } });
+    return callEndpoint(
+      this.#client,
+      CATALOG_ENDPOINTS.getBrandsByName,
+      { query: { name } },
+      options,
+    );
   }
 
   /** The category tree. The unfiltered tree is about 275 KB. */
   async getCategoryTree(options: CategoryTreeOptions = {}): Promise<TrendyolCategory[]> {
     parseInput(categoryNameRule, options.name, "name");
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCategoryTree, {
-      query: { name: options.name },
-      headers,
-    });
+    // Only `signal` and `retry` reach the request; the storefront options become headers.
+    return callEndpoint(
+      this.#client,
+      CATALOG_ENDPOINTS.getCategoryTree,
+      { query: { name: options.name }, headers },
+      callOptionsOf(options),
+    );
   }
 
   async getCategoryAttributes(
@@ -139,11 +147,12 @@ export class CatalogApi {
   ): Promise<TrendyolCategoryAttributes> {
     parseInput(positiveId, categoryId, "categoryId");
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCategoryAttributes, {
-      params: { categoryId },
-      query: { required: options.required },
-      headers,
-    });
+    return callEndpoint(
+      this.#client,
+      CATALOG_ENDPOINTS.getCategoryAttributes,
+      { params: { categoryId }, query: { required: options.required }, headers },
+      callOptionsOf(options),
+    );
   }
 
   async getCategoryAttributeValues(
@@ -165,9 +174,16 @@ export class CatalogApi {
     yield* this.#attributeValues(categoryId, attributeId, options).iterate(options);
   }
 
-  async getCargoProviders(options: CatalogOptions = {}): Promise<TrendyolCargoProvider[]> {
+  async getCargoProviders(
+    options: CatalogOptions & CallOptions = {},
+  ): Promise<TrendyolCargoProvider[]> {
     const headers = storefrontHeaders(options);
-    return callEndpoint(this.#client, CATALOG_ENDPOINTS.getCargoProviders, { headers });
+    return callEndpoint(
+      this.#client,
+      CATALOG_ENDPOINTS.getCargoProviders,
+      { headers },
+      callOptionsOf(options),
+    );
   }
 
   #attributeValues(
