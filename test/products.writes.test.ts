@@ -3,7 +3,6 @@ import {
   TrendyolClient,
   TrendyolMalformedResponseError,
   TrendyolRequestError,
-  TrendyolTimeoutError,
 } from "../src/index.ts";
 import {
   batchResultCaptures,
@@ -16,7 +15,6 @@ import {
   batchAccepted,
   batchResult,
   batchResultPending,
-  batchResultWithoutStatus,
   buyboxResponse,
 } from "./fixtures/products.writes.ts";
 
@@ -181,76 +179,37 @@ describe("products.getBatchRequestResult", () => {
   });
 });
 
+// The completion rules and the polling loop are tested in batch-completion.test.ts; these cases cover the
+// wiring over HTTP: option checks, the default cadence and the signal reaching each poll.
 describe("products.waitForBatch", () => {
-  it("polls until the top-level status is COMPLETED", async () => {
-    const { fake, client, requests } = make();
-    fake.route(BATCH_RESULT, [
-      jsonResponse(batchResult({ status: "IN_PROGRESS" })),
-      jsonResponse(batchResult({ status: "IN_PROGRESS" })),
-      jsonResponse(batchResult({ status: "COMPLETED" })),
-    ]);
-    const result = await client.products.waitForBatch("batch-1", { intervalMs: 500 });
-    expect(result.status).toBe("COMPLETED");
-    expect(requests).toHaveLength(3);
-    expect(gaps(fake)).toEqual([500, 500]);
-  });
-
-  it("treats a batch with no top-level status as done once every item has a final status (seen on stage)", async () => {
-    const { fake, client, requests } = make();
-    fake.route(BATCH_RESULT, () => jsonResponse(batchResultWithoutStatus()));
-    const result = await client.products.waitForBatch("batch-1");
-    expect(result.status).toBeUndefined();
-    expect(requests).toHaveLength(1);
-  });
-
-  it("keeps polling a status-less batch whose items are missing or still running", async () => {
-    const base = batchResultWithoutStatus();
+  it("polls getBatchRequestResult every 2 s by default until the batch is done", async () => {
     const { fake, client, requests } = make();
     fake.route(BATCH_RESULT, [
       jsonResponse(batchResultPending),
-      jsonResponse({ ...base, items: [] }),
-      jsonResponse({
-        ...base,
-        items: [{ status: "IN_PROGRESS", failureReasons: [] }, base.items[0]],
-      }),
-      jsonResponse(base),
+      jsonResponse(batchResult({ status: "IN_PROGRESS" })),
+      jsonResponse(batchResult()),
     ]);
-    await client.products.waitForBatch("batch-1", { intervalMs: 10 });
-    expect(requests).toHaveLength(4);
-  });
-
-  it("resolves a completed batch with failed items without throwing", async () => {
-    const { fake, client } = make();
-    fake.route(BATCH_RESULT, () => jsonResponse(batchResult()));
     const result = await client.products.waitForBatch("batch-1");
     expect(result.failedItemCount).toBe(1);
+    expect(requests).toHaveLength(3);
+    expect(gaps(fake)).toEqual([2000, 2000]);
   });
 
-  it("throws a timeout error once timeoutMs has passed", async () => {
+  it("validates its options before polling and passes the signal to each poll", async () => {
     const { fake, client, requests } = make();
-    fake.route(BATCH_RESULT, () => jsonResponse(batchResult({ status: "IN_PROGRESS" })));
-    await expect(
-      client.products.waitForBatch("b", { intervalMs: 400, timeoutMs: 1000 }),
-    ).rejects.toBeInstanceOf(TrendyolTimeoutError);
-    expect(requests.length).toBeLessThanOrEqual(4);
-  });
-
-  it("stops when the signal aborts and validates its options", async () => {
-    const controller = new AbortController();
-    const { fake, client, requests } = make();
-    fake.route(BATCH_RESULT, () => {
-      controller.abort();
-      return jsonResponse(batchResult({ status: "IN_PROGRESS" }));
-    });
-    await expect(
-      client.products.waitForBatch("b", { signal: controller.signal }),
-    ).rejects.toBeDefined();
-    expect(requests).toHaveLength(1);
     for (const options of [{ intervalMs: 0 }, { timeoutMs: 0 }, { intervalMs: Number.NaN }]) {
       await expect(client.products.waitForBatch("b", options)).rejects.toBeInstanceOf(
         TrendyolRequestError,
       );
     }
+    expect(requests).toHaveLength(0);
+    const controller = new AbortController();
+    controller.abort(new Error("stop"));
+    fake.route(BATCH_RESULT, () => jsonResponse(batchResult()));
+    await expect(
+      client.products.waitForBatch("b", { signal: controller.signal }),
+    ).rejects.toBeDefined();
+    expect(requests).toHaveLength(0);
   });
 });
 
@@ -336,18 +295,6 @@ describe("against sanitized stage captures", () => {
     // Result items are matched by barcode: the failed one is not last.
     const failed = result.items.find((i) => i.status === "FAILED");
     expect(failed?.requestItem?.barcode).toBe("BC-0003");
-  });
-
-  it("finishes the captured single-item batch and never earlier than its last poll", async () => {
-    const batch = must(
-      batchResultCaptures.find(
-        (c) => c.pages.every((p) => Number(p.itemCount ?? 1) <= 1) && c.pages.length > 1,
-      ),
-    );
-    const { client, requests } = make();
-    const result = await client.products.waitForBatch(String(batch.parentId), { intervalMs: 1 });
-    expect(result.items).toHaveLength(1);
-    expect(requests).toHaveLength(batch.pages.length);
   });
 
   it("returns an unknown batch id as an empty result, as stage does", async () => {

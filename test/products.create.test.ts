@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { isBatchDone } from "../src/batch-completion.ts";
 import {
   PRODUCT_BARCODE_MAX_LENGTH,
   PRODUCT_IMAGES_MAX,
@@ -8,7 +9,6 @@ import {
   TrendyolClient,
   TrendyolMalformedResponseError,
   TrendyolRequestError,
-  TrendyolTimeoutError,
 } from "../src/index.ts";
 import {
   stageBusinessError,
@@ -280,20 +280,18 @@ describe("batch results of the new writes (stage captures)", () => {
     for (const item of result.items) expect(typeof item.requestItem).toBe("object");
   });
 
-  it("keeps polling while a COMPLETED batch still lists no items", async () => {
-    const { fake, client, requests } = make();
+  it("reads the in-between states of a create batch as not done, the final one as done", async () => {
+    const { fake, client } = make();
+    const states = [stageCreateInProgress, stageCreateCompletedWithoutItems, stageCreateDone];
     fake.route(
       BATCH_RESULT,
-      [
-        stageCreateInProgress,
-        stageCreateCompletedWithoutItems,
-        stageCreateCompletedWithoutItems,
-        stageCreateDone,
-      ].map((answer) => jsonResponse(answer)),
+      states.map((state) => jsonResponse(state)),
     );
-    const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 1000 });
-    expect(requests).toHaveLength(4);
-    expect(result.items).toHaveLength(1);
+    const done: boolean[] = [];
+    for (const _state of states) {
+      done.push(isBatchDone(await client.products.getBatchRequestResult("b")));
+    }
+    expect(done).toEqual([false, false, true]);
   });
 });
 
@@ -467,49 +465,5 @@ describe("limits of the other text fields and of merged `extra`", () => {
     expect(error).toBeInstanceOf(TrendyolRequestError);
     expect((error as Error).message).toContain("items[1]");
     expect((error as Error).message).not.toContain(secret);
-  });
-});
-
-describe("waitForBatch with a COMPLETED batch that lists too few items", () => {
-  const completed = (items: unknown[], itemCount: number | undefined) =>
-    jsonResponse({ batchRequestId: "b", status: "COMPLETED", itemCount, items });
-  const item = { requestItem: {}, status: "SUCCESS", failureReasons: [] };
-
-  it("returns the last result after 5 polls with an unchanged item count", async () => {
-    const { client, requests } = answering(BATCH_RESULT, completed([item], 3));
-    const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
-    expect(requests).toHaveLength(6);
-    expect(result.items).toHaveLength(1);
-    expect(result.itemCount).toBe(3);
-  });
-
-  it("restarts the count while items keep arriving", async () => {
-    const lengths = [0, 1, 1, 1, 1, 1, 2, 3];
-    const { fake, client, requests } = make();
-    fake.route(
-      BATCH_RESULT,
-      lengths.map((length) => completed(new Array(length).fill(item), 3)),
-    );
-    const result = await client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 10_000 });
-    expect(result.items).toHaveLength(3);
-    expect(requests).toHaveLength(8);
-  });
-
-  it("is done at once with itemCount 0 or without itemCount", async () => {
-    for (const itemCount of [0, undefined]) {
-      const { client, requests } = answering(BATCH_RESULT, completed([], itemCount));
-      await client.products.waitForBatch("b", { intervalMs: 10 });
-      expect(requests).toHaveLength(1);
-    }
-  });
-
-  it("still times out while the batch is IN_PROGRESS", async () => {
-    const { client } = answering(
-      BATCH_RESULT,
-      jsonResponse({ batchRequestId: "b", status: "IN_PROGRESS", items: [] }),
-    );
-    await expect(
-      client.products.waitForBatch("b", { intervalMs: 10, timeoutMs: 50 }),
-    ).rejects.toBeInstanceOf(TrendyolTimeoutError);
   });
 });

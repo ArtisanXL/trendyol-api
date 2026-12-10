@@ -1,9 +1,10 @@
 // Invoice: the input rules and bodies of the invoice link and invoice file writes. Trendyol answers these
 // writes with no body, so the module holds no response schema.
+import { leadingBytes, matchSignature, prefix } from "./file-type.ts";
 import {
-  bytes,
   fail,
   integer,
+  nonEmptyBytes,
   object,
   optional,
   parseInput,
@@ -46,10 +47,14 @@ export interface UploadInvoiceFileInput {
 }
 
 const FILE_TYPES = [
-  { magic: [0x25, 0x50, 0x44, 0x46, 0x2d], type: "application/pdf", name: "invoice.pdf" },
-  { magic: [0xff, 0xd8, 0xff], type: "image/jpeg", name: "invoice.jpg" },
   {
-    magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    signature: prefix([0x25, 0x50, 0x44, 0x46, 0x2d]),
+    type: "application/pdf",
+    name: "invoice.pdf",
+  },
+  { signature: prefix([0xff, 0xd8, 0xff]), type: "image/jpeg", name: "invoice.jpg" },
+  {
+    signature: prefix([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     type: "image/png",
     name: "invoice.png",
   },
@@ -118,22 +123,16 @@ export async function uploadInvoiceForm(
     object({
       shipmentPackageId: positiveId,
       ...invoiceFields(now, true),
-      file: refine(bytes, (value) => {
-        const size = value instanceof Blob ? value.size : value.byteLength;
-        if (size === 0) return "must not be empty";
-        return size > INVOICE_FILE_MAX_BYTES
+      file: refine(nonEmptyBytes, (value) =>
+        (value instanceof Blob ? value.size : value.byteLength) > INVOICE_FILE_MAX_BYTES
           ? `must be at most ${INVOICE_FILE_MAX_BYTES / (1024 * 1024)} MB`
-          : undefined;
-      }),
+          : undefined,
+      ),
     }),
     input,
     "input",
   );
-  const head =
-    file instanceof Blob
-      ? new Uint8Array(await file.slice(0, 8).arrayBuffer())
-      : file.subarray(0, 8);
-  const kind = FILE_TYPES.find(({ magic }) => magic.every((byte, i) => head[i] === byte));
+  const kind = matchSignature(await leadingBytes(file, 8), FILE_TYPES);
   if (!kind) fail("input.file", "must be a PDF, JPEG or PNG");
 
   const form = new FormData();

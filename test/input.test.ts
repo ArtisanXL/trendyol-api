@@ -11,6 +11,7 @@ import {
   integer,
   list,
   looseId,
+  nonEmptyBytes,
   nonEmptyString,
   nullish,
   object,
@@ -177,6 +178,16 @@ describe("input rules: behaviour", () => {
     expect(() => parseInput(finite(), Number.POSITIVE_INFINITY, "x")).toThrow(TrendyolRequestError);
     expect(() => parseInput(bytes, "abc", "x")).toThrow(TrendyolRequestError);
     expect(() => parseInput(stringMap, { a: 1 }, "x")).toThrow(TrendyolRequestError);
+  });
+
+  it("nonEmptyBytes refuses an empty Blob or Uint8Array and passes any other bytes", () => {
+    const file = new Uint8Array([1]);
+    expect(parseInput(nonEmptyBytes, file, "x")).toBe(file);
+    expect(parseInput(nonEmptyBytes, new Blob(["a"]), "x")).toBeInstanceOf(Blob);
+    for (const empty of [new Uint8Array(), new Blob([])]) {
+      expect(() => parseInput(nonEmptyBytes, empty, "x")).toThrow("`x` must not be empty");
+    }
+    expect(() => parseInput(nonEmptyBytes, "a", "x")).toThrow("`x` must be a Blob or a Uint8Array");
   });
 
   it("optional passes undefined only, nullish also null", () => {

@@ -150,6 +150,13 @@ export const bytes: Rule<Blob | Uint8Array> = (value, path) => {
   return value as Blob | Uint8Array;
 };
 
+/** {@link bytes} holding at least one byte. */
+export const nonEmptyBytes: Rule<Blob | Uint8Array> = (value, path) => {
+  const file = bytes(value, path);
+  if ((file instanceof Blob ? file.size : file.byteLength) === 0) fail(path, "must not be empty");
+  return file;
+};
+
 /** `undefined` passes through; anything else must satisfy `rule`. */
 export const optional =
   <T>(rule: Rule<T>): Rule<T | undefined> =>

@@ -265,7 +265,7 @@ describe("stage captures of the housekeeping batches", () => {
     ] as const;
     for (const [capture, type, failed] of captures) {
       const { client } = answering(BATCH_RESULT, jsonResponse(capture));
-      const result = await client.products.waitForBatch("BATCH-H-0001", { intervalMs: 1 });
+      const result = await client.products.getBatchRequestResult("BATCH-H-0001");
       expect(result.batchRequestType).toBe(type);
       expect(result.failedItemCount).toBe(failed);
       expect(result.items.length).toBe(result.itemCount);

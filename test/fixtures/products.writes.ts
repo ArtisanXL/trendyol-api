@@ -27,12 +27,6 @@ export function batchResult(over: Record<string, unknown> = {}) {
   };
 }
 
-/** The same batch as stage answers it: no top-level `status` at all. */
-export function batchResultWithoutStatus(over: Record<string, unknown> = {}) {
-  const { status: _status, ...rest } = batchResult();
-  return { ...rest, ...over };
-}
-
 /** A batch Trendyol has accepted but not processed: counts and items still empty. */
 export const batchResultPending = {
   batchRequestId: "batch-1",
