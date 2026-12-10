@@ -21,10 +21,45 @@ export type Marker = "identity" | "structural" | "forgiving";
 
 const markers = new WeakMap<z.ZodMiniType, Marker>();
 
+/**
+ * How the forgiven-value walker (`forgiven-values.ts`, #100) reads a leniency helper, tagged explicitly so the
+ * walker leans on zod's internals as little as possible:
+ * - `reader`: a forgiving reader; `lost` tells whether a value was a forgiven value (not absent, not null, and
+ *   read as `undefined` although it carried something);
+ * - `entries`: a string or id list; `dropped` tells whether one entry is left out as a forgiven value;
+ * - `list`: a forgiving list of `item`;
+ * - `nested`: a nested single object, parsed as `object`;
+ * - `droppable`: a list item that is dropped, not failed, when it does not match `item`;
+ * - `unwrap`: a body sent bare or wrapped in `{ [key]: body }`, read as `inner`;
+ * - `inner`: a body whose absent or null form reads as a default, read as `inner` otherwise.
+ */
+export type Leniency =
+  | { readonly kind: "reader"; readonly lost: (value: unknown) => boolean }
+  | { readonly kind: "entries"; readonly dropped: (entry: unknown) => boolean }
+  | { readonly kind: "list"; readonly item: z.ZodMiniType }
+  | { readonly kind: "nested"; readonly object: z.ZodMiniType }
+  | { readonly kind: "droppable"; readonly item: z.ZodMiniType }
+  | { readonly kind: "unwrap"; readonly key: string; readonly inner: z.ZodMiniType }
+  | { readonly kind: "inner"; readonly inner: z.ZodMiniType };
+
+const leniencies = new WeakMap<z.ZodMiniType, Leniency>();
+
+function tag<T extends z.ZodMiniType>(schema: T, leniency: Leniency): T {
+  leniencies.set(schema, leniency);
+  return schema;
+}
+
+/** The leniency tag of a schema, `undefined` for an untagged one. Internal, like {@link markerOf}. */
+export function leniencyOf(schema: z.ZodMiniType): Leniency | undefined {
+  return leniencies.get(schema);
+}
+
 /** Marks a copy, so marking a shared schema (such as `anyId`) never marks its other uses. */
 function mark<T extends z.ZodMiniType>(schema: T, marker: Marker): T {
   const copy = schema.clone() as T;
   markers.set(copy, marker);
+  const leniency = leniencies.get(schema);
+  if (leniency) leniencies.set(copy, leniency);
   return copy;
 }
 
@@ -50,11 +85,23 @@ export function lenient<T extends z.ZodMiniType>(schema: T) {
   );
 }
 
-/** A forgiving field: `read` returns the value, or `undefined` for anything it does not accept. Never fails. */
-function reader<T>(read: (value: unknown) => T) {
+/** Neither absent nor null: the only values that can be forgiven (GLOSSARY "Forgiven value"). */
+const present = (value: unknown) => value !== undefined && value !== null;
+
+/**
+ * A forgiving field: `read` returns the value, or `undefined` for anything it does not accept. Never fails. By
+ * default a present value read as `undefined` is a forgiven value; `leniency` overrides that.
+ */
+function reader<T>(
+  read: (value: unknown) => T,
+  leniency: Leniency = {
+    kind: "reader",
+    lost: (value) => present(value) && read(value) === undefined,
+  },
+) {
   const schema = z.pipe(z.optional(z.unknown()), z.transform(read));
   markers.set(schema, "forgiving");
-  return schema;
+  return tag(schema, leniency);
 }
 
 /** A JSON object: not null and not an array. */
@@ -92,7 +139,11 @@ export const forgivingInt = reader((value) => {
  * A key that points at another record, read like an id: a string or a number becomes a string; `""`, an object
  * or anything else becomes undefined (never `"[object Object]"`).
  */
-export const forgivingId = reader(idStringOf);
+export const forgivingId = reader(idStringOf, {
+  kind: "reader",
+  // `""` is Trendyol's "none", not a forgiven value.
+  lost: (value) => present(value) && value !== "" && idStringOf(value) === undefined,
+});
 
 /** A date sent as a string or as a number, kept as received. */
 export const forgivingDate = reader((value) =>
@@ -108,13 +159,19 @@ export const forgivingRecord = reader((value) => (isRecord(value) ? value : unde
 export const opaque = reader((value) => value ?? undefined);
 
 /** A list of strings: a non-array becomes an empty array, and entries that are not strings are dropped. */
-export const forgivingStringList = reader((value) =>
-  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [],
+export const forgivingStringList = reader(
+  (value) =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [],
+  { kind: "entries", dropped: (entry) => present(entry) && typeof entry !== "string" },
 );
 
 /** A list of ids, each read like {@link forgivingId}: a non-array becomes an empty array, bad entries are dropped. */
-export const forgivingIdList = reader((value) =>
-  Array.isArray(value) ? value.flatMap((entry) => idStringOf(entry) ?? []) : [],
+export const forgivingIdList = reader(
+  (value) => (Array.isArray(value) ? value.flatMap((entry) => idStringOf(entry) ?? []) : []),
+  {
+    kind: "entries",
+    dropped: (entry) => present(entry) && entry !== "" && idStringOf(entry) === undefined,
+  },
 );
 
 /** Ids arrive as numbers or strings depending on the endpoint; they are normalized to strings. Checked. */
@@ -128,13 +185,24 @@ export const anyId = z.pipe(
  * item that is not an object, or whose identity field is broken, fails the answer.
  */
 export function forgivingList<T extends z.ZodMiniType>(item: T) {
-  return z.pipe(
+  return tag(
     z.pipe(
-      z.optional(z.unknown()),
-      z.transform((value) => (Array.isArray(value) ? value : [])),
+      z.pipe(
+        z.optional(z.unknown()),
+        z.transform((value) => (Array.isArray(value) ? value : [])),
+      ),
+      z.array(item),
     ),
-    z.array(item),
+    { kind: "list", item },
   );
+}
+
+/**
+ * A list item that is dropped rather than failing the answer: one that does not match `item` reads as `null`,
+ * for the list's own transform to filter out. Only the inventory read uses it (ADR-0003).
+ */
+export function droppable<T extends z.ZodMiniType>(item: T) {
+  return tag(z.catch(z.nullable(item), null), { kind: "droppable", item });
 }
 
 /** A checked list: null and absent become an empty array, any other non-array fails. For bodies and page content. */
@@ -147,7 +215,28 @@ export function listOf<T extends z.ZodMiniType>(item: T) {
 
 /** A nested single object: a non-object, or one whose identity field is broken, reads as undefined. */
 export function nested<Shape extends z.core.$ZodLooseShape>(shape: Shape) {
-  return z.catch(lenient(z.object(shape)), undefined);
+  const object = z.object(shape);
+  return tag(z.catch(lenient(object), undefined), { kind: "nested", object });
+}
+
+/** A body Trendyol sends either bare or wrapped in `{ [key]: body }`; both read as `schema`. */
+export function bareOrWrapped<T extends z.ZodMiniType>(key: string, schema: T) {
+  return tag(
+    z.pipe(
+      z.transform((body: unknown) => (isRecord(body) ? body[key] : body)),
+      schema,
+    ),
+    { kind: "unwrap", key, inner: schema },
+  );
+}
+
+/** A body whose absent or null form (an empty answer) reads as `schema` applied to `{}`. */
+export function emptyAsObject<Out>(schema: z.ZodMiniType<Out>): z.ZodMiniType<Out> {
+  const body = z.pipe(
+    z.transform((payload: unknown): unknown => payload ?? undefined),
+    z.prefault(schema, {}),
+  );
+  return tag(body as z.ZodMiniType<Out>, { kind: "inner", inner: schema });
 }
 
 /** A page count or size the pager reads: absent or null reads as undefined, a wrong type fails the answer. */

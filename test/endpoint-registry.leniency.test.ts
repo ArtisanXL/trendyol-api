@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
+import type { ForgivenField } from "../src/client.ts";
 import { ENDPOINTS } from "../src/endpoint-registry.ts";
+import { planOf, reportForgivenValues } from "../src/forgiven-values.ts";
 import { markerOf, opaque } from "../src/schemas.ts";
 
 // The leniency rule (ADR-0003, #63), checked for every declared response schema. The walker reads each schema's
@@ -403,6 +405,52 @@ describe("checked fields", () => {
       ]),
     );
     expect(actual).toEqual(CHECKED);
+  });
+});
+
+/** The forgiven values the walker reports for `payload`, without the operation. */
+function forgiven(schema: Schema, payload: unknown) {
+  const found: Omit<ForgivenField, "operation">[] = [];
+  reportForgivenValues(schema, payload, "op", ({ operation: _, ...field }) => found.push(field));
+  return found;
+}
+
+/** A probe path in the walker's wire notation: `content.0.price` -> `content[].price`. */
+const wirePath = (path: readonly Key[]) =>
+  path.reduce<string>(
+    (out, key) => (typeof key === "number" ? `${out}[]` : out === "" ? key : `${out}.${key}`),
+    "",
+  );
+
+describe("forgiven-value walker (#100)", () => {
+  it("throws when building the plan of a zod type it does not handle, such as a union", () => {
+    expect(() => planOf(z.object({ a: z.union([z.string(), z.number()]) }))).toThrow(/union/);
+  });
+
+  it.each(schemas)("$name: builds a walk plan", ({ schema }) => {
+    expect(() => planOf(schema)).not.toThrow();
+  });
+
+  it.each(schemas)("$name: reports each probe's wrong value at its wire path", ({ schema }) => {
+    const { sample, probes } = walkRoot(schema);
+    expect(forgiven(schema, sample), "the synthetic body").toEqual([]);
+
+    for (const { path, wrong, outcome } of probes) {
+      if (outcome === "throws") continue;
+      const label = `${where(path)} = ${JSON.stringify(wrong)} (${outcome})`;
+      const reports = forgiven(schema, withValue(sample, path, wrong));
+      expect(reports, label).toHaveLength(1);
+      const [report] = reports;
+      if (outcome === "forgiven") {
+        expect(report, label).toEqual({ path: wirePath(path), reason: "wrong-type", count: 1 });
+        continue;
+      }
+      // Absorbed by a container: reported once, at the nested object or the list that drops the entry.
+      const reason = outcome === "nested" ? "dropped-object" : "dropped-entry";
+      expect(report?.reason, label).toBe(reason);
+      expect(report?.count, label).toBe(1);
+      expect(wirePath(path).startsWith(report?.path ?? "\0"), label).toBe(true);
+    }
   });
 });
 

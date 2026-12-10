@@ -20,8 +20,11 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
  * - `order-schemas.ts`: `parseSplitResult` never throws because the split write already happened; it is
  *   wired in as `raw(parseSplitResult)`. Only its two `safeParse` calls (the body and each id) are allowed,
  *   and both sit inside the split-result block, so the rest of the module stays covered.
+ * - `forgiven-values.ts`: the forgiven-value walker (#100) runs only after the executor's parse succeeded. Its
+ *   two `safeParse` calls ask whether a nested object or a droppable list entry was kept; they never throw and
+ *   never change the result.
  */
-const ALLOWED_CALLERS = new Set(["client.ts", "order-schemas.ts"]);
+const ALLOWED_CALLERS = new Set(["client.ts", "order-schemas.ts", "forgiven-values.ts"]);
 
 const SCHEMA_CALL = /\.(safeParse|safeParseAsync|parse|parseAsync)\(/g;
 
@@ -437,25 +440,41 @@ describe("architecture", () => {
     expect(importers.filter((name) => !allowed.has(name))).toEqual([]);
   });
 
-  it.each(PUBLISHED_ENTRIES)("does not re-export the client context from %s", (entry) => {
-    // `stage.ts` imports the context; no entry may hand it on. Comments are stripped, string contents kept.
-    const context = srcPath("client-context.ts");
+  it("calls schema parse methods in forgiven-values.ts exactly twice", () => {
+    expect(schemaCalls(read("forgiven-values.ts"))).toEqual(["safeParse", "safeParse"]);
+  });
+
+  it.each(
+    PUBLISHED_ENTRIES.flatMap((entry) =>
+      ["client-context.ts", "forgiven-values.ts"].map((module) => [entry, module]),
+    ),
+  )("does not re-export from %s the internal module %s", (entry, module) => {
+    // `stage.ts` imports the context and `client.ts` the forgiven-value walker (#100); no entry may hand either
+    // on. Comments are stripped, string contents kept.
+    const internal = srcPath(module);
     const code = read(entry)
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/^\s*\/\/.*$/gm, "");
     const reExported = [...code.matchAll(/^export\b[^;]*?\bfrom\s*"([^"]+)"/gm)]
       .map((match) => match[1] as string)
-      .filter((specifier) => resolveImport(srcPath(entry), specifier) === context);
+      .filter((specifier) => resolveImport(srcPath(entry), specifier) === internal);
     expect(reExported).toEqual([]);
   });
 
   it.each(PUBLISHED_ENTRIES)("does not export the leniency markers from %s", async (entry) => {
-    // #63: `markerOf` and the `identity`/`structural` markers are internal; only the tests read them.
+    // #63: `markerOf` and the `identity`/`structural` markers are internal; only the tests read them. #100: so
+    // are the leniency tags and the forgiven-value walker.
+    const internal = [
+      "markerOf",
+      "identity",
+      "structural",
+      "leniencyOf",
+      "planOf",
+      "reportForgivenValues",
+    ];
     const exported = Object.keys(await import(new URL(entry, SRC).href));
     expect(exported.length).toBeGreaterThan(0);
-    expect(
-      exported.filter((name) => ["markerOf", "identity", "structural"].includes(name)),
-    ).toEqual([]);
+    expect(exported.filter((name) => internal.includes(name))).toEqual([]);
   });
 
   it("lists every package entry point among the published entries", () => {

@@ -1,7 +1,14 @@
 // Seller address: the seller's own addresses, reduced to ids and type flags.
 import * as z from "zod/mini";
 import type { HeaderLimit } from "./input.ts";
-import { forgivingBoolean, forgivingList, forgivingString, identity, nested } from "./schemas.ts";
+import {
+  emptyAsObject,
+  forgivingBoolean,
+  forgivingList,
+  forgivingString,
+  identity,
+  nested,
+} from "./schemas.ts";
 
 // Only ids and type flags are kept: address lines, city and district, postal code, contact persons and tax
 // details are the seller's private data and never leave the client.
@@ -28,10 +35,7 @@ export const TrendyolSellerAddresses = z.object({
 export type TrendyolSellerAddresses = z.infer<typeof TrendyolSellerAddresses>;
 
 /** An empty or `null` body (no addresses) reads as an empty result, not as a malformed response. */
-export const TrendyolSellerAddressesBody = z.pipe(
-  z.transform((payload) => payload ?? undefined),
-  z.prefault(TrendyolSellerAddresses, {}),
-);
+export const TrendyolSellerAddressesBody = emptyAsObject(TrendyolSellerAddresses);
 
 export const ADDRESSES_STOREFRONT: HeaderLimit = {
   pattern: /^[A-Z]{2}$/,

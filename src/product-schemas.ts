@@ -18,6 +18,7 @@ import {
   unknown,
 } from "./input.ts";
 import {
+  droppable,
   forgivingBoolean,
   forgivingDate,
   forgivingId,
@@ -123,7 +124,7 @@ export const TrendyolInventoryItem = z.pipe(
   z.object({
     contentId: identity(z.int()),
     productMainId: identity(nonEmptyString()),
-    variants: forgivingList(z.catch(z.nullable(TrendyolInventoryVariant), null)),
+    variants: forgivingList(droppable(TrendyolInventoryVariant)),
   }),
   z.transform(({ variants, ...item }) => {
     const valid = variants.filter((v): v is TrendyolInventoryVariant => v !== null);

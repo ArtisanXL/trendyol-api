@@ -152,6 +152,10 @@ _Avoid_: Envelope field, paging field
 Any field of a Trendyol answer that is neither an identity field nor a structural field; a value of the wrong type in it reads as absent instead of making the answer unusable.
 _Avoid_: Lenient field, optional field
 
+**Forgiven value**:
+A value Trendyol sent in a forgiving field that the client could not read and so passed on as absent, or a list entry or nested object it left out. An absent or null value is not a forgiven value.
+_Avoid_: Dropped field, invalid value, coerced value, parse warning, null field
+
 ### Testing
 
 **Fake Trendyol**:
