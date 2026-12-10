@@ -109,7 +109,7 @@ Every error extends `TrendyolError` and carries a stable `code`.
 | `TrendyolTimeoutError`           | `timeout`            | The attempt exceeded `timeoutMs`. `outcomeUnknown` is `true` for a write.                       |
 | `TrendyolNetworkError`           | `network`            | No complete response; the original error is in `cause`. `outcomeUnknown` is `true` for a write. |
 | `TrendyolRedirectError`          | `redirect`           | A 3xx response.                                                                                 |
-| `TrendyolResponseTooLargeError`  | `response_too_large` | The body passed `maxResponseBytes`.                                                             |
+| `TrendyolResponseTooLargeError`  | `response_too_large` | A 2xx body passed `maxResponseBytes`. Over the cap on another status, `body` is `undefined`.    |
 | `TrendyolMalformedResponseError` | `malformed_response` | A 2xx body that failed validation.                                                              |
 
 The 401, 403 and 429 classes extend `TrendyolApiError`. Aborting through your own `AbortSignal`

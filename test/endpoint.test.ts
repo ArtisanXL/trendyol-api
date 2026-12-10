@@ -352,21 +352,18 @@ describe("kind policy", () => {
       await expect(client.post("x")).rejects.toHaveProperty("outcomeUnknown", true);
     });
 
-    it("a 429 or 4xx write response over the cap is not outcomeUnknown, and on 429 the cap error wins", async () => {
-      const big = (status: number) => () =>
-        new Response("{}", { status, headers: { "content-length": "5000" } });
-
-      const limited = setup(big(429), { maxResponseBytes: 1000 });
-      const rateLimit = await callEndpoint(limited.client, WRITE, {}, { retry: false }).catch(
+    it("a 429 write response over the cap surfaces TrendyolRateLimitError without a body, not outcomeUnknown", async () => {
+      const { client } = setup(
+        () => new Response("{}", { status: 429, headers: { "content-length": "5000" } }),
+        { maxResponseBytes: 1000 },
+      );
+      const error = await callEndpoint(client, WRITE, {}, { retry: false }).catch(
         (e: unknown) => e,
       );
-      // The declared length is checked before the status is mapped, so the cap error wins but is not "unknown".
-      expect(rateLimit).toBeInstanceOf(TrendyolResponseTooLargeError);
-      expect(rateLimit).toHaveProperty("outcomeUnknown", false);
-
-      const rejected = setup(big(400), { maxResponseBytes: 1000 });
-      const apiError = await callEndpoint(rejected.client, WRITE, {}).catch((e: unknown) => e);
-      expect(apiError).toHaveProperty("outcomeUnknown", false);
+      expect(error).toBeInstanceOf(TrendyolRateLimitError);
+      // A status error never carries the flag: a refused write did not apply.
+      expect(error).not.toHaveProperty("outcomeUnknown");
+      expect(error).toHaveProperty("body", undefined);
     });
 
     it("a 429 whose declared length is over the cap is still retried on a write", async () => {

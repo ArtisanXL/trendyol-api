@@ -59,7 +59,10 @@ export class TrendyolApiError extends TrendyolError {
   readonly method: string;
   /** The request URL with every query value masked as `***`. */
   readonly url: string;
-  /** The parsed response body. Request bodies are never attached. */
+  /**
+   * The parsed response body, or `undefined` when it was over `maxResponseBytes`. Request bodies are never
+   * attached.
+   */
   readonly body: unknown;
 
   constructor(
@@ -134,11 +137,15 @@ export class TrendyolRedirectError extends TrendyolError {
   }
 }
 
+/**
+ * A 2xx body passed `maxResponseBytes`. An oversized non-2xx body is dropped instead, and the status
+ * error (`TrendyolApiError` or a subclass) surfaces with `body: undefined`.
+ */
 export class TrendyolResponseTooLargeError extends TrendyolError {
   override name = "TrendyolResponseTooLargeError";
   /**
-   * True when a write endpoint's response was refused before its status could be trusted: the server may
-   * already have applied the write. Reconcile by reading back. Always false for reads.
+   * True for a write: the 2xx says the server may already have applied it. Reconcile by reading back.
+   * Always false for reads.
    */
   readonly outcomeUnknown: boolean;
 

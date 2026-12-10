@@ -424,10 +424,12 @@ export class TrendyolClient {
 
       let payload: unknown;
       try {
-        // Only a 2xx write may already have happened; a refused 429 or 4xx proves the write did not apply.
-        payload = await this.#readBody(response, isWrite && response.ok);
+        payload = await this.#readBody(response, isWrite);
       } catch (error) {
-        throw error instanceof TrendyolResponseTooLargeError ? error : failure(error);
+        if (!(error instanceof TrendyolResponseTooLargeError)) throw failure(error);
+        // Only a 2xx can be refused as too large: on any other status the status error below is what
+        // the caller acts on, so an oversized error body is dropped rather than hiding it.
+        if (response.ok) throw error;
       }
 
       if (!response.ok) {
