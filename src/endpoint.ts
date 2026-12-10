@@ -2,9 +2,9 @@ import type * as z from "zod/mini";
 import type { HttpMethod, QueryValue, TrendyolClient } from "./client.ts";
 import { TrendyolConfigError } from "./errors.ts";
 import {
+  assertPacingGroup,
   ENDPOINT_PACING,
   type EndpointPacing,
-  isPacingGroup,
   type PacingGroup,
 } from "./rate-limit.ts";
 
@@ -99,11 +99,7 @@ export function defineEndpoint<const P extends string, Out>(
     if (groups.length === 0) {
       throw new TrendyolConfigError("`pacing` needs at least one group or `ENDPOINT_PACING`");
     }
-    for (const group of groups) {
-      if (!isPacingGroup(group)) {
-        throw new TrendyolConfigError(`Unknown pacing group \`${String(group)}\``);
-      }
-    }
+    for (const group of groups) assertPacingGroup(group);
     // Copy, so the caller's array cannot change the declaration after validation.
     // The cast is needed because the non-empty tuple type is erased at runtime.
     if (Array.isArray(pacing)) pacing = Object.freeze([...pacing]) as typeof pacing;

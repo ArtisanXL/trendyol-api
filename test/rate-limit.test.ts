@@ -7,7 +7,15 @@ import {
   TrendyolConfigError,
 } from "../src/index.ts";
 import {
+  assertPacingGroup,
+  Pacer,
+  type PacingConfig,
+  type PacingWindow,
+  pacingWindows,
+} from "../src/rate-limit.ts";
+import {
   createFakeTrendyol,
+  createVirtualClock,
   type FakeTrendyol,
   jsonResponse,
   rateLimited,
@@ -323,7 +331,217 @@ describe("group pacing", () => {
       TrendyolConfigError,
     );
     expect(() => make({ pacing: { groups: { g: { limit: 1 } } as never } })).toThrow(
-      TrendyolConfigError,
+      "Unknown pacing group `g` in `pacing.groups`",
     );
+  });
+});
+
+describe("pacingWindows", () => {
+  const DEFAULT = { limit: 50, windowMs: 10_000 };
+  const KEY = "GET /a";
+  const config = (pacing?: PacingConfig["pacing"]): PacingConfig => ({
+    rateLimit: DEFAULT,
+    ...(pacing && { pacing }),
+  });
+
+  it.each<[string, Parameters<typeof pacingWindows>, PacingWindow[]]>([
+    [
+      "no pacing: the default window under the key",
+      [KEY, undefined, undefined, config()],
+      [{ key: KEY, rateLimit: DEFAULT, minIntervalMs: undefined }],
+    ],
+    [
+      "ENDPOINT_PACING: the default window, with minIntervalMs",
+      [KEY, "per-endpoint", 5_000, config()],
+      [{ key: KEY, rateLimit: DEFAULT, minIntervalMs: 5_000 }],
+    ],
+    [
+      "a group: the 50k tier limit per minute under the group name",
+      [KEY, "claims-approve", undefined, config()],
+      [
+        {
+          key: "claims-approve",
+          rateLimit: { limit: 5, windowMs: 60_000 },
+          minIntervalMs: undefined,
+        },
+      ],
+    ],
+    [
+      "a group on another tier",
+      [KEY, "product-write", undefined, config({ tier: "500k" })],
+      [
+        {
+          key: "product-write",
+          rateLimit: { limit: 500, windowMs: 60_000 },
+          minIntervalMs: undefined,
+        },
+      ],
+    ],
+    [
+      "a per-group override, windowMs defaulting to the group's window",
+      [KEY, "webhooks", undefined, config({ groups: { webhooks: { limit: 3 } } })],
+      [{ key: "webhooks", rateLimit: { limit: 3, windowMs: 10_000 }, minIntervalMs: undefined }],
+    ],
+    [
+      "an override of false: no window",
+      [KEY, "product-write", undefined, config({ groups: { "product-write": false } })],
+      [],
+    ],
+    ["a null tier limit: no window", [KEY, "order-split", undefined, config({ tier: "500k" })], []],
+    [
+      "rateLimit false: no window, groups or not",
+      [KEY, ["product-write", "claims-issue"], 5_000, { rateLimit: false }],
+      [],
+    ],
+    [
+      "several groups, minIntervalMs on the first window only",
+      [KEY, ["claims-issue", "product-write"], 5_000, config()],
+      [
+        { key: "claims-issue", rateLimit: { limit: 5, windowMs: 60_000 }, minIntervalMs: 5_000 },
+        {
+          key: "product-write",
+          rateLimit: { limit: 200, windowMs: 60_000 },
+          minIntervalMs: undefined,
+        },
+      ],
+    ],
+    [
+      "a switched-off first group hands minIntervalMs to the next window",
+      [KEY, ["order-split", "product-write"], 5_000, config({ tier: "500k" })],
+      [{ key: "product-write", rateLimit: { limit: 500, windowMs: 60_000 }, minIntervalMs: 5_000 }],
+    ],
+  ])("%s", (_name, args, expected) => {
+    expect(pacingWindows(...args)).toEqual(expected);
+  });
+
+  it("rejects an unknown group, also when rateLimit is false", () => {
+    for (const rateLimit of [DEFAULT, false] as const) {
+      expect(() => pacingWindows(KEY, "typo" as never, undefined, { rateLimit })).toThrow(
+        TrendyolConfigError,
+      );
+      expect(() => pacingWindows(KEY, [undefined] as never, undefined, { rateLimit })).toThrow(
+        TrendyolConfigError,
+      );
+    }
+  });
+
+  it("names the unknown group", () => {
+    expect(() => assertPacingGroup("typo")).toThrow("Unknown pacing group `typo`");
+    expect(() => assertPacingGroup("webhooks")).not.toThrow();
+  });
+});
+
+describe("Pacer", () => {
+  function pacer(start = 0) {
+    const clock = createVirtualClock({ start, auto: false });
+    return {
+      clock,
+      pacer: new Pacer(
+        () => clock.now(),
+        (ms, signal) => clock.sleep(ms, signal),
+      ),
+    };
+  }
+  const window = (key: string, limit: number, windowMs = 1_000, minIntervalMs?: number) => ({
+    key,
+    rateLimit: { limit, windowMs },
+    minIntervalMs,
+  });
+
+  /** Resolves to the virtual time `acquire` returned at, or `pending` if it has not by the next macrotask. */
+  async function settled(promise: Promise<number>): Promise<number | "pending"> {
+    return Promise.race([promise, new Promise<"pending">((r) => setImmediate(() => r("pending")))]);
+  }
+
+  it("stamps no window until every window has room, then stamps all at one instant", async () => {
+    const { clock, pacer: p } = pacer();
+    const a = window("a", 2);
+    const b = window("b", 1);
+    await p.acquire([b]);
+    await clock.advance(400);
+
+    const both = p.acquire([a, b]).then(() => clock.now());
+    await clock.advance(100);
+    // B is full until 1000. A must still have both slots: two calls on A alone go straight out.
+    const aloneAt = clock.now();
+    await p.acquire([a]);
+    expect(clock.now()).toBe(aloneAt);
+    await clock.advance(600);
+    expect(await both).toBe(1_000);
+    // Both windows were stamped at 1000: A is now full (stamps 500 and 1000), B too.
+    const nextA = p.acquire([a]).then(() => clock.now());
+    const nextB = p.acquire([b]).then(() => clock.now());
+    await clock.advance(1_000);
+    expect(await nextA).toBe(1_500);
+    expect(await nextB).toBe(2_000);
+  });
+
+  it("re-checks every window after a sleep, so a slot taken meanwhile is waited for", async () => {
+    const { clock, pacer: p } = pacer();
+    const a = window("a", 1);
+    const b = window("b", 1);
+    await p.acquire([b]);
+    const both = p.acquire([a, b]).then(() => clock.now());
+    // While `both` waits for B, another call takes A's only slot.
+    await clock.advance(500);
+    await p.acquire([a]);
+    await clock.advance(2_000);
+    expect(await both).toBe(1_500);
+  });
+
+  it("takes no slot in any window when the caller aborts during the wait", async () => {
+    const { clock, pacer: p } = pacer();
+    const a = window("a", 1);
+    const b = window("b", 1);
+    await p.acquire([b]);
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const both = p.acquire([a, b], controller.signal);
+    await clock.advance(200);
+    controller.abort(reason);
+    await expect(both).rejects.toBe(reason);
+    expect(await settled(p.acquire([a]).then(() => clock.now()))).toBe(200);
+    // B still holds only its first stamp (at 0), so it has room again at 1000, not later.
+    const nextB = p.acquire([b]).then(() => clock.now());
+    await clock.advance(800);
+    expect(await nextB).toBe(1_000);
+  });
+
+  it("rejects at once on an already aborted signal, taking no slot", async () => {
+    const { clock, pacer: p } = pacer();
+    const a = window("a", 1);
+    const reason = new Error("stop");
+    await expect(p.acquire([a], AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(await settled(p.acquire([a]).then(() => clock.now()))).toBe(0);
+  });
+
+  it("drops a key's window once it has fully expired", async () => {
+    const { clock, pacer: p } = pacer();
+    for (let id = 0; id < 100; id++) await p.acquire([window(`GET /o/${id}`, 50, 1_000)]);
+    expect(p.size).toBe(100);
+
+    await clock.advance(999);
+    await p.acquire([window("other", 50, 1_000)]);
+    expect(p.size).toBe(101);
+
+    await clock.advance(1);
+    await p.acquire([window("other", 50, 1_000)]);
+    expect(p.size).toBe(1);
+  });
+
+  it("keeps a window until its minimum interval has passed too", async () => {
+    const { clock, pacer: p } = pacer();
+    await p.acquire([window("slow", 50, 1_000, 5_000)]);
+    await clock.advance(4_999);
+    await p.acquire([window("other", 50, 1_000)]);
+    expect(p.size).toBe(2);
+    // The interval is still enforced: the next call on `slow` waits the last millisecond.
+    const next = p.acquire([window("slow", 50, 1_000, 5_000)]).then(() => clock.now());
+    await clock.advance(1);
+    expect(await next).toBe(5_000);
+
+    await clock.advance(5_000);
+    await p.acquire([window("other", 50, 1_000)]);
+    expect(p.size).toBe(1);
   });
 });

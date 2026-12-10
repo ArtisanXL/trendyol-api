@@ -41,6 +41,24 @@ function makeRouted(
   return { fake, client, requests: fake.requests };
 }
 
+describe("raw front door", () => {
+  it("sends a path with a literal {x} as is, never as a placeholder", async () => {
+    const { fake, client } = makeRouted({}, "GET /a/{id}");
+
+    await client.get("/a/{x}");
+
+    expect(fake.requests[0]?.url.pathname).toBe("/integration/a/%7Bx%7D");
+  });
+
+  it("returns the payload unparsed, text included", async () => {
+    const { fake, client } = makeRouted();
+    fake.route("POST /a", [jsonResponse({ any: ["shape"] }), () => new Response("plain")]);
+
+    expect(await client.post("/a")).toEqual({ any: ["shape"] });
+    expect(await client.post("/a")).toBe("plain");
+  });
+});
+
 describe("TrendyolClient", () => {
   it("rejects missing credentials", () => {
     expect(() => new TrendyolClient({ ...credentials, apiKey: "" })).toThrow(TrendyolError);

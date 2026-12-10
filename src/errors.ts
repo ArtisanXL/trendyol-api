@@ -107,7 +107,10 @@ export class TrendyolRateLimitError extends TrendyolApiError {
 
 export class TrendyolTimeoutError extends TrendyolError {
   override name = "TrendyolTimeoutError";
-  /** True for a non-GET request: the server may already have applied the write. Reconcile by reading back. */
+  /**
+   * True for a call to a `write`-kind endpoint (for the raw `client.get/post/...`, any verb but `GET`): the
+   * server may already have applied the write. Reconcile by reading back.
+   */
   readonly outcomeUnknown: boolean;
 
   constructor(timeoutMs: number, options: { outcomeUnknown?: boolean } = {}) {
@@ -119,7 +122,10 @@ export class TrendyolTimeoutError extends TrendyolError {
 /** Transport failure before a complete response was received. The cause is attached. */
 export class TrendyolNetworkError extends TrendyolError {
   override name = "TrendyolNetworkError";
-  /** True for a non-GET request: the server may already have applied the write. Reconcile by reading back. */
+  /**
+   * True for a call to a `write`-kind endpoint (for the raw `client.get/post/...`, any verb but `GET`): the
+   * server may already have applied the write. Reconcile by reading back.
+   */
   readonly outcomeUnknown: boolean;
 
   constructor(cause: unknown, options: { outcomeUnknown?: boolean } = {}) {

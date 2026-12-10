@@ -31,7 +31,7 @@ describe("virtual clock", () => {
     const window = { limit: 1, windowMs: 1_000 };
     const granted: [string, number][] = [];
     const acquire = async (name: string) => {
-      await pacer.acquire("k", window);
+      await pacer.acquire([{ key: "k", rateLimit: window, minIntervalMs: undefined }]);
       granted.push([name, clock.now()]);
     };
     await Promise.all([acquire("a"), acquire("b"), acquire("c")]);
