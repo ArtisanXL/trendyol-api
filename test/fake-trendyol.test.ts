@@ -187,6 +187,17 @@ describe("fake Trendyol scripts", () => {
     expect(() => fake.assertDone()).toThrow(/1 scripted step\(s\) on PUT \/order\/sellers/);
   });
 
+  it("fails assertDone while a route's reply queue still holds replies", async () => {
+    const { fake, client } = setup();
+    fake.route(BOX_INFO, [status(200), status(200), status(200)]);
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    expect(() => fake.assertDone()).toThrow(/2 queued reply\(ies\) on PUT \/order\/sellers/);
+
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    await client.orders.updateBoxInfo(1, { deci: 1 });
+    fake.assertDone();
+  });
+
   it("serves stage capture bodies with their status", async () => {
     const { fake, client } = setup();
     const { unknownPackage } = stageTestOrderCaptures.errors;

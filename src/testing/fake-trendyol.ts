@@ -93,7 +93,10 @@ export interface FakeTrendyol {
   route(route: string, answer: FakeHandler | readonly FakeStep[]): FakeTrendyol;
   /** One-shot steps served in order before the route's default answer. */
   script(route: string, ...steps: FakeStep[]): FakeTrendyol;
-  /** Throws if any request was unmatched or any scripted step was never used. */
+  /**
+   * Throws if any request was unmatched, any scripted step was never used, or a `route(key, [...])` queue
+   * still holds replies.
+   */
   assertDone(): void;
 }
 
@@ -358,12 +361,15 @@ export function createFakeTrendyol(options: FakeTrendyolOptions = {}): FakeTrend
       return fake;
     },
     assertDone() {
-      const problems = [
-        ...[...failures.values()].map((message) => `unmatched: ${message}`),
-        ...[...routes.values()]
-          .filter((route) => route.steps.length > 0)
-          .map((route) => `unused: ${route.steps.length} scripted step(s) on ${route.key}`),
-      ];
+      const problems = [...failures.values()].map((message) => `unmatched: ${message}`);
+      for (const route of routes.values()) {
+        if (route.steps.length > 0) {
+          problems.push(`unused: ${route.steps.length} scripted step(s) on ${route.key}`);
+        }
+        if (Array.isArray(route.answer) && route.answer.length > 0) {
+          problems.push(`unused: ${route.answer.length} queued reply(ies) on ${route.key}`);
+        }
+      }
       if (problems.length > 0) {
         throw new Error(`Fake Trendyol is not done:\n- ${problems.join("\n- ")}`);
       }
