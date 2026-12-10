@@ -1,12 +1,13 @@
 import type { TrendyolClient } from "./client.ts";
-import { assertWindow } from "./dates.ts";
 import { callEndpoint, defineEndpoint, json, noBody, raw, type WriteOptions } from "./endpoint.ts";
 import {
   boolean,
+  dateWindow,
   fail,
   finite,
   integer,
   list,
+  lookbackOf,
   nonEmptyString,
   nullish,
   object,
@@ -343,15 +344,16 @@ export class OrdersApi {
   async getPackagesStream(
     query: OrderStreamQuery & { nextCursor?: string },
   ): Promise<TrendyolOrderStreamPage> {
-    const { lastModifiedStartDate, lastModifiedEndDate, packageItemStatuses, size, nextCursor } =
-      query;
-    assertWindow(
-      { startDate: lastModifiedStartDate, endDate: lastModifiedEndDate },
-      {
+    const { packageItemStatuses, size, nextCursor } = query;
+    const { lastModifiedStartDate, lastModifiedEndDate } = parseInput(
+      dateWindow({
+        required: true,
+        keys: ["lastModifiedStartDate", "lastModifiedEndDate"],
         maxDays: ORDER_STREAM_MAX_WINDOW_DAYS,
-        maxLookbackDays: this.#client.maxLookbackDays,
-        now: this.#client.now(),
-      },
+        lookback: lookbackOf(this.#client),
+      }),
+      query,
+      "query",
     );
     parseInput(
       object({

@@ -316,6 +316,21 @@ describe("products.getUpdateAudits", () => {
     expect(page.content[0]?.updates[1]?.rejectReasons[0]).toMatchObject({ type: "IMAGE" });
   });
 
+  it("refuses a blank or unsafe storefront or language header before any request", async () => {
+    const { client, requests } = answering(UPDATE_AUDITS, jsonResponse(auditPage));
+    for (const options of [
+      { storefrontCode: "" },
+      { storefrontCode: "T\r\nX: y" },
+      { acceptLanguage: "  " },
+      { acceptLanguage: "tr\nX: y" },
+    ]) {
+      await expect(client.products.getUpdateAudits(5001, options)).rejects.toBeInstanceOf(
+        TrendyolRequestError,
+      );
+    }
+    expect(requests).toHaveLength(0);
+  });
+
   it("sends no optional query or header when none is given", async () => {
     const { client, requests } = answering(UPDATE_AUDITS, jsonResponse(auditPage));
     await client.products.getUpdateAudits(5001);

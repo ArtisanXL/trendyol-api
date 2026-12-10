@@ -1,14 +1,6 @@
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json, noBody, type WriteOptions } from "./endpoint.ts";
-import {
-  integer,
-  object,
-  optional,
-  parseInput,
-  refine,
-  string,
-  text as textRule,
-} from "./input.ts";
+import { dateWindow, object, optional, parseInput, string, text as textRule } from "./input.ts";
 import {
   type IterateOptions,
   type PagedPages,
@@ -33,7 +25,7 @@ const QUESTIONS_PAGING: PagingRules = {
 export interface QuestionsQuery {
   /** Only questions about this product. */
   barcode?: string;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds; give both or neither (see {@link QuestionsApi.getQuestions}). */
   startDate?: number;
   endDate?: number;
   /** `WAITING_FOR_ANSWER`, `ANSWERED`, `REJECTED` or `REPORTED` per the docs; other values are passed on. */
@@ -68,22 +60,14 @@ const ANSWER_QUESTION = defineEndpoint({
   response: noBody,
 });
 
-const epochMs = optional(integer({ min: 0 }));
 const answerRule = string({ min: ANSWER_MIN_LENGTH, max: ANSWER_MAX_LENGTH });
-const questionsQueryRule = refine(
-  object({
-    barcode: optional(textRule()),
-    startDate: epochMs,
-    endDate: epochMs,
-    status: optional(textRule()),
-    orderByField: optional(textRule()),
-    orderByDirection: optional(textRule()),
-  }),
-  ({ startDate, endDate }) =>
-    startDate !== undefined && endDate !== undefined && endDate < startDate
-      ? "has an `endDate` before its `startDate`"
-      : undefined,
-);
+const questionsWindow = dateWindow();
+const questionsQueryRule = object({
+  barcode: optional(textRule()),
+  status: optional(textRule()),
+  orderByField: optional(textRule()),
+  orderByDirection: optional(textRule()),
+});
 
 /** Customer questions. Question and answer text is personal content and never appears in errors. */
 export class QuestionsApi {
@@ -93,6 +77,12 @@ export class QuestionsApi {
     this.#client = client;
   }
 
+  /**
+   * One page of questions. `startDate` and `endDate` must be given together: our own rule, not a documented
+   * one, because a lone end has no documented meaning; it used to be sent as is. Each end must be a safe
+   * integer (it used to have to be non-negative too). The docs state no span or look-back limit, so none is
+   * checked.
+   */
   async getQuestions(query: QuestionsQuery, request: PageRequest): Promise<TrendyolQuestionPage> {
     return this.#listing(query).get(request);
   }
@@ -129,7 +119,8 @@ export class QuestionsApi {
   }
 
   #listing(query: QuestionsQuery): PagedPages<TrendyolQuestionPage> {
-    const { barcode, startDate, endDate, status, orderByField, orderByDirection } = parseInput(
+    const { startDate, endDate } = parseInput(questionsWindow, query, "query");
+    const { barcode, status, orderByField, orderByDirection } = parseInput(
       questionsQueryRule,
       query,
       "query",

@@ -1,11 +1,14 @@
 import * as z from "zod/mini";
 import type { TrendyolClient } from "./client.ts";
 import { callEndpoint, defineEndpoint, json } from "./endpoint.ts";
-import { optional, parseInput, pattern } from "./input.ts";
+import { type HeaderLimit, storefrontHeaders } from "./input.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
 import { TrendyolSellerAddresses, type TrendyolWebhook } from "./seller-schemas.ts";
 
-const STOREFRONT_CODE_PATTERN = /^[A-Z]{2}$/;
+const ADDRESSES_STOREFRONT: HeaderLimit = {
+  pattern: /^[A-Z]{2}$/,
+  expectation: "two uppercase letters, like TR",
+};
 
 const GET_ADDRESSES = defineEndpoint({
   method: "GET",
@@ -37,15 +40,11 @@ export class SellerApi {
 
   /** The seller's own shipment, invoice and return addresses, reduced to ids and type flags. */
   async getAddresses(options: SellerAddressesOptions = {}): Promise<TrendyolSellerAddresses> {
-    const { storefrontCode } = options;
-    parseInput(
-      optional(pattern(STOREFRONT_CODE_PATTERN, "two uppercase letters, like TR")),
-      storefrontCode,
-      "storefrontCode",
+    const headers = storefrontHeaders(
+      { storefrontCode: options.storefrontCode },
+      ADDRESSES_STOREFRONT,
     );
-    return callEndpoint(this.#client, GET_ADDRESSES, {
-      ...(storefrontCode !== undefined && { headers: { storeFrontCode: storefrontCode } }),
-    });
+    return callEndpoint(this.#client, GET_ADDRESSES, { headers });
   }
 
   /**

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { TrendyolClient, TrendyolRequestError } from "../src/index.ts";
+import { DAY_MS, TrendyolClient, TrendyolRequestError } from "../src/index.ts";
 import {
+  acceptLanguage,
   blob,
   boolean,
   bytes,
+  dateWindow,
   finite,
   integer,
   list,
@@ -18,6 +20,7 @@ import {
   pipe,
   positiveId,
   refine,
+  storefrontCode,
   string,
   stringMap,
   text,
@@ -369,5 +372,82 @@ describe("domain modules use the input module for lists and items", () => {
       ),
     ).toBe("`paymentOrderId` must be a non-empty string or a whole number");
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("input rules: date window", () => {
+  const now = Date.UTC(2026, 0, 1);
+  const lookback = { days: 85, now };
+
+  it("passes both ends through and leaves an optional window out when neither is given", () => {
+    const window = { startDate: now - 2 * DAY_MS, endDate: now };
+    expect(parseInput(dateWindow(), { ...window, other: 1 }, "query")).toEqual(window);
+    expect(parseInput(dateWindow(), {}, "query")).toEqual({});
+  });
+
+  it("names the field that breaks a rule", () => {
+    const cases: [object, string][] = [
+      [{ startDate: now }, "`query.endDate` must be given together with `startDate`"],
+      [{ endDate: now }, "`query.startDate` must be given together with `endDate`"],
+      [{ startDate: now, endDate: now - 1 }, "`query.endDate` must not be before `startDate`"],
+      [{ startDate: 1.5, endDate: now }, "`query.startDate` must be a whole number"],
+      [
+        { startDate: now - 15 * DAY_MS, endDate: now },
+        "`query.endDate` must be at most 14 days after `startDate`",
+      ],
+      [
+        { startDate: now - 85 * DAY_MS - 1, endDate: now - 80 * DAY_MS },
+        "`query.startDate` must not be more than 85 days in the past",
+      ],
+    ];
+    for (const [value, message] of cases) {
+      expect(
+        messageOf(() => parseInput(dateWindow({ maxDays: 14, lookback }), value, "query")),
+      ).toBe(message);
+    }
+  });
+
+  it("accepts a window exactly at the span and look-back limits", () => {
+    const window = { startDate: now - 85 * DAY_MS, endDate: now - 71 * DAY_MS };
+    expect(parseInput(dateWindow({ maxDays: 14, lookback }), window, "query")).toEqual(window);
+  });
+
+  it("has no span or look-back limit unless one is given", () => {
+    const window = { startDate: now - 400 * DAY_MS, endDate: now };
+    expect(parseInput(dateWindow(), window, "query")).toEqual(window);
+  });
+
+  it("requires both ends when required, under custom field names", () => {
+    const rule = dateWindow({ required: true, keys: ["from", "to"] });
+    expect(messageOf(() => parseInput(rule, {}, "query"))).toBe(
+      "`query.from` must be a whole number",
+    );
+    expect(parseInput(rule, { from: 1, to: 2 }, "query")).toEqual({ from: 1, to: 2 });
+  });
+});
+
+describe("input rules: storefront and language headers", () => {
+  it("accept a plain header value by default and refuse blank or unsafe ones", () => {
+    expect(parseInput(storefrontCode(), "AE", "storefrontCode")).toBe("AE");
+    expect(parseInput(acceptLanguage, "en", "acceptLanguage")).toBe("en");
+    for (const value of ["", "  ", "A\r\nX: 1", "T/R", 5]) {
+      expect(() => parseInput(storefrontCode(), value, "storefrontCode")).toThrow(
+        TrendyolRequestError,
+      );
+      expect(() => parseInput(acceptLanguage, value, "acceptLanguage")).toThrow(
+        TrendyolRequestError,
+      );
+    }
+  });
+
+  it("applies a per-endpoint limit on top of the header check", () => {
+    const twoUpper = storefrontCode({
+      pattern: /^[A-Z]{2}$/,
+      expectation: "two uppercase letters",
+    });
+    expect(parseInput(twoUpper, "TR", "storefrontCode")).toBe("TR");
+    expect(messageOf(() => parseInput(twoUpper, "tr", "storefrontCode"))).toBe(
+      "`storefrontCode` must be two uppercase letters",
+    );
   });
 });

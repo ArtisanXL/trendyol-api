@@ -1,3 +1,4 @@
+import { DAY_MS } from "./dates.ts";
 import { TrendyolRequestError } from "./errors.ts";
 
 /**
@@ -228,3 +229,127 @@ export const blob: Rule<Blob> = (value, path) => {
 
 /** Any value; used for list entries whose content is passed on untouched. */
 export const unknown: Rule<unknown> = (value) => value;
+
+/** How far back a window may start, resolved by the client (`maxLookbackDays`, then `now()`). */
+export interface Lookback {
+  days: number;
+  now: number;
+}
+
+/**
+ * The look-back limit of a client at this moment. The client resolves the `maxLookbackDays` default once,
+ * at construction; this only reads it.
+ */
+export function lookbackOf(client: { readonly maxLookbackDays: number; now(): number }): Lookback {
+  return { days: client.maxLookbackDays, now: client.now() };
+}
+
+/** Per-endpoint limits of a {@link dateWindow}; only documented limits belong here (ADR-0003). */
+export interface DateWindowOptions<S extends string, E extends string> {
+  /** Both ends must be given. Otherwise both or neither. */
+  required?: boolean;
+  /** Field names of the start and the end; `startDate` and `endDate` by default. */
+  keys?: readonly [S, E];
+  /** Largest span between the ends, in days. */
+  maxDays?: number;
+  /** The start may not be older than `days` before `now`. */
+  lookback?: Lookback;
+}
+
+/**
+ * A date window: two epoch-millisecond fields (safe integers) of the object at `path`, given both or neither (or both when
+ * `required`), the end not before the start, within the endpoint's span and look-back limits. Only the two
+ * fields are returned; other keys of the object are ignored. Errors name the failing field.
+ */
+export function dateWindow<S extends string = "startDate", E extends string = "endDate">(
+  options: DateWindowOptions<S, E> & { required: true },
+): Rule<Record<S | E, number>>;
+export function dateWindow<S extends string = "startDate", E extends string = "endDate">(
+  options?: DateWindowOptions<S, E>,
+): Rule<Partial<Record<S | E, number>>>;
+export function dateWindow(
+  options: DateWindowOptions<string, string> = {},
+): Rule<Partial<Record<string, number>>> {
+  const [startKey, endKey] = options.keys ?? ["startDate", "endDate"];
+  return (value, path) => {
+    if (!isPlainObject(value)) fail(path, "must be an object");
+    const source = value as Record<string, unknown>;
+    const startPath = `${path}.${startKey}`;
+    const endPath = `${path}.${endKey}`;
+    if (!options.required) {
+      if (source[startKey] === undefined && source[endKey] === undefined) return {};
+      if (source[endKey] === undefined)
+        fail(endPath, `must be given together with \`${startKey}\``);
+      if (source[startKey] === undefined) {
+        fail(startPath, `must be given together with \`${endKey}\``);
+      }
+    }
+    const start = integer()(source[startKey], startPath);
+    const end = integer()(source[endKey], endPath);
+    if (end < start) fail(endPath, `must not be before \`${startKey}\``);
+    if (options.maxDays !== undefined && end - start > options.maxDays * DAY_MS) {
+      fail(endPath, `must be at most ${options.maxDays} days after \`${startKey}\``);
+    }
+    const { lookback } = options;
+    if (lookback !== undefined && start < lookback.now - lookback.days * DAY_MS) {
+      fail(startPath, `must not be more than ${lookback.days} days in the past`);
+    }
+    return { [startKey]: start, [endKey]: end };
+  };
+}
+
+const PLAIN_HEADER_VALUE = /^[A-Za-z0-9 ,;=.*_-]+$/;
+
+/** A non-blank header value made of plain characters only, so it cannot break or inject a header. */
+const headerValue = refine(text(), (value) =>
+  PLAIN_HEADER_VALUE.test(value) ? undefined : "must be a plain header value",
+);
+
+/** A per-endpoint limit on top of the header check: the value must match `pattern`. */
+export interface HeaderLimit {
+  pattern: RegExp;
+  /** Completes "must be ...", for example "two uppercase letters, like TR". */
+  expectation: string;
+}
+
+/**
+ * A storefront country code, sent as the `storefrontcode` header. Always a safe header value; `limit` adds
+ * an endpoint's own documented or stage-checked format.
+ */
+export const storefrontCode = (limit?: HeaderLimit): Rule<string> =>
+  limit === undefined ? headerValue : pipe(headerValue, pattern(limit.pattern, limit.expectation));
+
+/** A response language such as `tr` or `en`, sent as the `Accept-Language` header. */
+export const acceptLanguage: Rule<string> = headerValue;
+
+/** Storefront and language options of a call, as given by the caller. */
+export interface StorefrontOptions {
+  storefrontCode?: string | undefined;
+  acceptLanguage?: string | undefined;
+}
+
+/**
+ * Checks the storefront and language options and returns them as request headers; an option left out sends
+ * no header. `limit` narrows the storefront code for one endpoint.
+ */
+export function storefrontHeaders(
+  options: StorefrontOptions,
+  limit?: HeaderLimit,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (options.storefrontCode !== undefined) {
+    headers.storefrontcode = parseInput(
+      storefrontCode(limit),
+      options.storefrontCode,
+      "storefrontCode",
+    );
+  }
+  if (options.acceptLanguage !== undefined) {
+    headers["Accept-Language"] = parseInput(
+      acceptLanguage,
+      options.acceptLanguage,
+      "acceptLanguage",
+    );
+  }
+  return headers;
+}
