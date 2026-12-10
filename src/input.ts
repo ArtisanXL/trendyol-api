@@ -150,10 +150,14 @@ export const bytes: Rule<Blob | Uint8Array> = (value, path) => {
   return value as Blob | Uint8Array;
 };
 
+/** The size of file content in bytes. */
+export const byteSize = (file: Blob | Uint8Array): number =>
+  file instanceof Blob ? file.size : file.byteLength;
+
 /** {@link bytes} holding at least one byte. */
 export const nonEmptyBytes: Rule<Blob | Uint8Array> = (value, path) => {
   const file = bytes(value, path);
-  if ((file instanceof Blob ? file.size : file.byteLength) === 0) fail(path, "must not be empty");
+  if (byteSize(file) === 0) fail(path, "must not be empty");
   return file;
 };
 

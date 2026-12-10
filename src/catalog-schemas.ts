@@ -1,6 +1,6 @@
 // Catalogue reference data: brands, categories, category attributes and cargo providers, plus brand creation.
 import * as z from "zod/mini";
-import { leadingBytes, matchSignature, prefix, type Signature } from "./file-type.ts";
+import { leadingBytes, matchSignature, prefixSignature, type Signature } from "./file-type.ts";
 import {
   fail,
   type HeaderLimit,
@@ -122,9 +122,9 @@ export function parseBrandInput(input: CreateBrandInput) {
 
 /** Stage refuses a brand image without an image content type and a file extension; both come from the bytes. */
 const IMAGE_TYPES: readonly { signature: Signature; type: string; ext: string }[] = [
-  { signature: prefix([0x89, 0x50, 0x4e, 0x47]), type: "image/png", ext: "png" },
-  { signature: prefix([0xff, 0xd8, 0xff]), type: "image/jpeg", ext: "jpg" },
-  { signature: prefix([0x47, 0x49, 0x46, 0x38]), type: "image/gif", ext: "gif" },
+  { signature: prefixSignature([0x89, 0x50, 0x4e, 0x47]), type: "image/png", ext: "png" },
+  { signature: prefixSignature([0xff, 0xd8, 0xff]), type: "image/jpeg", ext: "jpg" },
+  { signature: prefixSignature([0x47, 0x49, 0x46, 0x38]), type: "image/gif", ext: "gif" },
   {
     // "RIFF", a 4-byte size, then "WEBP".
     signature: [
@@ -147,7 +147,7 @@ export async function brandForm({
   const form = new FormData();
   form.append("name", name);
   for (const [index, file] of images.entries()) {
-    const kind = matchSignature(await leadingBytes(file, 12), IMAGE_TYPES);
+    const kind = matchSignature(await leadingBytes(file, IMAGE_TYPES), IMAGE_TYPES);
     if (!kind) fail(`input.images[${index}]`, "must be a PNG, JPEG, GIF or WebP image");
     const blob = new Blob([file as Blob | Uint8Array<ArrayBuffer>], { type: kind.type });
     form.append("images", blob, `image-${index + 1}.${kind.ext}`);

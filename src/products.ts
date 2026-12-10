@@ -1,8 +1,4 @@
-import {
-  DEFAULT_WAIT_INTERVAL_MS,
-  DEFAULT_WAIT_TIMEOUT_MS,
-  pollBatch,
-} from "./batch-completion.ts";
+import { pollBatch } from "./batch-completion.ts";
 import { pollDurationRule, TrendyolBatchAccepted, TrendyolBatchResult } from "./batch-schemas.ts";
 import type { CallOptions } from "./call-options.ts";
 import {
@@ -54,6 +50,9 @@ import {
   updateVariantBody,
 } from "./product-schemas.ts";
 import { ENDPOINT_PACING } from "./rate-limit.ts";
+
+const DEFAULT_WAIT_INTERVAL_MS = 2000;
+const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 
 export interface UpdateAuditsOptions {
   page?: number;
@@ -488,11 +487,10 @@ export class ProductsApi {
     const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
     parseInput(pollDurationRule, intervalMs, "intervalMs");
     parseInput(pollDurationRule, timeoutMs, "timeoutMs");
-    const { signal } = options;
     return pollBatch(
       contextOf(this.#client).clock,
-      () => this.getBatchRequestResult(batchRequestId, signal ? { signal } : {}),
-      { intervalMs, timeoutMs, signal },
+      (signal) => this.getBatchRequestResult(batchRequestId, signal ? { signal } : {}),
+      { intervalMs, timeoutMs, signal: options.signal },
     );
   }
 

@@ -180,7 +180,7 @@ describe("products.getBatchRequestResult", () => {
 });
 
 // The completion rules and the polling loop are tested in batch-completion.test.ts; these cases cover the
-// wiring over HTTP: option checks, the default cadence and the signal reaching each poll.
+// wiring over HTTP: option checks, the default cadence and the signal reaching the poll.
 describe("products.waitForBatch", () => {
   it("polls getBatchRequestResult every 2 s by default until the batch is done", async () => {
     const { fake, client, requests } = make();

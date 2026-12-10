@@ -1,7 +1,8 @@
 // Invoice: the input rules and bodies of the invoice link and invoice file writes. Trendyol answers these
 // writes with no body, so the module holds no response schema.
-import { leadingBytes, matchSignature, prefix } from "./file-type.ts";
+import { leadingBytes, matchSignature, prefixSignature } from "./file-type.ts";
 import {
+  byteSize,
   fail,
   integer,
   nonEmptyBytes,
@@ -48,13 +49,13 @@ export interface UploadInvoiceFileInput {
 
 const FILE_TYPES = [
   {
-    signature: prefix([0x25, 0x50, 0x44, 0x46, 0x2d]),
+    signature: prefixSignature([0x25, 0x50, 0x44, 0x46, 0x2d]),
     type: "application/pdf",
     name: "invoice.pdf",
   },
-  { signature: prefix([0xff, 0xd8, 0xff]), type: "image/jpeg", name: "invoice.jpg" },
+  { signature: prefixSignature([0xff, 0xd8, 0xff]), type: "image/jpeg", name: "invoice.jpg" },
   {
-    signature: prefix([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    signature: prefixSignature([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     type: "image/png",
     name: "invoice.png",
   },
@@ -124,7 +125,7 @@ export async function uploadInvoiceForm(
       shipmentPackageId: positiveId,
       ...invoiceFields(now, true),
       file: refine(nonEmptyBytes, (value) =>
-        (value instanceof Blob ? value.size : value.byteLength) > INVOICE_FILE_MAX_BYTES
+        byteSize(value) > INVOICE_FILE_MAX_BYTES
           ? `must be at most ${INVOICE_FILE_MAX_BYTES / (1024 * 1024)} MB`
           : undefined,
       ),
@@ -132,7 +133,7 @@ export async function uploadInvoiceForm(
     input,
     "input",
   );
-  const kind = matchSignature(await leadingBytes(file, 8), FILE_TYPES);
+  const kind = matchSignature(await leadingBytes(file, FILE_TYPES), FILE_TYPES);
   if (!kind) fail("input.file", "must be a PDF, JPEG or PNG");
 
   const form = new FormData();

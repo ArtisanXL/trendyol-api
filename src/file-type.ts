@@ -11,10 +11,20 @@ export interface ByteCheck {
 export type Signature = readonly ByteCheck[];
 
 /** The signature of a kind identified by its first bytes. */
-export const prefix = (bytes: readonly number[]): Signature => [{ at: 0, bytes }];
+export const prefixSignature = (bytes: readonly number[]): Signature => [{ at: 0, bytes }];
 
-/** The first `length` bytes of `file` (fewer when it is shorter); a `Blob` is only read that far. */
-export async function leadingBytes(file: Blob | Uint8Array, length: number): Promise<Uint8Array> {
+/**
+ * The leading bytes of `file` that `kinds`' signatures look at (fewer when the file is shorter); a `Blob` is
+ * only read that far.
+ */
+export async function leadingBytes(
+  file: Blob | Uint8Array,
+  kinds: readonly { signature: Signature }[],
+): Promise<Uint8Array> {
+  const length = Math.max(
+    0,
+    ...kinds.flatMap(({ signature }) => signature.map(({ at, bytes }) => at + bytes.length)),
+  );
   return file instanceof Blob
     ? new Uint8Array(await file.slice(0, length).arrayBuffer())
     : file.subarray(0, length);

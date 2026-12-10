@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { isBatchDone } from "../src/batch-completion.ts";
 import {
   ARCHIVE_PRODUCTS_MAX_ITEMS,
   BRAND_IMAGES_MAX,
@@ -255,7 +256,7 @@ describe("archiveProducts input", () => {
 });
 
 describe("stage captures of the housekeeping batches", () => {
-  it("are accepted by getBatchRequestResult with their open-ended fields intact", async () => {
+  it("are accepted by getBatchRequestResult as done, with their open-ended fields intact", async () => {
     const captures = [
       [stageArchiveDone, "ProductArchiveUpdate", 0],
       [stageArchiveMissingProduct, "ProductArchiveUpdate", 1],
@@ -266,6 +267,7 @@ describe("stage captures of the housekeeping batches", () => {
     for (const [capture, type, failed] of captures) {
       const { client } = answering(BATCH_RESULT, jsonResponse(capture));
       const result = await client.products.getBatchRequestResult("BATCH-H-0001");
+      expect(isBatchDone(result)).toBe(true);
       expect(result.batchRequestType).toBe(type);
       expect(result.failedItemCount).toBe(failed);
       expect(result.items.length).toBe(result.itemCount);

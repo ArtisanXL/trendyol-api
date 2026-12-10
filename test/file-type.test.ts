@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { leadingBytes, matchSignature, prefix, type Signature } from "../src/file-type.ts";
+import { leadingBytes, matchSignature, prefixSignature, type Signature } from "../src/file-type.ts";
 
 const PDF = [0x25, 0x50, 0x44, 0x46, 0x2d];
 const JPEG = [0xff, 0xd8, 0xff];
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
 
 const KINDS: readonly { signature: Signature; name: string }[] = [
-  { signature: prefix(PDF), name: "pdf" },
-  { signature: prefix(JPEG), name: "jpeg" },
+  { signature: prefixSignature(PDF), name: "pdf" },
+  { signature: prefixSignature(JPEG), name: "jpeg" },
   {
     signature: [
       { at: 0, bytes: ascii("RIFF") },
@@ -18,16 +18,25 @@ const KINDS: readonly { signature: Signature; name: string }[] = [
 ];
 
 describe("leadingBytes", () => {
-  it("reads at most `length` leading bytes of a Uint8Array", async () => {
-    const file = new Uint8Array([1, 2, 3, 4, 5]);
-    expect([...(await leadingBytes(file, 3))]).toEqual([1, 2, 3]);
-    expect([...(await leadingBytes(file, 12))]).toEqual([1, 2, 3, 4, 5]);
+  // The longest check of KINDS ends at offset 12 ("WEBP" at 8).
+  it("reads as many leading bytes of a Uint8Array as the signatures look at", async () => {
+    const file = new Uint8Array(Array.from({ length: 20 }, (_, i) => i));
+    expect([...(await leadingBytes(file, KINDS))]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect([...(await leadingBytes(file, [{ signature: prefixSignature(JPEG) }]))]).toEqual([
+      0, 1, 2,
+    ]);
   });
 
-  it("reads at most `length` leading bytes of a Blob", async () => {
+  it("reads as many leading bytes of a Blob as the signatures look at", async () => {
     const file = new Blob([new Uint8Array([9, 8, 7, 6])]);
-    expect([...(await leadingBytes(file, 2))]).toEqual([9, 8]);
-    expect([...(await leadingBytes(file, 8))]).toEqual([9, 8, 7, 6]);
+    expect([...(await leadingBytes(file, [{ signature: prefixSignature(JPEG) }]))]).toEqual([
+      9, 8, 7,
+    ]);
+  });
+
+  it("returns a shorter file whole", async () => {
+    expect([...(await leadingBytes(new Uint8Array([1, 2]), KINDS))]).toEqual([1, 2]);
+    expect([...(await leadingBytes(new Blob([new Uint8Array([3])]), KINDS))]).toEqual([3]);
   });
 });
 

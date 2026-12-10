@@ -29,16 +29,16 @@ function result(fields: Partial<TrendyolBatchResult> = {}): TrendyolBatchResult 
 const completed = (listed: number, itemCount: number | undefined) =>
   result({ status: "COMPLETED", itemCount, items: Array.from({ length: listed }, () => item()) });
 
-/** Serves `answers` in order, the last one forever, and records the virtual time of each fetch. */
+/** Serves `answers` in order, the last one forever, and records the virtual time of each poll. */
 function serving(answers: readonly TrendyolBatchResult[]) {
   const clock = createVirtualClock({ start: 0 });
-  const fetchedAt: number[] = [];
-  const fetch = async () => {
-    fetchedAt.push(clock.now());
-    return answers[Math.min(fetchedAt.length, answers.length) - 1] as TrendyolBatchResult;
+  const polledAt: number[] = [];
+  const poll = async () => {
+    polledAt.push(clock.now());
+    return answers[Math.min(polledAt.length, answers.length) - 1] as TrendyolBatchResult;
   };
-  const gaps = () => fetchedAt.slice(1).map((at, i) => at - (fetchedAt[i] as number));
-  return { clock, fetch, fetchedAt, gaps };
+  const gaps = () => polledAt.slice(1).map((at, i) => at - (polledAt[i] as number));
+  return { clock, poll, polledAt, gaps };
 }
 
 describe("isBatchDone", () => {
@@ -82,93 +82,93 @@ describe("isBatchDone", () => {
 
 describe("pollBatch", () => {
   it("polls every intervalMs until the batch is done", async () => {
-    const { clock, fetch, fetchedAt, gaps } = serving([
+    const { clock, poll, polledAt, gaps } = serving([
       result({ status: "IN_PROGRESS" }),
       result({ status: "IN_PROGRESS" }),
       completed(1, 1),
     ]);
-    const done = await pollBatch(clock, fetch, { intervalMs: 500, timeoutMs: 10_000 });
+    const done = await pollBatch(clock, poll, { intervalMs: 500, timeoutMs: 10_000 });
     expect(done.status).toBe("COMPLETED");
-    expect(fetchedAt).toHaveLength(3);
+    expect(polledAt).toHaveLength(3);
     expect(gaps()).toEqual([500, 500]);
   });
 
   it("keeps polling while a COMPLETED batch still lists no items", async () => {
-    const { clock, fetch, fetchedAt } = serving([
+    const { clock, poll, polledAt } = serving([
       result({ status: "IN_PROGRESS", itemCount: 1 }),
       completed(0, 1),
       completed(0, 1),
       completed(1, 1),
     ]);
-    const done = await pollBatch(clock, fetch, { intervalMs: 10, timeoutMs: 1000 });
-    expect(fetchedAt).toHaveLength(4);
+    const done = await pollBatch(clock, poll, { intervalMs: 10, timeoutMs: 1000 });
+    expect(polledAt).toHaveLength(4);
     expect(done.items).toHaveLength(1);
   });
 
   it("keeps polling a status-less batch whose items are missing or still running", async () => {
-    const { clock, fetch, fetchedAt } = serving([
+    const { clock, poll, polledAt } = serving([
       result({ itemCount: 2 }),
       result({ itemCount: 2, items: [item()] }),
       result({ itemCount: 2, items: [item(), item("IN_PROGRESS")] }),
       result({ itemCount: 2, items: [item(), item("FAILED")] }),
     ]);
-    const done = await pollBatch(clock, fetch, { intervalMs: 10, timeoutMs: 1000 });
-    expect(fetchedAt).toHaveLength(4);
+    const done = await pollBatch(clock, poll, { intervalMs: 10, timeoutMs: 1000 });
+    expect(polledAt).toHaveLength(4);
     expect(done.status).toBeUndefined();
   });
 
   it("returns the last COMPLETED result after 5 polls in a row with an unchanged item count", async () => {
-    const { clock, fetch, fetchedAt } = serving([completed(1, 3)]);
-    const done = await pollBatch(clock, fetch, { intervalMs: 10, timeoutMs: 10_000 });
-    expect(fetchedAt).toHaveLength(6);
+    const { clock, poll, polledAt } = serving([completed(1, 3)]);
+    const done = await pollBatch(clock, poll, { intervalMs: 10, timeoutMs: 10_000 });
+    expect(polledAt).toHaveLength(6);
     expect(done.items).toHaveLength(1);
     expect(done.itemCount).toBe(3);
   });
 
   it("restarts the stale count while items keep arriving", async () => {
     const lengths = [0, 1, 1, 1, 1, 1, 2, 3];
-    const { clock, fetch, fetchedAt } = serving(lengths.map((length) => completed(length, 3)));
-    const done = await pollBatch(clock, fetch, { intervalMs: 10, timeoutMs: 10_000 });
+    const { clock, poll, polledAt } = serving(lengths.map((length) => completed(length, 3)));
+    const done = await pollBatch(clock, poll, { intervalMs: 10, timeoutMs: 10_000 });
     expect(done.items).toHaveLength(3);
-    expect(fetchedAt).toHaveLength(8);
+    expect(polledAt).toHaveLength(8);
   });
 
   it("does not count unchanged polls of a batch that is not COMPLETED", async () => {
-    const { clock, fetch } = serving([result({ status: "IN_PROGRESS", itemCount: 3 })]);
-    await expect(pollBatch(clock, fetch, { intervalMs: 10, timeoutMs: 1000 })).rejects.toThrow(
+    const { clock, poll } = serving([result({ status: "IN_PROGRESS", itemCount: 3 })]);
+    await expect(pollBatch(clock, poll, { intervalMs: 10, timeoutMs: 1000 })).rejects.toThrow(
       TrendyolTimeoutError,
     );
   });
 
   it("times out when the next gap would pass the deadline, without that last sleep", async () => {
-    const { clock, fetch, fetchedAt } = serving([result({ status: "IN_PROGRESS" })]);
-    const error = await pollBatch(clock, fetch, { intervalMs: 400, timeoutMs: 1000 }).catch(
+    const { clock, poll, polledAt } = serving([result({ status: "IN_PROGRESS" })]);
+    const error = await pollBatch(clock, poll, { intervalMs: 400, timeoutMs: 1000 }).catch(
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(TrendyolTimeoutError);
     expect((error as TrendyolTimeoutError).message).toContain("1000ms");
-    expect(fetchedAt).toEqual([0, 400, 800]);
+    expect(polledAt).toEqual([0, 400, 800]);
     expect(clock.now()).toBe(800);
   });
 
   it("polls right up to an exact deadline", async () => {
-    const { clock, fetch, fetchedAt } = serving([result({ status: "IN_PROGRESS" })]);
-    await expect(pollBatch(clock, fetch, { intervalMs: 500, timeoutMs: 1000 })).rejects.toThrow(
+    const { clock, poll, polledAt } = serving([result({ status: "IN_PROGRESS" })]);
+    await expect(pollBatch(clock, poll, { intervalMs: 500, timeoutMs: 1000 })).rejects.toThrow(
       TrendyolTimeoutError,
     );
-    expect(fetchedAt).toEqual([0, 500, 1000]);
+    expect(polledAt).toEqual([0, 500, 1000]);
   });
 
   it("stops with the signal's reason when it aborts during a sleep", async () => {
     const controller = new AbortController();
     const reason = new Error("stop");
     const clock = createVirtualClock({ start: 0, auto: false });
-    let fetches = 0;
-    const fetch = async () => {
-      fetches++;
+    let polls = 0;
+    const poll = async () => {
+      polls++;
       return result({ status: "IN_PROGRESS" });
     };
-    const polling = pollBatch(clock, fetch, {
+    const polling = pollBatch(clock, poll, {
       intervalMs: 1000,
       timeoutMs: 10_000,
       signal: controller.signal,
@@ -176,20 +176,20 @@ describe("pollBatch", () => {
     await clock.advance(1000);
     controller.abort(reason);
     expect(await polling).toBe(reason);
-    expect(fetches).toBe(2);
+    expect(polls).toBe(2);
   });
 
-  it("stops with the signal's reason when it aborts during a fetch", async () => {
+  it("stops with the signal's reason when it aborts during a poll", async () => {
     const controller = new AbortController();
     const reason = new Error("stop");
-    const { clock, fetch, fetchedAt } = serving([result({ status: "IN_PROGRESS" })]);
+    const { clock, poll, polledAt } = serving([result({ status: "IN_PROGRESS" })]);
     const aborting = async () => {
       controller.abort(reason);
-      return fetch();
+      return poll();
     };
     await expect(
       pollBatch(clock, aborting, { intervalMs: 10, timeoutMs: 1000, signal: controller.signal }),
     ).rejects.toBe(reason);
-    expect(fetchedAt).toHaveLength(1);
+    expect(polledAt).toHaveLength(1);
   });
 });
