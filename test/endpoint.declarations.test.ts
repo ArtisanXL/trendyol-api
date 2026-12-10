@@ -100,11 +100,11 @@ const CALLS: readonly (readonly [string, Call])[] = [
     (c, _s, o) => c.orders.splitPackageByLines(777, [[11], [12, 13]], o),
   ],
   [
-    "splitShipmentPackageByQuantity",
+    "splitMultiPackagesByQuantity",
     (c, _s, o) => c.orders.splitPackageByQuantity(777, { packages: [{ lines: LINES }] }, o),
   ],
   [
-    "splitMultiPackagesByQuantity",
+    "splitShipmentPackageByQuantity",
     (c, _s, o) =>
       c.orders.splitPackageByQuantity(
         777,
@@ -481,8 +481,8 @@ const DECLARATIONS: Record<string, string> = {
   getCommonLabel: `GET ${L} read`,
   splitShipmentPackage: `POST ${P}/split write`,
   multiSplitShipmentPackage: `POST ${P}/multi-split write`,
-  splitShipmentPackageByQuantity: `POST ${P}/split-packages write`,
-  splitMultiPackagesByQuantity: `POST ${P}/quantity-split write`,
+  splitShipmentPackageByQuantity: `POST ${P}/quantity-split write`,
+  splitMultiPackagesByQuantity: `POST ${P}/split-packages write`,
   deliveredByService: `PUT ${P}/delivered-by-service write`,
   processAlternativeDelivery: `PUT ${P}/alternative-delivery write`,
   manualDeliverByPackageId: `PUT ${P}/manual-deliver write`,
